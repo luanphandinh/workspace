@@ -83,7 +83,7 @@ end
 
 
 function M.has_room(layout, count)
-	return layout.display_style ~= "tile" or tiles.can_tile(layout.body, count)
+	return layout.display_style ~= "tile" or tiles.can_tile(layout.body, count, layout.tile_layout)
 end
 
 
@@ -169,14 +169,14 @@ end
 function Container:display(anchor, context, layout)
 	local geometry, style = layout.body, layout.display_style
 	local options = self.opts.editor
-	if not options then return tiles.display(self, anchor, context, geometry, style) end
+	if not options then return tiles.display(self, anchor, context, geometry, style, nil, layout.tile_layout) end
 	editor.register(self, anchor, context)
 	local visible
 	if style ~= "tile" and editor.tab(options.key(context)) then
 		local active = options.active and options.active(context) or vim.api.nvim_win_get_buf(anchor)
 		visible = vim.tbl_filter(function(tab) return tab.separate_window or tab.bufnr == active end, self:tabs(context))
 	end
-	local panes = tiles.display(self, anchor, context, geometry, style, visible)
+	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.tile_layout)
 	if not panes or not vim.api.nvim_win_is_valid(anchor) then return end
 	for index, pane in ipairs(panes) do
 		if pane.tab.separate_window then

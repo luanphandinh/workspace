@@ -850,19 +850,48 @@ local function test_agent_view_container(repo)
     end, 3000)
     assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "background tile exit changed focus")
 
-    local function display_style(style)
+    local function set_setting(name, value)
       invoke_map("<leader>sg")
       local settings_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
       vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-        return line:gsub('^display_style = "[^"]+"$', 'display_style = "' .. style .. '"')
+        return (line:gsub("^" .. name .. ' = "[^"]+"$', name .. ' = "' .. value .. '"'))
       end, settings_lines))
       invoke_map("q")
     end
-    display_style("tabs")
+    set_setting("display_style", "tabs")
     assert_true(visible_agent_window_count() == 1, "changing display style did not collapse the tiles")
     assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], "changing display style lost the active session")
-    display_style("tile")
+    set_setting("display_style", "tile")
     assert_true(visible_agent_window_count() == 3, "saving tile style did not reopen the panes")
+
+    -- Order is now 1, 3, 2. Horizontal: top, then bottom left and bottom right.
+    set_setting("tile_layout", "horizontal")
+    local order = { 1, 3, 2 }
+    local horizontal = { { 32, 0, 128, cut }, { 32, cut, 64, bottom - cut }, { 96, cut, 64, bottom - cut } }
+    local function assert_horizontal(label)
+      for slot, index in ipairs(order) do
+        local cfg = tile_config(index)
+        assert_true(vim.deep_equal({ cfg.col, cfg.row, cfg.width + 2, cfg.height + 2 }, horizontal[slot]),
+          label .. " put the wrong tile in horizontal slot " .. slot .. ": "
+            .. vim.inspect({ cfg.col, cfg.row, cfg.width + 2, cfg.height + 2 }))
+      end
+    end
+    assert_horizontal("horizontal tile layout")
+    assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "tile layout change lost focus")
+    for _, move in ipairs({ { "<C-S-h>", { 1, 2, 3 } }, { "<C-S-k>", { 2, 1, 3 } }, { "<C-S-j>", { 1, 2, 3 } },
+      { "<C-S-l>", { 1, 3, 2 } } }) do
+      invoke_map(move[1])
+      order = move[2]
+      assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], move[1] .. " changed the focused session")
+      assert_horizontal(move[1])
+    end
+    for _, move in ipairs({ { "k", 1 }, { "j", 3 }, { "l", 2 }, { "h", 3 } }) do
+      invoke_map("<C-" .. move[1] .. ">")
+      assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[move[2]]),
+        "<C-" .. move[1] .. "> missed its neighboring horizontal tile")
+    end
+    set_setting("tile_layout", "vertical")
+    assert_true(tile_config(1).width + 2 == 64 and tile_config(1).height + 2 == bottom, "vertical tile layout did not return")
 
     agents.toggle()
     assert_true(visible_agent_window_count() == 0 and not vim.api.nvim_win_is_valid(tile_sidebar),

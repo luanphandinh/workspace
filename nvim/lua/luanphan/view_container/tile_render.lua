@@ -46,13 +46,15 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 	callback = update_tile_colors,
 })
 
-local function tile_geometry(geometry, count)
+-- Each new tile takes the second half of the last one. The splits alternate, starting with left
+-- and right for the "vertical" layout, or with top and bottom for "horizontal".
+local function tile_geometry(geometry, count, tile_layout)
 	local inset = geometry.border == "none" and 0 or 2
 	local last = { row = geometry.row, col = geometry.col, width = geometry.width + inset, height = geometry.height + inset }
 	local tiles = { last }
 	for index = 2, count do
 		local next_tile = vim.tbl_extend("force", {}, last)
-		local vertical = index % 2 == 0
+		local vertical = (index % 2 == 0) == (tile_layout ~= "horizontal")
 		local axis, offset = vertical and "width" or "height", vertical and "col" or "row"
 		last[axis] = math.floor(next_tile[axis] / 2)
 		next_tile[axis] = next_tile[axis] - last[axis]
@@ -70,8 +72,8 @@ local function tile_geometry(geometry, count)
 	return tiles
 end
 
-function M.can_tile(geometry, count)
-	return tile_geometry(geometry, count) ~= nil
+function M.can_tile(geometry, count, tile_layout)
+	return tile_geometry(geometry, count, tile_layout) ~= nil
 end
 
 local function set_tile_highlights(win, border, inactive)
@@ -146,9 +148,9 @@ local function untile(self, anchor, context)
 	clear_tiles(self)
 end
 
-local function tile(self, anchor, context, geometry, tabs)
+local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	if #tabs == 0 then return end
-	local layout = tile_geometry(geometry, #tabs)
+	local layout = tile_geometry(geometry, #tabs, tile_layout)
 	if not layout then return end
 	if self.tile_anchor ~= anchor then
 		clear_tiles(self)
@@ -212,9 +214,10 @@ local function tile(self, anchor, context, geometry, tabs)
 	return panes
 end
 
-function M.display(self, anchor, context, geometry, style, visible_tabs)
+function M.display(self, anchor, context, geometry, style, visible_tabs, tile_layout)
 	self.display_style = style
-	local panes = (style == "tile" or visible_tabs) and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context))
+	local panes = (style == "tile" or visible_tabs)
+		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context), tile_layout)
 	if panes then return panes end
 	untile(self, anchor, context)
 	vim.api.nvim_win_set_config(anchor, geometry)

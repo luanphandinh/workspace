@@ -66,7 +66,8 @@ function M.layout(settings, opts)
   else
     body, bar = M.float_geometry(frame, settings)
   end
-  return { body = body, bar = bar, display_style = settings.display_style, bar_style = settings.window_bar_style }
+  return { body = body, bar = bar, display_style = settings.display_style, bar_style = settings.window_bar_style,
+    tile_layout = settings.tile_layout }
 end
 
 return M

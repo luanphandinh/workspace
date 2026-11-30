@@ -6,6 +6,7 @@ local AGENT_FLOAT_SECTION = "agent_float"
 local DEFAULT_AGENT_FLOAT = {
   display_style = "tabs",
   window_bar_style = "vertical",
+  tile_layout = "vertical",
   total_width_percent = 90,
   sidebar_width_percent = 31,
   terminal_width_percent = 69,
@@ -14,6 +15,7 @@ local TERMINAL_DEFAULTS = {
   floating_terminal = {
     display_style = "tile",
     window_bar_style = "vertical",
+    tile_layout = "vertical",
     backend = "tmux",
     total_width_percent = 100,
     sidebar_width_percent = 25,
@@ -24,9 +26,12 @@ local TERMINAL_DEFAULTS = {
 local TERMINAL_RECORD_SECTION = "terminal_record"
 local DEFAULT_TERMINAL_RECORD = { enabled = true, max_mb = 64 }
 local DISPLAY_STYLE_SETTING = 'display_style = "' .. DEFAULT_AGENT_FLOAT.display_style .. '"'
+local TILE_LAYOUT_COMMENT = '# Tile layout: "vertical" splits left and right first, "horizontal" top and bottom.'
+local TILE_LAYOUT_SETTING = 'tile_layout = "vertical"'
 
 local function floating_width_lines(configured)
   local lines = {}
+  if not configured.tile_layout then lines[#lines + 1] = TILE_LAYOUT_SETTING end
   for _, key in ipairs({ "total_width_percent", "sidebar_width_percent", "terminal_width_percent" }) do
     if not configured[key] then lines[#lines + 1] = key .. " = " .. TERMINAL_DEFAULTS.floating_terminal[key] end
   end
@@ -45,7 +50,7 @@ function M.ensure_config(path)
     "[recent_folder]", "max_cache_entry = " .. DEFAULT_MAX_CACHE_ENTRY,
   }
   local headings, floating_widths = {}, {}
-  local section, agent_float_line, has_display_style, has_bar_style, floating_end
+  local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, floating_end
   for index, line in ipairs(lines) do
     local value = vim.trim(line:gsub("#.*$", ""))
     headings[value] = true
@@ -56,6 +61,7 @@ function M.ensure_config(path)
     elseif section == "[" .. AGENT_FLOAT_SECTION .. "]" then
       has_display_style = has_display_style or value:match("^display_style%s*=")
       has_bar_style = has_bar_style or value:match("^window_bar_style%s*=")
+      has_tile_layout = has_tile_layout or value:match("^tile_layout%s*=")
     elseif section == "[floating_terminal]" and value ~= "" then
       floating_end = index
       local key = value:match("^([%w_]+)%s*=")
@@ -68,6 +74,7 @@ function M.ensure_config(path)
     local fields = {}
     if not has_display_style then fields[#fields + 1] = DISPLAY_STYLE_SETTING end
     if not has_bar_style then fields[#fields + 1] = 'window_bar_style = "vertical"' end
+    if not has_tile_layout then fields[#fields + 1] = TILE_LAYOUT_SETTING end
     additions[agent_float_line] = fields
   end
   if floating_end then additions[floating_end] = floating_width_lines(floating_widths) end
@@ -85,6 +92,8 @@ function M.ensure_config(path)
       '# Display style: "tabs" or "tile".',
       DISPLAY_STYLE_SETTING,
       'window_bar_style = "vertical"',
+      TILE_LAYOUT_COMMENT,
+      TILE_LAYOUT_SETTING,
       "# Percentage of the editor width.",
       "total_width_percent = " .. DEFAULT_AGENT_FLOAT.total_width_percent,
       "# Percentages of the total float width. Unused width becomes the gap.",
@@ -106,7 +115,10 @@ function M.ensure_config(path)
       'window_bar_style = "' .. defaults.window_bar_style .. '"',
       defaults.backend and ('backend = "' .. defaults.backend .. '"') or nil,
     }
-    if name == "floating_terminal" then vim.list_extend(block, floating_width_lines({})) end
+    if name == "floating_terminal" then
+      block[#block + 1] = TILE_LAYOUT_COMMENT
+      vim.list_extend(block, floating_width_lines({}))
+    end
     sections[#sections + 1] = block
   end
   for _, section in ipairs(sections) do
@@ -178,6 +190,9 @@ function M.read(path)
       if name == "display_style" and (style == "tile" or style == "tabs") then settings[name] = style end
       if name == "backend" and settings.backend and (style == "tmux" or style == "shell") then settings.backend = style end
       if name == "window_bar_style" and (style == "vertical" or style == "horizontal") then settings[name] = style end
+      if name == "tile_layout" and settings.tile_layout and (style == "vertical" or style == "horizontal") then
+        settings.tile_layout = style
+      end
     elseif section == DIFF_REPO_IGNORE_SECTION then
       local array = reading_ignored_repositories and value
         or value:match("^repositories%s*=%s*(%[.*)$")
