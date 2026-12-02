@@ -177,6 +177,7 @@ function M.live_grep(default_text)
     end,
   })
 
+  local open_in_panel = require("luanphan.telescope_find_opts").open_in_panel(vim.api.nvim_get_current_win())
   local grep_sorter = sorters.highlighter_only(opts)
   grep_sorter.highlighter = function(_, prompt, display)
     return M.content_highlights(prompt, display)
@@ -187,8 +188,9 @@ function M.live_grep(default_text)
     finder = finder,
     previewer = conf.grep_previewer(opts),
     sorter = search_rules.wrap_sorter(grep_sorter, rules),
-    attach_mappings = function(_, map)
+    attach_mappings = function(prompt_bufnr, map)
       map("i", "<C-Space>", actions.to_fuzzy_refine)
+      if open_in_panel then open_in_panel(prompt_bufnr) end
       return true
     end,
     push_cursor_on_edit = true,

@@ -26,7 +26,7 @@ function M.get_selection_window(picker)
 end
 
 -- From a view panel, open the pick in the panel's editor tile, like clicking a file reference there.
-local function open_in_panel(source)
+function M.open_in_panel(source)
   -- Panels load this module, so skip loading it (and its autocmds) when none exists.
   local panel_editor = package.loaded["luanphan.view_container.editor"]
   if not panel_editor or not panel_editor.in_panel(source) then return end
@@ -49,7 +49,7 @@ function M.find_files()
   local opts = vim.deepcopy(configured)
   opts.hidden = vim.g.luanphan_show_dotfiles == 1
   opts.find_command = M.find_command(opts.find_command, rules)
-  opts.attach_mappings = open_in_panel(vim.api.nvim_get_current_win()) or opts.attach_mappings
+  opts.attach_mappings = M.open_in_panel(vim.api.nvim_get_current_win()) or opts.attach_mappings
   require("telescope.builtin").find_files(opts)
 end
 
