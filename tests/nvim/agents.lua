@@ -1624,7 +1624,11 @@ vim.g.luanphan_floating_tmux_socket = terminal_socket
 vim.g.luanphan_floating_tmux_config = '/dev/null'
 local floating = require('luanphan.view_container.floating')
 floating.toggle()
-assert(vim.wait(3000, function() return vim.b.luanphan_tmux_pane ~= nil end), 'floating terminal did not attach')
+-- tmux paints after its server answers; until then Agents stays on screen instead of the editor.
+assert(vim.iter(sessions.instances(false)):any(function(item) return vim.fn.bufwinid(item.bufnr) ~= -1 end),
+  'Agents closed before Floating Terminal painted')
+assert(vim.wait(3000, function() return vim.b.luanphan_floating_terminal and vim.b.luanphan_tmux_pane ~= nil end),
+  'floating terminal did not attach')
 local floating_win = vim.api.nvim_get_current_win()
 for _, item in ipairs(sessions.instances(false)) do
   assert(vim.fn.bufwinid(item.bufnr) == -1, 'opening Floating Terminal left an Agents window visible')

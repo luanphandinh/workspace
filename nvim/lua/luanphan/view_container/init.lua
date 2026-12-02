@@ -17,10 +17,14 @@ local Container = { reserve = tabs.reserve, render = tabs.render,
 Container.__index = Container
 local watched_layouts = setmetatable({}, { __mode = "k" })
 local resize_timer
-local floating_panel
+local floating_panel, replaced_panel
 
-function M.show_panel(panel)
-	if floating_panel and floating_panel ~= panel then floating_panel.hide() end
+-- A panel that paints later (tmux waits for its server) keeps the panel it replaces on screen until
+-- panel_painted, so the editor does not show between them.
+function M.show_panel(panel, paints_later)
+	local previous = floating_panel ~= panel and floating_panel or nil
+	replaced_panel = nil
+	if previous and paints_later then replaced_panel = previous elseif previous then previous.hide() end
 	floating_panel = not panel.docked and panel or nil
 	if not panel.docked then editor.remember_source(vim.api.nvim_get_current_win()) end
 end
@@ -57,6 +61,12 @@ local function uncover(name)
 	end
 end
 
+function M.panel_painted(panel)
+	local previous = floating_panel == panel and replaced_panel
+	replaced_panel = nil
+	if previous then previous.hide() end
+end
+
 function M.toggle_overlay(name)
 	local front = front_overlay()
 	if front == name then
@@ -71,7 +81,8 @@ function M.toggle_overlay(name)
 	if not front then
 		covered = {}
 	else
-		if overlays[front].hide then overlays[front].hide() end
+		-- A floating view hides the floating view it replaces itself, once it has painted.
+		if overlays[front].hide and not overlays[name].hide then overlays[front].hide() end
 		uncover(front)
 		covered[#covered + 1] = front
 	end

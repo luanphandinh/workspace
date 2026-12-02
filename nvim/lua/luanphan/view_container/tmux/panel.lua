@@ -318,6 +318,7 @@ function M.create(opts)
         bar:focus()
       end
     end
+    views.panel_painted(panel)
   end
 
   render = function()
@@ -446,7 +447,7 @@ function M.create(opts)
   }
 
   open = function(target)
-    views.show_panel(panel)
+    views.show_panel(panel, true)
     session = target
     client = connection.attach(tmux, target, {
       flags = "ignore-size,pause-after=5",
