@@ -35,8 +35,14 @@ function M.open()
   if backend then backend.open() end
 end
 
+function M.visible()
+  return backend ~= nil and backend.visible() or false
+end
+
+views.register_overlay("floating", { visible = M.visible, show = M.open, hide = M.hide })
+
 function M.toggle()
-  return views.toggle_panel(M)
+  return views.toggle_overlay("floating")
 end
 
 return M

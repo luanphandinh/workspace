@@ -25,6 +25,60 @@ function M.show_panel(panel)
 	if not panel.docked then editor.remember_source(vim.api.nvim_get_current_win()) end
 end
 
+-- Full-screen views (agents, floating terminal, diff) share one toggle order. A toggle key brings its
+-- view to the front and hides the others; on the front view it closes that view and brings back the
+-- view it had covered. Each view gives visible() and show(); floating views give hide(), others close().
+local overlays, covered = {}, {}
+
+function M.register_overlay(name, view)
+	view.close = view.close or function()
+		local source = editor.main_window()
+		view.hide()
+		if source and vim.api.nvim_win_is_valid(source) then vim.api.nvim_set_current_win(source) end
+	end
+	overlays[name] = view
+end
+
+local function front_overlay()
+	local behind
+	for name, view in pairs(overlays) do
+		if view.visible() then
+			-- Floating views draw over a view that fills its tab, such as the diff.
+			if view.hide then return name end
+			behind = name
+		end
+	end
+	return behind
+end
+
+local function uncover(name)
+	for index = #covered, 1, -1 do
+		if covered[index] == name then table.remove(covered, index) end
+	end
+end
+
+function M.toggle_overlay(name)
+	local front = front_overlay()
+	if front == name then
+		overlays[name].close()
+		uncover(name)
+		while #covered > 0 do
+			local previous = overlays[table.remove(covered)]
+			if previous and (not previous.alive or previous.alive()) then return previous.show() end
+		end
+		return
+	end
+	if not front then
+		covered = {}
+	else
+		if overlays[front].hide then overlays[front].hide() end
+		uncover(front)
+		covered[#covered + 1] = front
+	end
+	uncover(name)
+	return overlays[name].show()
+end
+
 function M.toggle_panel(panel, open)
 	local source = not panel.docked and editor.main_window()
 	if not panel.hide() then return (open or panel.open)() end

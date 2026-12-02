@@ -686,6 +686,52 @@ local function test_git_diff_previews(worktree)
       assert_true(vim.api.nvim_get_current_win() == pane, "Diffview stole <leader>e from the " .. style .. " bar")
       floating.hide()
     end
+
+    -- A toggle key brings its view to the front; on the front view it closes it and brings back what it covered.
+    write(settings, { "[floating_terminal]", 'backend = "shell"' })
+    -- Lazy-loaded keys replay themselves through typeahead; run it before checking.
+    local function press(lhs)
+      invoke_map(lhs)
+      vim.api.nvim_feedkeys("", "x", false)
+    end
+    press("<leader>t")
+    assert_true(floating.visible() and has_visible_diffview(), "floating terminal did not open over the diff")
+    shell = vim.api.nvim_get_current_buf()
+    press("<leader>gd")
+    assert_true(not floating.visible() and has_visible_diffview(), "<leader>gd did not bring the diff back to the front")
+    press("<leader>gd")
+    wait_until("diff closes and the floating terminal returns", function()
+      return not has_visible_diffview() and floating.visible()
+    end, 5000)
+    press("<leader>t")
+    assert_true(not floating.visible() and not has_visible_diffview(), "closing the last view brought another one back")
+
+    local agents = require("luanphan.agents.main")
+    local function agent_shown() return agents.panel.visible() ~= nil end
+    open_agent_test_shell(agents)
+    wait_until("agent panel open", function() return agent_shown() end, 3000)
+    press("<leader>t")
+    assert_true(floating.visible() and not agent_shown(), "<leader>t did not replace the agent panel")
+    press("<leader>t")
+    wait_until("agent panel returns after the floating terminal closes", function()
+      return not floating.visible() and agent_shown()
+    end, 3000)
+    press("<leader>a")
+    assert_true(not agent_shown() and not floating.visible(), "<leader>a did not close the agent panel")
+    press("<leader>t")
+    press("<leader>a")
+    wait_until("agent panel replaces the floating terminal", function()
+      return not floating.visible() and agent_shown()
+    end, 3000)
+    press("<leader>a")
+    assert_true(floating.visible() and not agent_shown(),
+      "closing the agent panel did not bring the floating terminal back")
+    press("<leader>t")
+    assert_true(not floating.visible() and not agent_shown(), "<leader>t did not close the floating terminal")
+    close_agent_terminals()
+
+    invoke_map("<leader>gd")
+    wait_for_diffview()
   end, debug.traceback)
   floating.hide()
   if shell and vim.api.nvim_buf_is_valid(shell) then vim.api.nvim_buf_delete(shell, { force = true }) end

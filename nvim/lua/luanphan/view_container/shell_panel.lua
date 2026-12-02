@@ -228,6 +228,8 @@ function M.create(opts)
     return open_pane(group, command)
   end
 
+  panel.visible = is_open
+
   function panel.open()
     local group = scope().active
     if not group then return panel.new_window() end

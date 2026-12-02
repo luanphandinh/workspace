@@ -471,6 +471,10 @@ function M.create(opts)
     })
   end
 
+  function panel.visible()
+    return tiles:is_open()
+  end
+
   function panel.open()
     local body = geometry().body
     local target = tmux:ensure_session(previous_session, body.width, body.height - 1)

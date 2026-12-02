@@ -18,7 +18,7 @@ end
 
 function M.toggle()
   require("luanphan.recent_paths").touch(vim.fn.getcwd())
-  return view_container.toggle_panel(M, M.panel.reopen)
+  return view_container.toggle_overlay("agents")
 end
 
 M.panel = require("luanphan.view_container.managed_panel").create(M, {
@@ -51,6 +51,12 @@ M.panel = require("luanphan.view_container.managed_panel").create(M, {
     empty_message = "no terminal agents registered",
     cycle_desc = "Next agent session",
   },
+})
+
+view_container.register_overlay("agents", {
+  visible = function() return M.panel.visible() ~= nil end,
+  show = function() return M.panel.reopen() end,
+  hide = function() return M.hide() end,
 })
 
 M.sessions = M.panel.sessions

@@ -1134,9 +1134,19 @@ local function setup_diffview_keymaps()
       end
     end,
   })
-  vim.keymap.set("n", "<leader>gd", with_diffview(with_diff_repository(function(repo)
+  -- Closes the diff when its tab is current, otherwise focuses or opens it.
+  local toggle_diff = with_diffview(with_diff_repository(function(repo)
     open_diffview(repo)
-  end, repository_worktree_stats)), { desc = "Diff current changes" })
+  end, repository_worktree_stats))
+  require("luanphan.view_container").register_overlay("diff", {
+    visible = current_tab_has_diffview,
+    show = function() if not current_tab_has_diffview() then toggle_diff() end end,
+    close = toggle_diff,
+    alive = function() return find_diffview_tab() ~= nil end,
+  })
+  vim.keymap.set("n", "<leader>gd", function()
+    require("luanphan.view_container").toggle_overlay("diff")
+  end, { desc = "Diff current changes" })
   vim.keymap.set("n", "<leader>gD", with_diffview(with_diff_repository(
     open_branch_diff,
     repository_branch_stats
