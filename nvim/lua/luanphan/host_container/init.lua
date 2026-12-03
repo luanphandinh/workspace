@@ -112,6 +112,14 @@ function M.switch(key, fallback)
   return require("luanphan.view_container").toggle_overlay(name)
 end
 
+-- Switches to the index-th host tab (1 is this machine), as shown in the host tab row.
+function M.switch_tab(index)
+  local tab = M.tabs()[index]
+  if not tab then return false end
+  M.switch(tab.key or nil)
+  return true
+end
+
 -- Forgets a host: back to this machine if it is shown, its tab goes away, and panels drop its panes.
 -- Its panes keep running there; connecting again shows them.
 function M.disconnect(host)

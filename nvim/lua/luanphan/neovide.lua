@@ -88,6 +88,16 @@ local function configure()
     end, { silent = true, desc = "Focus window " .. index })
   end
 
+  -- Cmd+Shift+digit switches to that host tab. Neovide may send the shifted symbol (US layout).
+  local shifted = { "!", "@", "#", "$", "%", "^", "&", "*", "(" }
+  for index = 1, 9 do
+    for _, key in ipairs({ "<D-S-" .. index .. ">", "<D-" .. shifted[index] .. ">" }) do
+      vim.keymap.set({ "n", "i", "t" }, key, function()
+        require("luanphan.host_container").switch_tab(index)
+      end, { silent = true, desc = "Switch to host tab " .. index })
+    end
+  end
+
   local function paste_clipboard()
     local ok, text = pcall(vim.fn.getreg, "+")
     vim.api.nvim_paste(ok and text or "", true, -1)

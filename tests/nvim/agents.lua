@@ -1870,6 +1870,16 @@ assert(vim.wait(3000, function() return header_line() == ' local  [example-host-
 assert(not vim.iter(vim.api.nvim_list_bufs()):any(function(b) return vim.api.nvim_buf_is_valid(b) and vim.b[b].luanphan_view_cwd == key end),
   'disconnected host kept its panes in Neovim')
 assert(remote_panes().stdout:find(remote_dir, 1, true), 'disconnecting stopped the panes on the host')
+-- Cmd+Shift+digit in Neovide switches to that host tab: 1 is this machine, 2 the first connected host.
+vim.g.neovide = true
+require('luanphan.neovide').setup()
+for _, keys in ipairs({ { '<D-S-1>', '<D-S-2>' }, { '<D-!>', '<D-@>' } }) do
+  vim.fn.maparg(keys[1], 't', false, true).callback()
+  assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), keys[1] .. ' did not show this machine')
+  vim.fn.maparg(keys[2], 'n', false, true).callback()
+  assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
+    keys[2] .. ' did not show the first connected host')
+end
 assert(vim.iter(vim.fn.readfile(root .. '/ssh.log')):any(function(line) return line == 'control exit example-host' end),
   'disconnecting did not close the shared SSH connection')
 -- Connecting again shows its running agent.
