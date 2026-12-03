@@ -18,12 +18,14 @@ function M.create(opts)
   local windows, panes = {}, {}
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
+  -- Hidden keeps the connection, panes and buffers; showing again only lays them out.
+  local shown = false
   local creating, focus_on_render, selection, closing_pane
   local focus_sidebar
   local layout_path, layout_stat, layout_options
 
   local refresh, render, open
-  local events = api.nvim_create_augroup("LuanphanTmuxTerminal", { clear = true })
+  local events = api.nvim_create_augroup("LuanphanTmuxTerminal" .. (opts.name or ""), { clear = true })
 
   local function valid(win)
     return win and api.nvim_win_is_valid(win)
@@ -159,7 +161,7 @@ function M.create(opts)
 
   local function switch_session(target, keep_sidebar)
     if session and session.id == target.id then return end
-    panel.hide()
+    panel.teardown()
     focus_sidebar = keep_sidebar
     open(target)
   end
@@ -281,7 +283,7 @@ function M.create(opts)
     prepare_pane = prepare_pane,
     new_keys = new_keys,
     editor = {
-      key = function(group) return "tmux:" .. session.id .. ":" .. group.id end,
+      key = function(group) return "tmux:" .. (opts.name or "") .. session.id .. ":" .. group.id end,
       active = function(group) return group.active.bufnr end,
     },
     reorder = reorder_panes,
@@ -309,7 +311,7 @@ function M.create(opts)
   })
 
   local function render_panel()
-    if not current or not current.active then return end
+    if not shown or not current or not current.active then return end
     local layout = geometry()
     local focus = should_focus(focus_on_render)
     local selected = current.active
@@ -337,7 +339,7 @@ function M.create(opts)
     local ok, err = pcall(render_panel)
     rendering = false
     if not ok then
-      panel.hide()
+      panel.teardown()
       vim.notify("Could not render tmux panes: " .. tostring(err), vim.log.levels.ERROR)
     end
   end
@@ -387,7 +389,7 @@ function M.create(opts)
       end
       render()
     elseif tiles:anchor() then
-      panel.hide()
+      panel.teardown()
     end
     for id, pane in pairs(old) do
       if not listed[id] then
@@ -418,7 +420,7 @@ function M.create(opts)
             batch(commands, function(migrated)
               if client ~= connection then return end
               refresh_pending, refresh_again = false, false
-              if migrated then refresh() else panel.hide() end
+              if migrated then refresh() else panel.teardown() end
             end)
             return
           end
@@ -433,7 +435,19 @@ function M.create(opts)
   end
 
   function panel.hide(closing)
+    if not shown and not tiles:is_open() then return false end
+    shown, focus_on_render, selection, focus_sidebar = false, nil, nil, nil
+    -- Save a pending window reorder now; the loaded order stays for the next show.
+    bar:flush_order()
+    tiles:hide(closing)
+    return true
+  end
+
+  -- Ends the connection and drops the panes: the session went away, the connection failed, or the
+  -- host was disconnected.
+  function panel.teardown(closing)
     if not client and not tiles:is_open() then return false end
+    shown = false
     bar:reset_order()
     local connection, old = client, panes
     client, session, current = nil, nil, nil
@@ -458,7 +472,7 @@ function M.create(opts)
 
   open = function(target)
     views.show_panel(panel, true)
-    session = target
+    shown, session = true, target
     client = connection.attach(tmux, target, {
       flags = "ignore-size,pause-after=5",
       ready = function()
@@ -476,7 +490,7 @@ function M.create(opts)
         if topology_events[event] then refresh() end
       end,
       exit = function(code, message)
-        panel.hide()
+        panel.teardown()
         if code ~= 0 then vim.notify(message or "tmux client disconnected", vim.log.levels.WARN) end
       end,
     })
@@ -487,6 +501,13 @@ function M.create(opts)
   end
 
   function panel.open()
+    if client and client.job then
+      -- Still connected: show what is already mirrored now, then catch up with tmux.
+      views.show_panel(panel, true)
+      shown, focus_on_render = true, true
+      render()
+      return refresh()
+    end
     local body = geometry().body
     local target = tmux:ensure_session(previous_sessions[host_key()], body.width, body.height - 1, start_dir())
     if target then open(target) end
@@ -512,6 +533,12 @@ function M.create(opts)
     group = events, pattern = "LuanphanWorktreeSwitchPre", callback = function() panel.hide() end,
   })
   api.nvim_create_autocmd("VimLeavePre", { group = events, callback = function() if client then client:detach() end end })
+  if opts.host then
+    api.nvim_create_autocmd("User", {
+      group = events, pattern = "LuanphanHostDisconnected",
+      callback = function(event) if event.data.host == opts.host then panel.teardown() end end,
+    })
+  end
 
   return panel
 end

@@ -1,17 +1,21 @@
 local M = {}
 local hosts = require("luanphan.host_container")
-local backend, tmux
+local backend
+-- One panel per host on your regular tmux server, each keeping its connection while hidden.
+local tmux = {}
 
 local function tmux_panel()
-  if not tmux then
-    tmux = require("luanphan.view_container.tmux.panel").create({
+  local current = hosts.host()
+  local key = current or ""
+  if not tmux[key] then
+    tmux[key] = require("luanphan.view_container.tmux.panel").create({
+      name = current and ("@" .. current) or nil, host = current,
       settings = "floating_terminal",
       -- The current host's tab row and folder; a remote host uses its default tmux server.
       header = function() return hosts.header("floating") end,
       cwd = hosts.path,
       server = function()
-        local host = hosts.host()
-        if host then return { host = host, config = vim.g.luanphan_floating_tmux_config } end
+        if current then return { host = current, config = vim.g.luanphan_floating_tmux_config } end
         local socket = vim.g.luanphan_floating_tmux_socket
         if not socket and vim.env.TMUX then
           local inherited = vim.env.TMUX:match("^(.*),%d+,%d+$")
@@ -21,7 +25,7 @@ local function tmux_panel()
       end,
     })
   end
-  return tmux
+  return tmux[key]
 end
 
 local function open_backend()
