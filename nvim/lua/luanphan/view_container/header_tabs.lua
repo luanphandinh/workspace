@@ -64,6 +64,21 @@ function Header:focus()
   return true
 end
 
+-- After a switch the panel lays out a new strip, possibly once a remote host answers; focus it then.
+function Header:refocus_later()
+  local token = {}
+  self.refocus = token
+  local function try()
+    if self.refocus == token and valid(self.win) then
+      self.refocus = nil
+      self:focus()
+    end
+  end
+  self.try_refocus = function() vim.schedule(try) end
+  vim.schedule(try)
+  vim.defer_fn(function() if self.refocus == token then self.refocus = nil end end, 15000)
+end
+
 function Header:close()
   local win = self.win
   self.win, self.anchor = nil, nil
@@ -97,9 +112,8 @@ function Header:layout(anchor, frame)
       item = self.items[self.selected]
       self:render()
       if item.current then return end
+      self:refocus_later()
       self.opts.select(item)
-      -- The panel rebuilds this strip for the new tab; keep the cursor in it.
-      vim.schedule(function() self:focus() end)
     end, opts)
   end
   for _, key in ipairs({ "<CR>", "o" }) do
@@ -126,6 +140,7 @@ function Header:layout(anchor, frame)
     callback = function() vim.schedule(function() self:render() end) end,
   })
   self:render()
+  if self.refocus then self.try_refocus() end
 end
 
 function M.create(opts)

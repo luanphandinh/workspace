@@ -64,7 +64,7 @@ function M.create(opts)
       local directories = {}
       for _, record in ipairs(store.list()) do
         if directories[record.path] == nil then
-          directories[record.path] = require("luanphan.location").parse(record.path) ~= nil
+          directories[record.path] = require("luanphan.host_container").parse(record.path) ~= nil
             or vim.fn.isdirectory(record.path) == 1
         end
         if not live[store.key(record)] and directories[record.path] then

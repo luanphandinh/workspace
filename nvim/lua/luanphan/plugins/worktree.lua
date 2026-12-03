@@ -1951,7 +1951,7 @@ local function setup()
       return false
     end
     -- A remote pane moves the agents location; Neovim's own folder stays local.
-    local location = require("luanphan.location")
+    local location = require("luanphan.host_container")
     if location.parse(instance.path) then
       if instance.path ~= location.current() then location.set(instance.path) end
     else

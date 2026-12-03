@@ -67,6 +67,9 @@ function M.panel_painted(panel)
 	if previous then previous.hide() end
 end
 
+-- The overlay in front: a floating view over a tab-filling one.
+M.front_overlay = front_overlay
+
 function M.toggle_overlay(name)
 	local front = front_overlay()
 	if front == name then
@@ -204,7 +207,7 @@ function Container:live_tabs(context, closing_buf)
 	for _, kind in ipairs(source.kinds) do
 		for path, buffers in pairs(grouped[kind] or {}) do
 			-- A remote location (host:/path) has no local folder to check.
-			if context or require("luanphan.location").parse(path) or vim.fn.isdirectory(path) == 1 then
+			if context or require("luanphan.host_container").parse(path) or vim.fn.isdirectory(path) == 1 then
 				for index, buf in ipairs(buffers) do
 					items[#items + 1] = {
 						id = buf, bufnr = buf, kind = kind, path = path, last_used = source.last_used(buf),

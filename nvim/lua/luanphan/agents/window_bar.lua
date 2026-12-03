@@ -1,7 +1,7 @@
 -- Agents sidebar: the panel supplies the rows; selecting one goes through the workspace switcher.
 local M = {}
 local agents = require("luanphan.agents.main")
-local location = require("luanphan.location")
+local location = require("luanphan.host_container")
 
 function M.select_session(session, opts)
   if not session then return false end

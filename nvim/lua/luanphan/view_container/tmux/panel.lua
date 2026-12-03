@@ -13,7 +13,8 @@ local settings = require("luanphan.global_settings")
 function M.create(opts)
   local panel = {}
   local tmux = tmux_client.new(opts.server)
-  local client, session, previous_session
+  -- The session shown last on each host, to show again there.
+  local client, session, previous_sessions = nil, nil, {}
   local windows, panes = {}, {}
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
@@ -37,7 +38,15 @@ function M.create(opts)
       layout_options = settings.read(path)[opts.settings]
       layout_path, layout_stat = path, vim.uv.fs_stat(path)
     end
-    return views.layout(layout_options)
+    return views.layout(layout_options, opts.header and { header = require("luanphan.host_container").has_tabs() } or nil)
+  end
+
+  local function host_key()
+    return opts.server().host or ""
+  end
+
+  local function start_dir()
+    return opts.cwd and opts.cwd() or vim.fn.getcwd()
   end
 
   local function run(args, after, failed)
@@ -124,7 +133,7 @@ function M.create(opts)
   end
 
   local function new_window()
-    if session then run({ "new-window", "-t", session.id .. ":", "-c", vim.fn.getcwd() }, focus_new_pane) end
+    if session then run({ "new-window", "-t", session.id .. ":", "-c", start_dir() }, focus_new_pane) end
   end
 
   local function new_tab()
@@ -266,6 +275,7 @@ function M.create(opts)
     tabs = function(group) return group.items end,
     insert_after_active = true,
     relayout = function() render() end,
+    header = opts.header,
     navigate = navigate,
     bar = function() return bar end,
     prepare_pane = prepare_pane,
@@ -452,7 +462,7 @@ function M.create(opts)
     client = connection.attach(tmux, target, {
       flags = "ignore-size,pause-after=5",
       ready = function()
-        previous_session = target.id
+        previous_sessions[host_key()] = target.id
         refresh()
       end,
       pane = function(id) return panes[id] end,
@@ -478,7 +488,7 @@ function M.create(opts)
 
   function panel.open()
     local body = geometry().body
-    local target = tmux:ensure_session(previous_session, body.width, body.height - 1)
+    local target = tmux:ensure_session(previous_sessions[host_key()], body.width, body.height - 1, start_dir())
     if target then open(target) end
   end
 

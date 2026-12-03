@@ -1,12 +1,17 @@
 local M = {}
-local views = require("luanphan.view_container")
+local hosts = require("luanphan.host_container")
 local backend, tmux
 
 local function tmux_panel()
   if not tmux then
     tmux = require("luanphan.view_container.tmux.panel").create({
       settings = "floating_terminal",
+      -- The current host's tab row and folder; a remote host uses its default tmux server.
+      header = function() return hosts.header("floating") end,
+      cwd = hosts.path,
       server = function()
+        local host = hosts.host()
+        if host then return { host = host, config = vim.g.luanphan_floating_tmux_config } end
         local socket = vim.g.luanphan_floating_tmux_socket
         if not socket and vim.env.TMUX then
           local inherited = vim.env.TMUX:match("^(.*),%d+,%d+$")
@@ -21,7 +26,12 @@ end
 
 local function open_backend()
   local settings = require("luanphan.global_settings").read().floating_terminal
-  if settings.backend == "shell" then return require("luanphan.view_container.floating_shell") end
+  if settings.backend == "shell" then
+    if hosts.host() then
+      vim.notify("The shell backend runs on this machine only; set floating_terminal.backend to \"tmux\"", vim.log.levels.WARN)
+    end
+    return require("luanphan.view_container.floating_shell")
+  end
   if vim.fn.executable("tmux") == 1 then return tmux_panel() end
   vim.notify("tmux is unavailable. Set floating_terminal.backend to \"shell\" to use a local shell.", vim.log.levels.ERROR)
 end
@@ -39,10 +49,10 @@ function M.visible()
   return backend ~= nil and backend.visible() or false
 end
 
-views.register_overlay("floating", { visible = M.visible, show = M.open, hide = M.hide })
+hosts.register("floating", { visible = M.visible, show = M.open, hide = M.hide })
 
 function M.toggle()
-  return views.toggle_overlay("floating")
+  return require("luanphan.view_container").toggle_overlay("floating")
 end
 
 return M

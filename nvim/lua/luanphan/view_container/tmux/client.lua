@@ -23,7 +23,7 @@ function Server:argv(args)
   if options.config and (not options.host or options.config == "/dev/null") then
     vim.list_extend(command, { "-f", options.config })
   end
-  return require("luanphan.location").command(options.host, vim.list_extend(command, args))
+  return require("luanphan.host_container").command(options.host, vim.list_extend(command, args))
 end
 
 local function environment()
@@ -73,20 +73,21 @@ function Server:sessions()
   return sessions
 end
 
-function Server:ensure_session(previous, width, height)
+function Server:ensure_session(previous, width, height, cwd)
   local sessions = self:sessions()
   for _, session in ipairs(sessions) do
     if session.id == previous then return session end
   end
   if sessions[1] then return sessions[1] end
   local result = self:run({
-    "new-session", "-dA", "-s", "terminal", "-c", vim.fn.getcwd(),
+    "new-session", "-dA", "-s", "terminal", "-c", cwd or vim.fn.getcwd(),
     "-x", tostring(width), "-y", tostring(height),
   })
   -- Another client may have created the first session after list-sessions.
   local session = self:sessions()[1]
   if session then return session end
-  vim.notify(vim.trim(result.stderr or "Could not create tmux session"), vim.log.levels.ERROR)
+  local reason = vim.trim(result.stderr or "")
+  vim.notify(reason ~= "" and reason or "Could not create a tmux session", vim.log.levels.ERROR)
 end
 
 -- tmux answers commands in the order it receives them, so requests are sent right away and

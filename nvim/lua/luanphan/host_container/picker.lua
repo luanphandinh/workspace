@@ -1,6 +1,7 @@
--- <leader>wc: pick a host from the SSH config (or type one), pick its folder, and show its agents.
+-- <leader>wc: pick a host from the SSH config (or type one), pick its folder, and show it. Picking a
+-- connected host disconnects it.
 local M = {}
-local location = require("luanphan.location")
+local location = require("luanphan.host_container")
 
 local function ssh_dir()
   return vim.fn.expand("~/.ssh")
@@ -84,20 +85,31 @@ function M.connect(host)
         vim.notify("Use an absolute folder on " .. host, vim.log.levels.ERROR)
         return
       end
-      require("luanphan.agents.main").show_location(location.key(host, path))
+      location.switch(location.key(host, path), "agents")
     end)
 end
 
 function M.pick()
   local items = { { id = false, label = "local (this machine)", ordinal = "local", local_machine = true } }
-  for _, entry in ipairs(M.list()) do
+  local connected = location.connected()
+  local hosts = M.list()
+  -- A host typed in by hand is not in the SSH config, but can still be connected.
+  for _, host in ipairs(connected) do
+    if not vim.iter(hosts):find(function(entry) return entry.host == host end) then hosts[#hosts + 1] = { host = host } end
+  end
+  for _, entry in ipairs(hosts) do
     local label = entry.address and entry.address ~= entry.host and (entry.host .. " (" .. entry.address .. ")") or entry.host
-    items[#items + 1] = { id = entry.host, label = label }
+    local is_connected = vim.tbl_contains(connected, entry.host)
+    items[#items + 1] = {
+      id = entry.host, ordinal = label, connected = is_connected,
+      label = label .. (is_connected and "  · connected" or "  · disconnected"),
+    }
   end
   items[#items + 1] = { id = false, label = "Other host…", ordinal = "other" }
   local views = require("luanphan.view_container")
   views.select("Remote hosts", items, function(choice)
-    if choice.local_machine then return require("luanphan.agents.main").show_location(nil) end
+    if choice.local_machine then return location.switch(nil, "agents") end
+    if choice.connected then return location.disconnect(choice.id) end
     if choice.id then return M.connect(choice.id) end
     vim.ui.input({ prompt = "Host (ssh name or user@address): " }, function(host)
       host = vim.trim(host or "")

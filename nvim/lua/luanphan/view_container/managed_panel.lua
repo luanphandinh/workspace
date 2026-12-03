@@ -9,7 +9,7 @@ local terminal_session = require("luanphan.view_container.terminal_session")
 local terminal = require("luanphan.view_container.terminal")
 local pane_status = require("luanphan.view_container.pane_status")
 local M = {}
-local location = require("luanphan.location")
+local location = require("luanphan.host_container")
 
 local function icon_highlight(kind)
   return "LuanphanViewIcon" .. kind:gsub("^%l", string.upper)

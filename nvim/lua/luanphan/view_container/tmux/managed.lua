@@ -2,7 +2,7 @@ local api, uv = vim.api, vim.uv
 local pty = require("luanphan.view_container.tmux.pane")
 local client = require("luanphan.view_container.tmux.client")
 local connection = require("luanphan.view_container.tmux.connection")
-local location = require("luanphan.location")
+local location = require("luanphan.host_container")
 
 local M = {}
 
@@ -184,7 +184,7 @@ function M.create(opts)
       end,
       exit = function()
         group.client = nil
-        if state.leaving then return end
+        if state.leaving or group.dropped then return end
         local current = records(group.id, group.host)
         local healthy = current or run({ "show-options", "-sv", "exit-empty" }, group.host)
         local remaining = {}
@@ -305,6 +305,26 @@ function M.create(opts)
     end
   end
 
+  -- Drops a disconnected host's panes from this Neovim; they keep running there.
+  local function drop_host(host)
+    for workspace, group in pairs(state.groups) do
+      if group.host == host then
+        group.dropped, state.groups[workspace] = true, nil
+        local attached = group.client
+        group.client = nil
+        for id, pane in pairs(group.panes) do
+          group.panes[id], state.buffers[pane.bufnr], pane.client = nil, nil, nil
+          if api.nvim_buf_is_valid(pane.bufnr) then pcall(api.nvim_buf_delete, pane.bufnr, { force = true }) end
+        end
+        if attached then attached:detach() end
+      end
+    end
+    state.pane_index = nil
+    for endpoint in pairs(state.restored_endpoints or {}) do
+      if vim.startswith(endpoint, host .. ":") then state.restored_endpoints[endpoint] = nil end
+    end
+  end
+
   function backend.adopt(buf, record)
     if record.data.title then vim.b[buf].term_title = record.data.title end
     return attach(buf, record, false)
@@ -380,8 +400,12 @@ function M.create(opts)
     pane.client:request_batch(commands)
   end
 
+  local events = api.nvim_create_augroup(opts.augroup, { clear = true })
+  api.nvim_create_autocmd("User", {
+    group = events, pattern = "LuanphanHostDisconnected", callback = function(event) drop_host(event.data.host) end,
+  })
   api.nvim_create_autocmd("VimLeavePre", {
-    group = api.nvim_create_augroup(opts.augroup, { clear = true }),
+    group = events,
     callback = function()
       state.leaving = true
       flush_pane_order()
