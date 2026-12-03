@@ -203,7 +203,8 @@ function Container:live_tabs(context, closing_buf)
 	local items = {}
 	for _, kind in ipairs(source.kinds) do
 		for path, buffers in pairs(grouped[kind] or {}) do
-			if context or vim.fn.isdirectory(path) == 1 then
+			-- A remote location (host:/path) has no local folder to check.
+			if context or require("luanphan.location").parse(path) or vim.fn.isdirectory(path) == 1 then
 				for index, buf in ipairs(buffers) do
 					items[#items + 1] = {
 						id = buf, bufnr = buf, kind = kind, path = path, last_used = source.last_used(buf),
@@ -368,6 +369,7 @@ end
 
 function Container:layout_sidebar(anchor, layout)
 	self.opts.bar():layout(anchor, layout)
+	if self.opts.header then self.opts.header():layout(anchor, layout.header) end
 end
 
 function Container:bind_title(bufnr)

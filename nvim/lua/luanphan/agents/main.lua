@@ -35,12 +35,23 @@ M.panel = require("luanphan.view_container.managed_panel").create(M, {
   defaults = selection.defaults,
   extend_api = selection.attach,
   hint_open = agent_key, toggle = M.toggle,
-  workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
+  workspace = function(cwd)
+    -- A remote location groups its own panes; worktree lookups need local files.
+    if require("luanphan.location").parse(cwd) then return cwd end
+    return require("luanphan.plugins.worktree").agent_workspace(cwd)
+  end,
   group = "LuanphanAgentPanel", startup_group = "LuanphanAgentStartup", startup_flag = "luanphan_agent_startup_restored",
   view = {
     layout = function()
       return view_container.layout(require("luanphan.global_settings").read().agent_float,
-        { border = "single", zindex = 45, min_height = 12 })
+        { border = "single", zindex = 45, min_height = 12, header = #require("luanphan.location").tabs() > 1 })
+    end,
+    -- Host tabs above the panel once a host is connected: this machine and each connected host.
+    header = function()
+      M.host_header = M.host_header or require("luanphan.location").tab_header(function(tab)
+        M.show_location(tab.key or nil)
+      end)
+      return M.host_header
     end,
     bar = function() return require("luanphan.agents.window_bar").bar end,
     highlights = "NormalFloat:Normal,EndOfBuffer:,WinBar:Normal,WinBarNC:Normal,"
@@ -58,6 +69,22 @@ view_container.register_overlay("agents", {
   show = function() return M.panel.reopen() end,
   hide = function() return M.hide() end,
 })
+
+-- Agents show one host at a time: changing host hides the other host's panes.
+vim.api.nvim_create_autocmd("User", {
+  group = vim.api.nvim_create_augroup("LuanphanAgentLocation", { clear = true }),
+  pattern = "LuanphanLocationChanged",
+  callback = function(event)
+    if event.data.host ~= event.data.previous then M.hide() end
+  end,
+})
+
+function M.show_location(key)
+  require("luanphan.location").set(key)
+  -- Still shown means the host did not change: show that location's panes in place.
+  if M.panel.visible() then return M.panel.reopen() end
+  return view_container.toggle_overlay("agents")
+end
 
 M.sessions = M.panel.sessions
 M.instances = M.panel.instances

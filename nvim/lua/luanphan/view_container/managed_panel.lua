@@ -9,6 +9,7 @@ local terminal_session = require("luanphan.view_container.terminal_session")
 local terminal = require("luanphan.view_container.terminal")
 local pane_status = require("luanphan.view_container.pane_status")
 local M = {}
+local location = require("luanphan.location")
 
 local function icon_highlight(kind)
   return "LuanphanViewIcon" .. kind:gsub("^%l", string.upper)
@@ -112,7 +113,7 @@ function M.create(owner, opts)
     choices = default_choices,
     new_keys = new_keys,
     bind_actions = bind_actions,
-    context = vim.fn.getcwd,
+    context = location.current,
     panes = {
       backend = backend, kinds = opts.kinds,
       kind = function(buf) return vim.b[buf].luanphan_view_kind end,
@@ -301,7 +302,7 @@ function M.create(owner, opts)
   function owner.restore_running()
     local running = {}
     backend.restore(function(record)
-      if providers[record.data.kind] and vim.fn.isdirectory(record.data.cwd) == 1 then
+      if providers[record.data.kind] and (location.parse(record.data.cwd) or vim.fn.isdirectory(record.data.cwd) == 1) then
         running[#running + 1] = record
       end
     end)
@@ -412,7 +413,9 @@ function M.create(owner, opts)
     local bar
     bar = container:create_bar(vim.tbl_extend("force", {
       groups = function()
-        return views.workspace_groups(panel.instances(true), function(instance)
+        local instances = panel.instances(true)
+        if bar_opts.include then instances = vim.tbl_filter(bar_opts.include, instances) end
+        return views.workspace_groups(instances, function(instance)
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
             label = instance.label, icon = providers[instance.kind].icon, thread = instance,

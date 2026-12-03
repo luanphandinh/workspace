@@ -1950,12 +1950,19 @@ local function setup()
     if instance.bufnr and not terminal.running(instance.bufnr) then
       return false
     end
-    if instance.path ~= safe_getcwd() then
-      if not switch_to(instance.path, "agent project", nil, agent_windows) then
-        return false
-      end
+    -- A remote pane moves the agents location; Neovim's own folder stays local.
+    local location = require("luanphan.location")
+    if location.parse(instance.path) then
+      if instance.path ~= location.current() then location.set(instance.path) end
     else
-      recent_paths.touch(instance.path)
+      if location.host() then location.set(nil) end
+      if instance.path ~= safe_getcwd() then
+        if not switch_to(instance.path, "agent project", nil, agent_windows) then
+          return false
+        end
+      else
+        recent_paths.touch(instance.path)
+      end
     end
     if instance.thread_id and not instance.bufnr then
       return agents.resume(instance, opts)

@@ -44,6 +44,20 @@ function M.float_geometry(frame, layout)
   return body, bar
 end
 
+-- One row spanning the body and its window bar, for a header strip above both.
+local function header_frame(row, body, bar, zindex)
+  local function edges(frame)
+    local border = frame.border and frame.border ~= "none" and 2 or 0
+    return frame.col, frame.col + frame.width + border
+  end
+  local left, right = edges(body)
+  if bar then
+    local bar_left, bar_right = edges(bar)
+    left, right = math.min(left, bar_left), math.max(right, bar_right)
+  end
+  return { relative = "editor", row = row, col = left, width = right - left, height = 1, border = "none", zindex = zindex }
+end
+
 function M.layout(settings, opts)
   opts = opts or {}
   local border = opts.border or (settings.display_style == "tile" and "single" or "none")
@@ -54,7 +68,7 @@ function M.layout(settings, opts)
     -- Docked panels are part of the editor layout, so floating panels always draw over them.
     border = border, zindex = opts.zindex or (opts.docked and 30 or 40),
   }
-  local body, bar
+  local body, bar, header
   if opts.docked then
     if opts.win and vim.api.nvim_win_is_valid(opts.win) then
       frame.row, frame.col = unpack(vim.api.nvim_win_get_position(opts.win))
@@ -64,9 +78,14 @@ function M.layout(settings, opts)
     local sidebar = math.min(42, math.max(3, math.floor(frame.width * 0.3)))
     body, bar = M.divide(frame, settings.window_bar_style, sidebar)
   else
+    local header_row
+    if opts.header and frame.height > 6 then
+      header_row, frame.row, frame.height = frame.row, frame.row + 1, frame.height - 1
+    end
     body, bar = M.float_geometry(frame, settings)
+    if header_row then header = header_frame(header_row, body, bar, frame.zindex) end
   end
-  return { body = body, bar = bar, display_style = settings.display_style, bar_style = settings.window_bar_style,
+  return { body = body, bar = bar, header = header, display_style = settings.display_style, bar_style = settings.window_bar_style,
     tile_layout = settings.tile_layout }
 end
 

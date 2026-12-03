@@ -4,6 +4,7 @@ vim.g.maplocalleader = " "
 require("luanphan.remote_tunnel").setup()
 require("luanphan.neovide").setup()
 require("luanphan.ssh_clipboard").setup()
+require("luanphan.location")
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then

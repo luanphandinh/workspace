@@ -230,6 +230,9 @@ local function sync_grid(pane, win)
     end
     if pane.resizing ~= request then return end
     pane.resizing = nil
+    -- A restored pane skips its first paint while a resize is pending (see M.paint); paint it now.
+    -- Over a slow connection the resize is sent before the connection is ready, so this is common.
+    if not pane.ready and not pane.painted and not pane.capturing and not pane.repaint then return M.paint(pane) end
     if pane.rebuild or pane.resync then request_refresh(pane) elseif pane.repaint then pane.repaint(pane) end
   end)
 end

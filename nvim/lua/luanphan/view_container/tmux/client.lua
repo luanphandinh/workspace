@@ -10,16 +10,20 @@ function M.new(options)
   return setmetatable({ options = options }, Server)
 end
 
+-- A server with a host runs there over SSH. Local socket and config paths mean nothing on that host,
+-- so it uses the named server and only an empty config.
 function Server:argv(args)
   local command = { "tmux" }
   local options = self.options()
-  if options.socket and options.socket ~= "" then
+  if options.socket and options.socket ~= "" and not options.host then
     vim.list_extend(command, { "-S", options.socket })
   elseif options.name then
     vim.list_extend(command, { "-L", options.name })
   end
-  if options.config then vim.list_extend(command, { "-f", options.config }) end
-  return vim.list_extend(command, args)
+  if options.config and (not options.host or options.config == "/dev/null") then
+    vim.list_extend(command, { "-f", options.config })
+  end
+  return require("luanphan.location").command(options.host, vim.list_extend(command, args))
 end
 
 local function environment()
@@ -29,7 +33,9 @@ local function environment()
 end
 
 function Server:run(args)
-  return vim.system(self:argv(args), { text = true, clear_env = true, env = environment() }):wait(2000)
+  -- The first call to a host also opens its SSH connection.
+  local timeout = self.options().host and 15000 or 2000
+  return vim.system(self:argv(args), { text = true, clear_env = true, env = environment() }):wait(timeout)
 end
 
 function Server:load_window_order(session)
