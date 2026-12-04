@@ -384,9 +384,80 @@ function M.create(opts)
     return ok and sent > 0
   end
 
+  -- Status. hc records what each program reports about itself (OSC 7501: idle, working, done,
+  -- blocked or error) and drops it when that program ends. One `hc events` stream follows it for
+  -- every terminal of this panel, so a pane's status is hc's own: right for panes that changed
+  -- while hidden or while Neovim was closed, and the same as other hc clients show.
+  local statuses, status_listener = {}, nil
+
+  local function tell_status(pane, status)
+    if status_listener then vim.schedule(function()
+      if state.buffers[pane.bufnr] == pane then status_listener(pane.bufnr, status) end
+    end) end
+  end
+
+  local function set_status(address, record)
+    local status = type(record) == "table" and type(record.state) == "string" and record.state or nil
+    if statuses[address] == status then return end
+    statuses[address] = status
+    for _, pane in pairs(state.buffers) do
+      -- A program that ended has no status left: "clear" removes the one it last reported.
+      if pane.address == address then tell_status(pane, status or "clear") end
+    end
+  end
+
+  local function status_event(line)
+    local message = decode(line)
+    if not message then return end
+    for _, item in ipairs(type(message.terminals) == "table" and message.terminals or {}) do
+      if type(item) == "table" and item.address then set_status(item.address, item.status) end
+    end
+    local params = message.method == "event" and type(message.params) == "table" and message.params
+    if params and params.type == "status" and params.terminal and type(params.data) == "table" then
+      set_status(params.terminal, params.data.status)
+    end
+  end
+
+  local function watch_status(delay)
+    if state.status_job or state.leaving then return end
+    local partial, heard = "", false
+    local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json", "--label", panel_label }, {
+      clear_env = true, env = environment(),
+      on_stdout = function(_, data)
+        heard = true
+        data[1] = partial .. data[1]
+        partial = table.remove(data)
+        for _, line in ipairs(data) do status_event(line) end
+      end,
+      on_exit = function(job)
+        if state.status_job ~= job then return end
+        state.status_job = nil
+        -- The core restarted or is not there yet: listen again, slower while it stays away.
+        local wait = heard and 1000 or math.min((delay or 1000) * 2, 30000)
+        vim.defer_fn(function()
+          if next(state.buffers) then watch_status(wait) end
+        end, wait)
+      end,
+    })
+    if ok and job > 0 then state.status_job = job end
+  end
+
+  -- callback(buf, status) runs when hc's status for a pane changes.
+  function backend.on_status(callback)
+    status_listener = callback
+  end
+
+  -- Whether hc has a status for the pane, so nothing else should guess one.
+  function backend.reports_status(buf)
+    local pane = state.buffers[buf]
+    return pane ~= nil and statuses[pane.address] ~= nil
+  end
+
   local function attach(buf, record, launch)
     record.bufnr, record.process = buf, backend
     state.buffers[buf], state.pane_index = record, nil
+    watch_status()
+    if statuses[record.address] then tell_status(record, statuses[record.address]) end
     local vars = vim.b[buf]
     vars.luanphan_persist_term = true
     vars.luanphan_hc_terminal, vars.luanphan_view_kind, vars.luanphan_view_cwd = record.address, record.data.kind, record.data.cwd
@@ -585,6 +656,7 @@ function M.create(opts)
     group = events,
     callback = function()
       state.leaving = true
+      if state.status_job then pcall(vim.fn.jobstop, state.status_job) end
       flush()
     end,
   })
@@ -593,6 +665,13 @@ function M.create(opts)
     pane.process = backend
     require("luanphan.view_container.terminal").register(buf, backend)
   end
+  -- A reloaded config starts its own stream: the old one feeds the old callbacks.
+  if state.status_job then
+    local old = state.status_job
+    state.status_job = nil
+    pcall(vim.fn.jobstop, old)
+  end
+  if next(state.buffers) then watch_status() end
 
   return backend
 end

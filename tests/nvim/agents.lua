@@ -1984,6 +1984,12 @@ local win = vim.fn.win_findbuf(buf)[1]
 local size = (vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar == "" and 0 or 1)) .. " " .. vim.api.nvim_win_get_width(win)
 assert(text(buf):find("\n" .. size .. "%s*\n"), "terminal size is not " .. size)
 assert(text(buf):find("\nrow%-1%s*\n"), "scrollback is missing row-1")
+-- The status is hc's own. This report puts the state last, which the panel's own decoder cannot
+-- read, so the status can only have come from hc; hc drops it when the program ends.
+terminal.send(buf, "sh -c 'printf \"\\033]7501;app=demo:state=blocked:kind=question\\007\"; sleep 30'\r")
+wait("the status hc reports", function() return vim.b[buf].luanphan_view_status == "blocked" end)
+terminal.send(buf, "\3")
+wait("the status cleared when the program ended", function() return vim.b[buf].luanphan_view_status == "clear" end)
 -- Another client (the herdr app) takes the terminal's size; refocusing Neovim gives it back.
 local hc_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
 local function hc_size()

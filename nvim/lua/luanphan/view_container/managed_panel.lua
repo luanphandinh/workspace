@@ -181,14 +181,29 @@ function M.create(owner, opts)
     local decode = provider.status and provider.status.decode or pane_status.from_osc
     local status = decode(sequence)
     local title = terminal.request_title(sequence)
+    -- A backend that reports the pane's status itself is the only source of it: what the
+    -- decoders read from the output is then used for titles and session ids only.
+    local reported = backend.reports_status ~= nil and backend.reports_status(bufnr)
     -- Decoders may call emit from inside the terminal callback; the work always runs later.
-    local function emit(event) vim.schedule(function() apply_event(bufnr, kind, event) end) end
+    local function emit(event)
+      if reported then
+        event.status = nil
+        if next(event) == nil then return end
+      end
+      vim.schedule(function() apply_event(bufnr, kind, event) end)
+    end
     if status then emit({ status = status }) end
     if provider.decode_event then
       provider.decode_event(bufnr, { sequence = sequence, title = title, status = status }, emit)
     elseif title then
       emit({ refresh_title = true })
     end
+  end
+
+  if backend.on_status then
+    backend.on_status(function(bufnr, status)
+      if vim.api.nvim_buf_is_valid(bufnr) then apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = status }) end
+    end)
   end
 
   local function watch(group)
