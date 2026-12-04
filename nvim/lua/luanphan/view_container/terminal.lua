@@ -1,8 +1,21 @@
 local M = {}
 local api = vim.api
 local tmux = require("luanphan.view_container.tmux.pane")
-local herdr = require("luanphan.view_container.herdr.pane")
 local closing_tiles = {}
+-- Backends whose panes are plain terminal jobs (hc attach) but whose process lives elsewhere.
+local processes = vim.luanphan_view_processes or {}
+vim.luanphan_view_processes = processes
+
+function M.register(buf, process)
+  processes[buf] = process
+  api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf, once = true, callback = function() processes[buf] = nil end,
+  })
+end
+
+function M.process(buf)
+  return processes[buf]
+end
 
 local function local_job(buf)
   if type(buf) ~= "number" or not api.nvim_buf_is_valid(buf) then return end
@@ -12,8 +25,7 @@ end
 
 function M.running(buf)
   if type(buf) ~= "number" or not api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "terminal" then return false end
-  local remote = herdr.for_buffer(buf)
-  if remote then return remote.process.running(buf) end
+  if processes[buf] then return processes[buf].running(buf) end
   local pane = tmux.for_buffer(buf)
   if pane then
     if pane.process and pane.process.running then return pane.process.running(buf) end
@@ -26,8 +38,6 @@ function M.running(buf)
 end
 
 function M.send(buf, bytes)
-  local remote = herdr.for_buffer(buf)
-  if remote then return herdr.input(remote, bytes) end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.input(pane, bytes) end
   local job = local_job(buf)
@@ -36,17 +46,8 @@ function M.send(buf, bytes)
   return ok and result > 0
 end
 
--- A mouse key over a terminal that Neovim does not forward itself (herdr panes); returns the key
--- for Neovim to handle, or "" when the pane took it.
-function M.mouse(buf, key, button, action)
-  local remote = herdr.for_buffer(buf)
-  if remote then return herdr.click(remote, key, button, action) end
-  return key
-end
-
 function M.stop(buf)
-  local remote = herdr.for_buffer(buf)
-  if remote then return remote.process.stop(buf) end
+  if processes[buf] then return processes[buf].stop(buf) end
   local pane = tmux.for_buffer(buf)
   if pane then return pane.process and pane.process.stop(buf) or false end
   local job = local_job(buf)
@@ -129,7 +130,6 @@ end
 
 function M.save_view(win, buf)
   if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf or vim.bo[buf].buftype ~= "terminal" then return end
-  if herdr.for_buffer(buf) then return end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.save_view(pane, win) end
   local ok, view = pcall(api.nvim_win_call, win, vim.fn.winsaveview)
@@ -155,8 +155,6 @@ end
 
 function M.show_view(win, buf, opened)
   if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf then return end
-  local remote = herdr.for_buffer(buf)
-  if remote then return herdr.show_view(remote) end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.show_view(pane, win) end
   local job = vim.b[buf].terminal_job_id

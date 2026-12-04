@@ -1,0 +1,388 @@
+-- Panel backend on herdr-core (`hc`): one hc terminal per pane, shown in a plain Neovim terminal
+-- running `hc attach`. hc passes the program's output through unchanged, so Neovim's terminal
+-- handles titles, modes, mouse and scrollback itself, as with tmux control mode. Other hc clients
+-- (the herdr app) can attach to the same terminals. Pane metadata lives in an hc label.
+local api, uv = vim.api, vim.uv
+
+local M = {}
+
+-- A new terminal runs this, which waits for its launch file: the panel writes it once its attach
+-- has given the terminal the window's size. The file sets Neovim's environment and the command.
+local launcher = [[
+i=0
+while [ ! -e "$1" ]; do
+  i=$((i + 1))
+  [ "$i" -gt 600 ] && exit 1
+  sleep 0.05
+done
+. "$1" || exit
+rm -f -- "$1"
+exec "$@"
+]]
+
+function M.create(opts)
+  local state = (opts.state_key and vim[opts.state_key]) or { buffers = {} }
+  if opts.state_key then vim[opts.state_key] = state end
+  local backend = { state = state }
+  local binary = opts.binary or "herdr-core"
+  local panel_label = "luanphan-panel=" .. opts.panel
+  local history = 10000
+  local script = vim.fn.stdpath("state") .. "/hc-launch.sh"
+  local store_path = vim.fn.stdpath("state") .. "/hc-" .. opts.panel .. ".json"
+
+  local function environment()
+    local env = vim.fn.environ()
+    env.TMUX, env.TMUX_PANE = nil, nil
+    if opts.session then env.HC_SESSION = opts.session end
+    return env
+  end
+
+  local function decode(text)
+    local ok, value = pcall(vim.json.decode, text or "")
+    return ok and type(value) == "table" and value or nil
+  end
+
+  local function run(args)
+    local ok, job = pcall(vim.system, vim.list_extend({ binary }, args), { text = true, clear_env = true, env = environment() })
+    if not ok then return nil, job end
+    local result = job:wait(5000)
+    if result.code ~= 0 then return nil, vim.trim((result.stderr or "") .. (result.stdout or "")) end
+    return decode(result.stdout) or {}, result.stdout
+  end
+
+  local function run_async(args)
+    pcall(vim.system, vim.list_extend({ binary }, args), { text = true, clear_env = true, env = environment() })
+  end
+
+  -- The herdr app shows only terminals in its layout document: spaces > tabs > panes. Each pane
+  -- gets a tab in the space for its workspace folder, made when missing.
+  local function rpc(method, params)
+    local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n"
+    local ok, job = pcall(vim.system, { binary, "connect" }, { text = true, stdin = request, clear_env = true, env = environment() })
+    if not ok then return end
+    local reply = decode(vim.split(job:wait(5000).stdout or "", "\n")[1])
+    return reply and reply.result, reply and reply.error
+  end
+
+  local function new_id(prefix, seed)
+    return prefix .. vim.fn.sha256(seed .. uv.hrtime() .. math.random()):sub(1, 32)
+  end
+
+  local function each_block(node, callback)
+    if type(node) ~= "table" then return end
+    if node.type == "block" then callback(node) end
+    for _, child in ipairs(node.children or {}) do each_block(child, callback) end
+  end
+
+  -- change(spaces) edits the layout in place and returns true when it changed.
+  local function edit_layout(change)
+    if not opts.app_layout then return end
+    for _ = 1, 3 do
+      local current = rpc("doc.get", { name = opts.app_layout })
+      if not current then return end
+      local layout = type(current.value) == "table" and current.value or {}
+      layout.spaces = type(layout.spaces) == "table" and layout.spaces or {}
+      if not change(layout.spaces) then return end
+      local _, err = rpc("doc.set", { name = opts.app_layout, value = layout, version = current.version })
+      if not err or vim.tbl_get(err, "data", "kind") ~= "conflict" then return end
+    end
+  end
+
+  local function show_in_app(panes)
+    edit_layout(function(spaces)
+      local shown = {}
+      for _, space in ipairs(spaces) do
+        for _, tab in ipairs(space.tabs or {}) do
+          each_block(tab.root, function(block) shown[vim.tbl_get(block, "content", "terminal") or ""] = true end)
+        end
+      end
+      local changed = false
+      for _, pane in ipairs(panes) do
+        if not shown[pane.address] then
+          local folder = pane.data.workspace or pane.data.cwd
+          local space = vim.iter(spaces):find(function(item) return item.folder == folder and not item.machine end)
+          if not space then
+            space = { id = new_id("sp", folder), name = "", folder = folder, tabs = {} }
+            spaces[#spaces + 1] = space
+          end
+          space.tabs = space.tabs or {}
+          local tab = new_id("tb", pane.address)
+          space.tabs[#space.tabs + 1] = { id = tab, name = "", root = {
+            id = tab, type = "row",
+            children = { { id = new_id("pd", pane.address), type = "block", content = { terminal = pane.address } } },
+          } }
+          shown[pane.address], changed = true, true
+        end
+      end
+      return changed
+    end)
+  end
+
+  -- Drops the terminal's tab, and its space when that was the last tab.
+  local function hide_in_app(address)
+    edit_layout(function(spaces)
+      local changed = false
+      for index = #spaces, 1, -1 do
+        local space, emptied = spaces[index], false
+        for tab_index = #(space.tabs or {}), 1, -1 do
+          local only = true
+          local found = false
+          each_block(space.tabs[tab_index].root, function(block)
+            if vim.tbl_get(block, "content", "terminal") == address then found = true else only = false end
+          end)
+          if found and only then
+            table.remove(space.tabs, tab_index)
+            changed, emptied = true, true
+          end
+        end
+        if emptied and #space.tabs == 0 then table.remove(spaces, index) end
+      end
+      return changed
+    end)
+  end
+
+  -- The window order is this Neovim's layout, so it stays in a local file.
+  function backend.load_window_order()
+    local ok, lines = pcall(vim.fn.readfile, store_path)
+    local data = ok and decode(table.concat(lines, "\n"))
+    if data and vim.islist(data.window_order) then return data.window_order end
+  end
+
+  function backend.save_window_order(order)
+    vim.fn.mkdir(vim.fs.dirname(store_path), "p")
+    return vim.fn.writefile({ vim.json.encode({ window_order = order }), }, store_path) == 0
+  end
+
+  -- Writes changed metadata once, after a burst of updates.
+  local pending, timer = {}, nil
+  local function flush()
+    if timer then vim.fn.timer_stop(timer) end
+    timer = nil
+    for address, data in pairs(pending) do run_async({ "label", address, "luanphan=" .. vim.json.encode(data) }) end
+    pending = {}
+  end
+  local function persist(pane)
+    pending[pane.address] = pane.data
+    if timer then vim.fn.timer_stop(timer) end
+    timer = vim.fn.timer_start(250, flush)
+  end
+
+  function backend.queue_pane_order(buf, position)
+    local pane = state.buffers[buf]
+    if not pane then return end
+    pane.data.pane_order = position
+    persist(pane)
+  end
+
+  local function finish(pane, lost)
+    local buf = pane.bufnr
+    if state.buffers[buf] ~= pane then return end
+    state.buffers[buf], state.pane_index = nil, nil
+    if pane.job then pcall(vim.fn.jobstop, pane.job) end
+    if api.nvim_buf_is_valid(buf) and not state.leaving then
+      vim.b[buf].luanphan_view_backend_lost = lost
+      if pane.on_exit then pane.on_exit() end
+    end
+  end
+
+  local function launch_file(path, command)
+    local lines = { "unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION VIM VIMRUNTIME NVIM MYVIMRC",
+      "export TERM=xterm-256color" }
+    local env = environment()
+    env.TERM, env.PWD, env.SHLVL, env._, env.VIM, env.VIMRUNTIME, env.NVIM, env.MYVIMRC = nil, nil, nil, nil, nil, nil, nil, nil
+    if env.TERM_PROGRAM == "tmux" then env.TERM_PROGRAM, env.TERM_PROGRAM_VERSION = nil, nil end
+    if vim.o.termguicolors then
+      env.NO_COLOR, env.COLORTERM = nil, "truecolor"
+      lines[#lines + 1] = "unset NO_COLOR"
+    end
+    for name, value in pairs(env) do
+      if name:match("^[%a_][%w_]*$") then lines[#lines + 1] = "export " .. name .. "=" .. vim.fn.shellescape(value) end
+    end
+    lines[#lines + 1] = "set -- " .. table.concat(vim.tbl_map(vim.fn.shellescape, command), " ")
+    local temp = path .. ".part"
+    if vim.fn.writefile(lines, temp) ~= 0 then return false end
+    return uv.fs_rename(temp, path) ~= nil
+  end
+
+  -- The attach ended: the program exited (the terminal is gone with --rm), or this client was
+  -- detached. A detached pane is dropped here; the next restore adopts it again.
+  local function detached(pane)
+    if state.leaving or state.buffers[pane.bufnr] ~= pane then return end
+    local info = run({ "get", pane.address, "--json" })
+    local live = info and info.state == "live"
+    if not live and info then run_async({ "rm", pane.address }) end
+    if not live then hide_in_app(pane.address) end
+    finish(pane, live)
+  end
+
+  local function attach(buf, record, launch)
+    record.bufnr, record.process = buf, backend
+    state.buffers[buf], state.pane_index = record, nil
+    local vars = vim.b[buf]
+    vars.luanphan_persist_term = true
+    vars.luanphan_hc_terminal, vars.luanphan_view_kind, vars.luanphan_view_cwd = record.address, record.data.kind, record.data.cwd
+    -- A hidden buffer gets the terminal's size from a hidden window while the job starts.
+    local win = vim.fn.bufwinid(buf)
+    local temporary = win == -1
+    if temporary then
+      win = api.nvim_open_win(buf, false, {
+        relative = "editor", row = 0, col = 0, width = record.width or 80, height = record.height or 24,
+        hide = true, style = "minimal", noautocmd = true,
+      })
+    end
+    local job
+    api.nvim_win_call(win, function()
+      job = vim.fn.jobstart({ binary, "attach", record.address, "--history", tostring(history) }, {
+        term = true, clear_env = true, env = environment(),
+        on_stdout = launch and function()
+          if not launch.written then
+            launch.written = true
+            if not launch_file(launch.path, launch.command) then
+              vim.notify("herdr-core: could not write the launch file", vim.log.levels.ERROR)
+            end
+          end
+        end or nil,
+        on_exit = function()
+          if record.job ~= job then return end
+          record.job = nil
+          vim.schedule(function() detached(record) end)
+        end,
+      })
+    end)
+    if temporary then api.nvim_win_close(win, true) end
+    if job <= 0 then
+      state.buffers[buf] = nil
+      return false
+    end
+    record.job = job
+    require("luanphan.view_container.terminal").register(buf, backend)
+    return true
+  end
+
+  local function record_of(info)
+    local ok, data = pcall(vim.json.decode, (info.labels or {}).luanphan or "")
+    if not ok or type(data) ~= "table" or type(data.cwd) ~= "string" or type(data.kind) ~= "string" then return end
+    return {
+      address = info.address, width = info.cols, height = info.rows, data = data,
+      pane_order = tonumber(data.pane_order),
+    }
+  end
+
+  function backend.launch(buf, command, data, width, height, position)
+    if require("luanphan.host_container").parse(data.cwd) then return false, "herdr-core panel runs on this machine only" end
+    vim.fn.mkdir(vim.fs.dirname(script), "p")
+    vim.fn.writefile(vim.split(launcher, "\n"), script)
+    data.pane_order = position
+    local path = vim.fn.tempname() .. "-hc-launch"
+    local info, err = run({
+      "run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--cwd", data.cwd,
+      "--label", panel_label, "--label", "luanphan=" .. vim.json.encode(data),
+      "--", "/bin/sh", script, path,
+    })
+    if not info or not info.address then return false, err end
+    local record = { address = info.address, width = width, height = height, data = data }
+    local attached = attach(buf, record, { path = path, command = command })
+    if not attached then run({ "kill", record.address }) end
+    if attached then show_in_app({ record }) end
+    return attached
+  end
+
+  -- Adopts this panel's live terminals that no buffer shows yet, including ones another Neovim
+  -- started or one whose attach was detached.
+  function backend.restore(callback)
+    local list = run({ "ls", "--json", "--label", panel_label })
+    if not list then return end
+    local shown = {}
+    for _, pane in pairs(state.buffers) do shown[pane.address] = true end
+    for _, item in ipairs(list.terminals or {}) do
+      if item.state == "live" and not shown[item.address] then
+        local info = run({ "get", item.address, "--json" })
+        local record = info and record_of(info)
+        if record then callback(record) end
+      end
+    end
+  end
+
+  function backend.adopt(buf, record)
+    if record.data.title then vim.b[buf].term_title = record.data.title end
+    if not attach(buf, record, nil) then return false end
+    show_in_app({ record })
+    return true
+  end
+
+  function backend.running(buf)
+    local pane = state.buffers[buf]
+    return pane ~= nil and pane.job ~= nil
+  end
+
+  function backend.panes(kind, cwd)
+    local index = state.pane_index
+    if not index then
+      index = { all = {}, by_cwd = {} }
+      for _, pane in pairs(state.buffers) do index.all[#index.all + 1] = pane end
+      table.sort(index.all, function(a, b) return a.bufnr < b.bufnr end)
+      for _, pane in ipairs(index.all) do
+        local group = index.by_cwd[pane.data.cwd] or {}
+        index.by_cwd[pane.data.cwd] = group
+        group[#group + 1] = pane
+      end
+      state.pane_index = index
+    end
+    local panes = {}
+    for _, pane in ipairs(cwd and (index.by_cwd[cwd] or {}) or index.all) do
+      if (not kind or pane.data.kind == kind) and api.nvim_buf_is_valid(pane.bufnr)
+        and vim.bo[pane.bufnr].buftype == "terminal" then
+        panes[#panes + 1] = pane
+      end
+    end
+    return panes
+  end
+
+  function backend.on_exit(buf, callback)
+    local pane = state.buffers[buf]
+    if not pane then return false end
+    pane.on_exit = callback
+    return true
+  end
+
+  -- hc has no focus of its own.
+  function backend.focus() end
+
+  function backend.stop(buf)
+    local pane = state.buffers[buf]
+    if not pane then return false end
+    run({ "kill", pane.address })
+    run_async({ "rm", pane.address })
+    hide_in_app(pane.address)
+    finish(pane, false)
+    return true
+  end
+
+  function backend.update(buf, changes)
+    local pane = state.buffers[buf]
+    if not pane then return end
+    local updated = vim.tbl_extend("force", pane.data, changes)
+    if vim.deep_equal(updated, pane.data) then return end
+    if updated.cwd ~= pane.data.cwd then state.pane_index = nil end
+    pane.data = updated
+    persist(pane)
+  end
+
+  local events = api.nvim_create_augroup(opts.augroup, { clear = true })
+  api.nvim_create_autocmd("VimLeavePre", {
+    group = events,
+    callback = function()
+      state.leaving = true
+      flush()
+    end,
+  })
+
+  for buf, pane in pairs(state.buffers) do
+    pane.process = backend
+    require("luanphan.view_container.terminal").register(buf, backend)
+  end
+
+  return backend
+end
+
+return M

@@ -14,10 +14,9 @@ end
 
 function M.persist(buf, position)
   M.set(buf, position)
-  local pane = tmux.for_buffer(buf) or require("luanphan.view_container.herdr.pane").for_buffer(buf)
-  if pane and pane.process and pane.process.queue_pane_order then
-    pane.process.queue_pane_order(buf, position)
-  end
+  local pane = tmux.for_buffer(buf)
+  local process = pane and pane.process or require("luanphan.view_container.terminal").process(buf)
+  if process and process.queue_pane_order then process.queue_pane_order(buf, position) end
 end
 
 function M.sort(items, position)
