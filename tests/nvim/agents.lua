@@ -2071,6 +2071,9 @@ assert(vim.wait(10000, function() return text(buf):find("sh%-[%d.]+%$%s*$") ~= n
 -- The terminal lives in hc, where any client reads the same output.
 local read = vim.system({ hc, "read", address, "--lines", "200" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
 assert(read.stdout:find("row%-120"), "hc does not have the output: " .. read.stdout)
+-- A long colored history for the restart below: an attach sends it in large pieces.
+terminal.send(buf, "i=0; while [ $i -lt 3000 ]; do printf '\\033[32mbulk-%d of colored output, wide enough to add up to a large history .....\\033[0m\\n' $i; i=$((i+1)); done\r")
+wait("the long history", function() return text(buf):find("bulk%-2999") ~= nil end)
 -- The herdr app shows it: a tab in the space for its folder.
 local layout = app_layout()
 assert(layout:find('"terminal":"' .. address .. '"', 1, true), "terminal is not in the app layout: " .. layout)
@@ -2086,10 +2089,23 @@ assert(herdr.container:context() == other, "herdr panel context " .. herdr.conta
   local adopted_ok, adopted = false, ""
   if ok then
     adopted_ok, adopted = child([=[
+-- Reading the history back must not stall Neovim: a timer due every 50ms shows how long the
+-- main loop was stuck. (A slow check on each piece of output once froze it for seconds.)
+local last_beat, longest_stall = vim.uv.hrtime(), 0
+local beat = assert(vim.uv.new_timer())
+beat:start(50, 50, function()
+  local now = vim.uv.hrtime()
+  longest_stall = math.max(longest_stall, (now - last_beat) / 1e6)
+  last_beat = now
+end)
 assert(herdr.open("terminal"))
 local buf = vim.api.nvim_get_current_buf()
 local address = vim.b[buf].luanphan_hc_terminal
-wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("row%-120") ~= nil end)
+wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
+vim.wait(500)
+beat:stop()
+beat:close()
+assert(longest_stall < 1500, ("reading the history back stalled Neovim for %.0f ms"):format(longest_stall))
 assert(vim.b[buf].term_title == "hc-title", "adopted title " .. tostring(vim.b[buf].term_title))
 assert(terminal.stop(buf), "stop")
 local list = vim.system({ hc, "ls", "--all", "--json" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()

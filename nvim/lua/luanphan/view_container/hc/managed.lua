@@ -244,9 +244,18 @@ function M.create(opts)
   end
 
   -- Whether a chunk of output ends on the alternate screen, or nil when it does not switch.
+  -- A plain search from the left: a pattern with a leading `.*` takes time that grows with the
+  -- square of the chunk, which froze Neovim for seconds on a whole screen with history.
+  local alt_switch = "\27[?1049"
   local function ends_on_alt_screen(chunk)
-    local on, off = chunk:match(".*()\27%[%?1049h"), chunk:match(".*()\27%[%?1049l")
-    if on or off then return (on or 0) > (off or 0) end
+    local alt
+    local from = chunk:find(alt_switch, 1, true)
+    while from do
+      local mode = chunk:sub(from + #alt_switch, from + #alt_switch)
+      if mode == "h" then alt = true elseif mode == "l" then alt = false end
+      from = chunk:find(alt_switch, from + #alt_switch, true)
+    end
+    return alt
   end
 
   -- Feeds attach output to the terminal.
