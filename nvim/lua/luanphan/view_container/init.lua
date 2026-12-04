@@ -398,14 +398,15 @@ function Container:present_tile(context, tab, win)
 	if self:visible_window(context, tab.bufnr) == win then return self:focus_tile(context, tab, false) end
 	self:select_tab(context, tab)
 	self.opts.bar().history.record(tab.bufnr)
-	return self:relayout(win, context)
+	-- The tab may not be in the window yet: the layout sizes the window before the tab enters.
+	return self:relayout(win, context, tab)
 end
 
-function Container:relayout(win, context)
+function Container:relayout(win, context, active)
 	local anchor = win and window.group_anchor(win) or self:anchor()
 	if not anchor or not vim.api.nvim_win_is_valid(anchor) or terminal.is_closing_tile(anchor) then return end
 	if self.opts.relayout then return self.opts.relayout(anchor) end
-	return self:reflow(anchor, context or self.layout_context or self:context(), self.opts.layout())
+	return self:reflow(anchor, context or self.layout_context or self:context(), self.opts.layout(), active)
 end
 
 function Container:refresh()

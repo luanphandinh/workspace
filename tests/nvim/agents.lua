@@ -2021,6 +2021,49 @@ vim.api.nvim_win_set_width(win, 20); vim.api.nvim_win_set_buf(win, other_buf)
 vim.wait(300)
 vim.api.nvim_win_set_width(win, width); vim.api.nvim_win_set_buf(win, buf)
 wait("the status line after the pane is shown again", marker_at_edge)
+-- A pane that only goes out of view and comes back at its size is untouched: showing it starts
+-- no new attach, so a workspace switch costs nothing.
+vim.wait(300)
+local attach_job = vim.luanphan_agent_hc.buffers[buf].job
+vim.api.nvim_win_set_buf(win, other_buf)
+vim.wait(200)
+vim.api.nvim_win_set_buf(win, buf)
+vim.wait(400)
+assert(vim.luanphan_agent_hc.buffers[buf].job == attach_job, "showing an untouched pane attached again")
+assert(marker_at_edge(), "the pane lost its screen after it was hidden and shown")
+-- A re-attach must swap the whole screen in at once. hc sends a fresh screen as a clear and then
+-- the rows over several reads; shown one read at a time it is blank or half-filled for a frame (a
+-- flicker). Force several re-attaches (each window resize settles into one) and sample the buffer
+-- at a high rate: it must never drop to a partly filled screen.
+local function filled_rows()
+  local n = 0
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    if line:find("%S") then n = n + 1 end
+  end
+  return n
+end
+local baseline = filled_rows()
+local worst = baseline
+local sampler = assert(vim.uv.new_timer())
+sampler:start(0, 3, vim.schedule_wrap(function()
+  if vim.fn.bufwinid(buf) == -1 then return end
+  local n = filled_rows()
+  if n < worst then worst = n end
+end))
+for _, w in ipairs({ width - 8, width, width - 8, width, width - 8, width }) do
+  vim.api.nvim_win_set_width(win, w)
+  vim.cmd("redraw")
+  vim.wait(800)
+end
+sampler:stop()
+sampler:close()
+assert(worst >= baseline - 2, "flicker during re-attach: the screen dropped to " .. worst
+  .. " filled rows from " .. baseline)
+vim.api.nvim_win_set_width(win, width)
+vim.cmd("redraw")
+wait("the status line after the resize test", function()
+  return filled_rows() >= baseline - 2
+end)
 terminal.send(buf, "\27")
 vim.wait(200)
 terminal.send(buf, ":qa!\r")

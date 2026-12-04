@@ -89,7 +89,7 @@ function M.create(profile)
     return true
   end
 
-  local function mount_terminal(buf, opts)
+  local function mount_terminal(buf, opts, fit_first)
     view_container.show_panel(profile.panel)
     local function open(initial)
       local layout = container.opts.layout()
@@ -98,7 +98,7 @@ function M.create(profile)
       return win
     end
     return terminal_pane.mount(buf, opts and opts.reuse_win, open, function(win) container:reserve(win) end,
-      container.opts.highlights)
+      container.opts.highlights, fit_first)
   end
 
   local function open_terminal(opts, on_start)
@@ -112,9 +112,20 @@ function M.create(profile)
   end
 
   local function show_terminal(bufnr, opts)
-    local win = mount_terminal(bufnr, opts)
+    -- The layout that `show` runs resizes a reused window before the terminal enters it.
+    local win = mount_terminal(bufnr, opts, not container.opts.relayout)
     apply_scrollback(bufnr)
-    resume_terminal_view(win, bufnr, opts)
+    profile.mark_used(bufnr)
+    pcall(show, bufnr, win)
+    if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= bufnr then
+      local shown = vim.fn.bufwinid(bufnr)
+      if shown ~= -1 then
+        win = shown
+      elseif vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_set_buf(win, bufnr)
+      end
+    end
+    terminal_pane.focus_input(win, bufnr, opts and opts.view_mode)
   end
 
   local API = { config = config }
