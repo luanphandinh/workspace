@@ -1971,6 +1971,9 @@ terminal.send(buf, "printf '\\033]0;hc-title\\007'; echo env=$FROM_NVIM; stty si
 wait("output", function() return text(buf):find("row%-120") ~= nil end)
 wait("title", function() return vim.b[buf].term_title == "hc-title" end)
 assert(text(buf):find("\nenv=nvim%-env%s*\n"), "the program did not get Neovim's environment")
+-- The launcher deletes its launch file (it holds Neovim's environment), and nothing else.
+local launch_files = vim.fn.glob(vim.fs.dirname(vim.fn.tempname()) .. "/*-hc-launch*", false, true)
+assert(#launch_files == 0, "launch file left behind: " .. table.concat(launch_files, ", "))
 local win = vim.fn.win_findbuf(buf)[1]
 local size = (vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar == "" and 0 or 1)) .. " " .. vim.api.nvim_win_get_width(win)
 assert(text(buf):find("\n" .. size .. "%s*\n"), "terminal size is not " .. size)

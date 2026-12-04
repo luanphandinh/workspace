@@ -9,14 +9,15 @@ local M = {}
 -- A new terminal runs this, which waits for its launch file: the panel writes it once its attach
 -- has given the terminal the window's size. The file sets Neovim's environment and the command.
 local launcher = [[
+f=$1
 i=0
-while [ ! -e "$1" ]; do
+while [ ! -e "$f" ]; do
   i=$((i + 1))
   [ "$i" -gt 600 ] && exit 1
   sleep 0.05
 done
-. "$1" || exit
-rm -f -- "$1"
+. "$f" || exit
+rm -f -- "$f"
 exec "$@"
 ]]
 
@@ -232,7 +233,10 @@ function M.create(opts)
     end
     local job
     api.nvim_win_call(win, function()
-      job = vim.fn.jobstart({ binary, "attach", record.address, "--history", tostring(history) }, {
+      -- hc attach opens with "leave the alternate screen", which restores the saved cursor: in
+      -- Neovim's terminal, a never-saved cursor is hidden. Saving it first keeps it visible.
+      job = vim.fn.jobstart({ "/bin/sh", "-c", [[printf '\0337'; exec "$@"]], "hc-attach",
+        binary, "attach", record.address, "--history", tostring(history) }, {
         term = true, clear_env = true, env = environment(),
         on_stdout = launch and function()
           if not launch.written then
