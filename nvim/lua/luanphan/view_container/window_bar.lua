@@ -425,7 +425,9 @@ end
 
 function Bar:click()
   local mouse = vim.fn.getmousepos()
-  if not valid(self.win) or mouse.winid ~= self.win then return "<LeftMouse>" end
+  if not valid(self.win) or mouse.winid ~= self.win then
+    return require("luanphan.view_container.terminal").mouse(api.nvim_get_current_buf(), "<LeftMouse>", "left", "down")
+  end
   local index = mouse.line
   if self.style == "horizontal" then
     index = vim.iter(self.columns):enumerate():find(function(_, col) return mouse.wincol <= col end)

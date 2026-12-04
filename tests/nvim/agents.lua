@@ -1922,6 +1922,106 @@ assert(agents.panel.visible() == nil, 'switching host left the remote agent show
   assert_true(ok, tostring(err))
 end
 
+-- The <leader>A panel on a real herdr server: launch, typing, title, live scrollback, the
+-- stream size, the mouse wheel, adopting the pane from a second Neovim, and stopping it.
+local function test_herdr_agents_panel(repo)
+  if vim.fn.executable("herdr") == 0 then
+    print("skip herdr panel: herdr is not installed")
+    return
+  end
+  local root = temp_root .. "/herdr-panel"
+  local session = "smoke-" .. uv.os_getpid()
+  local script = root .. "/session.lua"
+  local setup = {
+    "vim.o.shell = '/bin/sh'",
+    "vim.o.columns, vim.o.lines = 120, 40",
+    "vim.cmd.cd(" .. string.format("%q", root) .. ")",
+    "local herdr = require('luanphan.agents.herdr_main')",
+    "local terminal = require('luanphan.view_container.terminal')",
+    "local function text(buf) return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\\n') end",
+    "local function wait(label, check) assert(vim.wait(10000, check, 50), 'timeout waiting for ' .. label) end",
+  }
+  local function child(body)
+    write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
+    local env = "export LUANPHAN_AGENT_HERDR_SESSION=" .. session .. " XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state") .. "; "
+    local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+    return vim.v.shell_error == 0, table.concat(output, "\n")
+  end
+  vim.fn.mkdir(root, "p")
+  local ok, output = child([=[
+assert(herdr.new("terminal"))
+local buf = vim.api.nvim_get_current_buf()
+assert(vim.b[buf].luanphan_view_kind == "terminal" and vim.b[buf].luanphan_herdr_pane, "herdr pane buffer")
+wait("shell prompt", function() return vim.trim(text(buf)) ~= "" end)
+terminal.send(buf, "printf '\\033]0;herdr-title\\007'; for i in $(seq 1 120); do echo row-$i; done; stty size\r")
+wait("output", function() return text(buf):find("row%-120") ~= nil end)
+wait("title", function() return vim.b[buf].term_title == "herdr-title" end)
+local win = vim.fn.win_findbuf(buf)[1]
+local height = vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar == "" and 0 or 1)
+local size = height .. " " .. vim.api.nvim_win_get_width(win)
+wait("stream size " .. size, function() return text(buf):find("\n" .. size .. "%s*\n") ~= nil end)
+-- History reaches the scrollback while the pane stays in terminal mode.
+wait("scrollback", function() return text(buf):find("\nrow%-1%s*\n") ~= nil end)
+local _, copies = text(buf):gsub("\nrow%-60%s*\n", "")
+assert(copies == 1, "row-60 appears " .. copies .. " times")
+-- A view scrolled into the history stays put while more history arrives.
+vim.cmd.stopinsert()
+local line = vim.fn.search("^row-30\\s*$", "nw")
+vim.api.nvim_win_set_cursor(win, { line, 0 })
+vim.api.nvim_win_call(win, function() vim.cmd("normal! zt") end)
+terminal.send(buf, "for i in $(seq 1 80); do echo more-$i; done\r")
+wait("more history", function() return text(buf):find("\nmore%-1%s*\n") ~= nil end)
+local top = vim.api.nvim_win_call(win, function() return vim.fn.line("w0") end)
+assert(vim.api.nvim_buf_get_lines(buf, top - 1, top, false)[1]:match("^row%-30%s*$"), "scrolled view moved")
+-- A workspace switch hides it, as it does the tmux panel, and it opens for the new folder.
+local other = vim.fn.getcwd() .. "/other"
+vim.fn.mkdir(other, "p")
+require("luanphan.plugins.worktree").agent_workspace(other)
+assert(_G._luanphan_wt_test.switch_to(other, "folder"), "switch folder")
+assert(herdr.panel.visible() == nil, "herdr panel still visible after a workspace switch")
+assert(herdr.container:context() == other, "herdr panel context " .. herdr.container:context())
+]=])
+  -- The wheel reaches an app that asked for the mouse, and scrolls Neovim's copy otherwise.
+  if ok then
+    ok, output = child([=[
+assert(herdr.new("terminal"))
+local buf = vim.api.nvim_get_current_buf()
+local win = vim.fn.win_findbuf(buf)[1]
+local function top() return vim.api.nvim_win_call(win, function() return vim.fn.line("w0") end) end
+local function wheel_up() vim.fn.maparg("<ScrollWheelUp>", "t", false, true).callback() end
+wait("shell prompt", function() return vim.trim(text(buf)) ~= "" end)
+terminal.send(buf, "seq 1 100\r")
+wait("history", function() return text(buf):find("\n1%s*\n") ~= nil end)
+vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+local before = top()
+assert(before > 1, "window does not show the end of the history")
+wheel_up()
+wait("scrollback scroll", function() return top() < before end)
+terminal.send(buf, "clear; printf '\\033[?1049h\\033[?1000h\\033[?1006h'; stty raw -echo; cat -v\r")
+vim.wait(1000)
+wheel_up()
+wait("wheel event in the app", function() return text(buf):find("%[<64;") ~= nil end)
+terminal.stop(buf)
+]=])
+  end
+  local adopted_ok, adopted = false, ""
+  if ok then
+    adopted_ok, adopted = child([=[
+assert(herdr.open("terminal"))
+local buf = vim.api.nvim_get_current_buf()
+wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("row%-120") ~= nil end)
+assert(terminal.stop(buf), "stop")
+local result = vim.system({ "herdr", "--session", vim.env.LUANPHAN_AGENT_HERDR_SESSION, "pane", "list" }, { text = true }):wait()
+assert(not result.stdout:find("terminal_id", 1, true), "herdr pane still open: " .. result.stdout)
+]=])
+  end
+  vim.fn.system({ "herdr", "--session", session, "server", "stop" })
+  vim.wait(300)
+  vim.fn.system({ "herdr", "session", "delete", session })
+  assert_true(ok, output)
+  assert_true(adopted_ok, adopted)
+end
+
 return {
   test_active_agent_discovery = test_active_agent_discovery,
   test_agent_switch_replaces_visible_repo_buffer = test_agent_switch_replaces_visible_repo_buffer,
@@ -1939,4 +2039,5 @@ return {
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_remote_host_agents = test_remote_host_agents,
+  test_herdr_agents_panel = test_herdr_agents_panel,
 }

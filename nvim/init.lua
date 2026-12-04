@@ -34,6 +34,7 @@ local specs = {
   { import = "luanphan.plugins.markdown" },
   { import = "luanphan.plugins.terminal" },
   { import = "luanphan.plugins.agents" },
+  { import = "luanphan.plugins.agents-herdr" },
   { import = "luanphan.plugins.multi-cursor" },
   { import = "luanphan.plugins.which-key" },
 }

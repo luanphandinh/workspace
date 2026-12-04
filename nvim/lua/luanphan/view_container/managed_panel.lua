@@ -173,6 +173,8 @@ function M.create(owner, opts)
 
   local function term_request(args)
     local bufnr, sequence = args.buf, args.data and args.data.sequence
+    -- Panels share providers; each one handles only its own backend's panes.
+    if not backend.running(bufnr) then return end
     local kind = vim.b[bufnr].luanphan_view_kind
     local provider = providers[kind]
     if not provider or not sequence then return end

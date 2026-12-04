@@ -1275,7 +1275,9 @@ local function setup()
       recent_paths.touch(folder or git_root(old_cwd) or workspace_root_for_path(old_cwd) or old_cwd)
     end
 
-    if not agent_windows then agents.hide() end
+    if not agent_windows then
+      for _, panel in ipairs(require("luanphan.agents.panel").all()) do panel.hide() end
+    end
 
     -- 2a. Close nvim-tree first if it's open. The tree pane has its own
     --     buffer-list / cwd-tracking quirks (auto-attach, change_root timing,
@@ -1946,7 +1948,9 @@ local function setup()
     }):find()
   end
 
-  local function activate_agent(instance, agent_windows, opts)
+  -- `panel` is the agents panel showing the instance (default: the tmux agents panel).
+  local function activate_agent(instance, agent_windows, opts, panel)
+    panel = panel or agents
     if instance.bufnr and not terminal.running(instance.bufnr) then
       return false
     end
@@ -1965,14 +1969,14 @@ local function setup()
       end
     end
     if instance.thread_id and not instance.bufnr then
-      return agents.resume(instance, opts)
+      return panel.resume(instance, opts)
     end
     local focused
     if agent_windows then
-      focused = agents.open(instance.kind, instance.bufnr, opts)
+      focused = panel.open(instance.kind, instance.bufnr, opts)
     else
-      agents.hide(instance.bufnr)
-      focused = agents.focus(instance.kind, instance.bufnr, opts)
+      panel.hide(instance.bufnr)
+      focused = panel.focus(instance.kind, instance.bufnr, opts)
     end
     if not focused then
       vim.notify("could not focus " .. instance.kind .. " agent", vim.log.levels.ERROR)
@@ -2087,8 +2091,8 @@ local spec = {
   agent_workspace = function(cwd)
     return ensure_setup().agent_workspace(cwd)
   end,
-  activate_agent = function(instance, windows, opts)
-    return ensure_setup().activate_agent(instance, windows, opts)
+  activate_agent = function(instance, windows, opts, panel)
+    return ensure_setup().activate_agent(instance, windows, opts, panel)
   end,
 }
 

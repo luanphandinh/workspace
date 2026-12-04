@@ -14,7 +14,7 @@ end
 
 function M.persist(buf, position)
   M.set(buf, position)
-  local pane = tmux.for_buffer(buf)
+  local pane = tmux.for_buffer(buf) or require("luanphan.view_container.herdr.pane").for_buffer(buf)
   if pane and pane.process and pane.process.queue_pane_order then
     pane.process.queue_pane_order(buf, position)
   end
