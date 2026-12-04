@@ -1,4 +1,4 @@
--- Backend of the second agents panel (<leader>A): herdr-core (`hc`), so the same terminals also
+-- herdr-core (`hc`) backend of the agents panel (<leader>a), so the same terminals also
 -- show in the herdr app. Without a configured session it uses hc's default one, as the app does.
 return require("luanphan.view_container.hc.managed").create({
   panel = "agents",

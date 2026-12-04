@@ -1922,7 +1922,7 @@ assert(agents.panel.visible() == nil, 'switching host left the remote agent show
   assert_true(ok, tostring(err))
 end
 
--- The <leader>A panel on a real herdr-core (hc) server: the program gets Neovim's environment and
+-- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
 -- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
 -- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
 local function test_herdr_agents_panel(repo)
@@ -1942,7 +1942,7 @@ local function test_herdr_agents_panel(repo)
     "vim.env.XDG_STATE_HOME = nil",
     "vim.env.FROM_NVIM = 'nvim-env'",
     "vim.cmd.cd(" .. string.format("%q", root) .. ")",
-    "local herdr = require('luanphan.agents.herdr_main')",
+    "local herdr = require('luanphan.agents.main')",
     "local terminal = require('luanphan.view_container.terminal')",
     "local hc = " .. string.format("%q", hc),
     "local function text(buf) return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\\n') end",
@@ -1955,12 +1955,18 @@ local function test_herdr_agents_panel(repo)
   }
   local function child(body)
     write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
-    local env = "export LUANPHAN_AGENT_HC_SESSION=" .. session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc)
+    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc)
       .. " XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state") .. "; "
     local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
     return vim.v.shell_error == 0, table.concat(output, "\n")
   end
   vim.fn.mkdir(root, "p")
+  -- The setting: herdr unless the file says tmux; a file without it gets the line added.
+  local settings = require("luanphan.global_settings")
+  assert_true(settings.read(root .. "/new.toml").agent_float.backend == "herdr", "default backend")
+  assert_true(table.concat(vim.fn.readfile(root .. "/new.toml"), "\n"):find('backend = "herdr"', 1, true) ~= nil, "backend line not added")
+  write(root .. "/tmux.toml", { "[agent_float]", 'backend = "tmux"' })
+  assert_true(settings.read(root .. "/tmux.toml").agent_float.backend == "tmux", "tmux backend setting")
   local ok, output = child([=[
 assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
@@ -1978,6 +1984,47 @@ local win = vim.fn.win_findbuf(buf)[1]
 local size = (vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar == "" and 0 or 1)) .. " " .. vim.api.nvim_win_get_width(win)
 assert(text(buf):find("\n" .. size .. "%s*\n"), "terminal size is not " .. size)
 assert(text(buf):find("\nrow%-1%s*\n"), "scrollback is missing row-1")
+-- Another client (the herdr app) takes the terminal's size; refocusing Neovim gives it back.
+local hc_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
+local function hc_size()
+  local info = vim.json.decode(vim.system({ hc, "get", address, "--json" }, { text = true, env = hc_env }):wait().stdout)
+  return info.cols .. " " .. info.rows
+end
+local own = hc_size()
+local other = vim.fn.jobstart({ hc, "attach", address }, { pty = true, width = 50, height = 20, env = hc_env })
+wait("the other client's size", function() return hc_size() == "50 20" end)
+vim.fn.chansend(other, "\27[I")
+vim.wait(300)
+assert(hc_size() == "50 20", "the other client did not keep the size")
+vim.api.nvim_exec_autocmds("FocusGained", {})
+wait("nvim's size back", function() return hc_size() == own end)
+vim.fn.jobstop(other)
+-- A size change that reverts within one redraw (a layout switch) rewraps Neovim's copy of the
+-- screen; the pane attaches again and shows the whole screen.
+local function marker_at_edge()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local width = vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+  for _, line in ipairs(lines) do
+    if line:find("END$") and vim.fn.strdisplaywidth(line) == width then return true end
+  end
+end
+terminal.send(buf, "nvim -u NONE -i NONE -c 'set laststatus=2 statusline=%=END'\r")
+wait("a full-screen program's status line", marker_at_edge)
+local width = vim.api.nvim_win_get_width(win)
+vim.api.nvim_win_set_width(win, 20); vim.cmd("redraw")
+vim.api.nvim_win_set_width(win, width); vim.cmd("redraw")
+wait("the status line after a brief resize", marker_at_edge)
+-- A workspace switch: the pane's window shrinks and shows another buffer in the same tick, then
+-- the pane comes back at its old size. Neovim rewrapped it while it was hidden.
+local other_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_win_set_width(win, 20); vim.api.nvim_win_set_buf(win, other_buf)
+vim.wait(300)
+vim.api.nvim_win_set_width(win, width); vim.api.nvim_win_set_buf(win, buf)
+wait("the status line after the pane is shown again", marker_at_edge)
+terminal.send(buf, "\27")
+vim.wait(200)
+terminal.send(buf, ":qa!\r")
+assert(vim.wait(10000, function() return text(buf):find("sh%-[%d.]+%$%s*$") ~= nil end, 50), "the shell is not back:\n" .. text(buf):sub(-600))
 -- The terminal lives in hc, where any client reads the same output.
 local read = vim.system({ hc, "read", address, "--lines", "200" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
 assert(read.stdout:find("row%-120"), "hc does not have the output: " .. read.stdout)

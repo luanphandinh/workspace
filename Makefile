@@ -183,7 +183,7 @@ nvim-test: verify-agent-clis ## Run headless Neovim smoke tests (ONLY="<part of 
 	nvim --headless -u NONE "+luafile tests/nvim-agent-send-test.lua"
 	recent_paths_dir=$$(mktemp -d); \
 	trap 'rm -rf "$$recent_paths_dir"' EXIT; \
-	NVIM_RECENT_PATHS_FILE="$$recent_paths_dir/recent-paths.json" GOWORK=off ONLY="$(ONLY)" \
+	NVIM_RECENT_PATHS_FILE="$$recent_paths_dir/recent-paths.json" GOWORK=off ONLY="$(ONLY)" LUANPHAN_AGENT_BACKEND=tmux \
 		nvim --headless "+luafile tests/nvim-smoke-test.lua" +qa
 
 agent-clis: ## Install terminal agent CLIs used by Neovim

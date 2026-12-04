@@ -10,7 +10,11 @@ local DEFAULT_AGENT_FLOAT = {
   total_width_percent = 90,
   sidebar_width_percent = 31,
   terminal_width_percent = 69,
+  backend = "herdr",
 }
+local BACKEND_COMMENT = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.'
+local BACKEND_SETTING = 'backend = "' .. DEFAULT_AGENT_FLOAT.backend .. '"'
+local BACKENDS = { [AGENT_FLOAT_SECTION] = { herdr = true, tmux = true }, floating_terminal = { tmux = true, shell = true } }
 local TERMINAL_DEFAULTS = {
   floating_terminal = {
     display_style = "tile",
@@ -50,7 +54,7 @@ function M.ensure_config(path)
     "[recent_folder]", "max_cache_entry = " .. DEFAULT_MAX_CACHE_ENTRY,
   }
   local headings, floating_widths = {}, {}
-  local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, floating_end
+  local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, has_backend, floating_end
   for index, line in ipairs(lines) do
     local value = vim.trim(line:gsub("#.*$", ""))
     headings[value] = true
@@ -62,6 +66,7 @@ function M.ensure_config(path)
       has_display_style = has_display_style or value:match("^display_style%s*=")
       has_bar_style = has_bar_style or value:match("^window_bar_style%s*=")
       has_tile_layout = has_tile_layout or value:match("^tile_layout%s*=")
+      has_backend = has_backend or value:match("^backend%s*=")
     elseif section == "[floating_terminal]" and value ~= "" then
       floating_end = index
       local key = value:match("^([%w_]+)%s*=")
@@ -75,6 +80,7 @@ function M.ensure_config(path)
     if not has_display_style then fields[#fields + 1] = DISPLAY_STYLE_SETTING end
     if not has_bar_style then fields[#fields + 1] = 'window_bar_style = "vertical"' end
     if not has_tile_layout then fields[#fields + 1] = TILE_LAYOUT_SETTING end
+    if not has_backend then vim.list_extend(fields, { BACKEND_COMMENT, BACKEND_SETTING }) end
     additions[agent_float_line] = fields
   end
   if floating_end then additions[floating_end] = floating_width_lines(floating_widths) end
@@ -94,6 +100,8 @@ function M.ensure_config(path)
       'window_bar_style = "vertical"',
       TILE_LAYOUT_COMMENT,
       TILE_LAYOUT_SETTING,
+      BACKEND_COMMENT,
+      BACKEND_SETTING,
       "# Percentage of the editor width.",
       "total_width_percent = " .. DEFAULT_AGENT_FLOAT.total_width_percent,
       "# Percentages of the total float width. Unused width becomes the gap.",
@@ -188,7 +196,7 @@ function M.read(path)
       local name, style = value:match('^([%w_]+)%s*=%s*"([%a]+)"$')
       if not name then name, style = value:match("^([%w_]+)%s*=%s*'([%a]+)'$") end
       if name == "display_style" and (style == "tile" or style == "tabs") then settings[name] = style end
-      if name == "backend" and settings.backend and (style == "tmux" or style == "shell") then settings.backend = style end
+      if name == "backend" and (BACKENDS[section] or {})[style] then settings.backend = style end
       if name == "window_bar_style" and (style == "vertical" or style == "horizontal") then settings[name] = style end
       if name == "tile_layout" and settings.tile_layout and (style == "vertical" or style == "horizontal") then
         settings.tile_layout = style

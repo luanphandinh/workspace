@@ -2,7 +2,7 @@ local M = {}
 local api = vim.api
 local tmux = require("luanphan.view_container.tmux.pane")
 local closing_tiles = {}
--- Backends whose panes are plain terminal jobs (hc attach) but whose process lives elsewhere.
+-- Backends whose panes are Neovim terminals fed by a process that lives elsewhere (hc attach).
 local processes = vim.luanphan_view_processes or {}
 vim.luanphan_view_processes = processes
 
@@ -38,6 +38,7 @@ function M.running(buf)
 end
 
 function M.send(buf, bytes)
+  if processes[buf] and processes[buf].send then return processes[buf].send(buf, bytes) end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.input(pane, bytes) end
   local job = local_job(buf)
@@ -155,6 +156,7 @@ end
 
 function M.show_view(win, buf, opened)
   if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf then return end
+  if processes[buf] and processes[buf].show_view then return processes[buf].show_view(win, buf) end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.show_view(pane, win) end
   local job = vim.b[buf].terminal_job_id

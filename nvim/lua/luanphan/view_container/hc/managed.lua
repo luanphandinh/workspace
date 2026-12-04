@@ -216,49 +216,161 @@ function M.create(opts)
     finish(pane, live)
   end
 
+  -- Each pane is a Neovim terminal fed by `hc attach`, which runs in its own pty. hc sends a
+  -- whole screen only when a client attaches; after that it sends changes to the screen it
+  -- thinks this client shows. Neovim rewraps its own copy whenever the window size changes, even
+  -- for a moment during a layout switch, and hc never learns of it. So once the layout settles at
+  -- a new size, the pane attaches again at that size and gets a whole screen. A new attach also
+  -- takes the size back from another client (the herdr app).
+  -- Neovim sizes a terminal to the smallest window showing it (as tmux/pane.lua measures it).
+  local function window_size(pane)
+    local width, height
+    for _, win in ipairs(vim.fn.win_findbuf(pane.bufnr)) do
+      local info = vim.fn.getwininfo(win)[1]
+      width = math.min(width or math.huge, info.width - info.textoff)
+      height = math.min(height or math.huge, info.height)
+    end
+    if width and width >= 2 and height >= 2 then return width, height end
+  end
+
+  local connect, refresh
+
+  -- The attach ended on its own: the program exited (the terminal is gone with --rm), or this
+  -- client was detached. A detached pane is dropped here; the next restore adopts it again.
+  local function attach_ended(pane, job)
+    if pane.job ~= job then return end
+    pane.job = nil
+    vim.schedule(function() detached(pane) end)
+  end
+
+  -- Whether a chunk of output ends on the alternate screen, or nil when it does not switch.
+  local function ends_on_alt_screen(chunk)
+    local on, off = chunk:match(".*()\27%[%?1049h"), chunk:match(".*()\27%[%?1049l")
+    if on or off then return (on or 0) > (off or 0) end
+  end
+
+  connect = function(pane, width, height, history)
+    local job, launch
+    job = vim.fn.jobstart({ binary, "attach", pane.address, "--history", tostring(history) }, {
+      pty = true, width = width, height = height, clear_env = true, env = environment(),
+      on_stdout = function(_, data)
+        if pane.job ~= job then return end
+        local chunk = table.concat(data, "\n")
+        pcall(api.nvim_chan_send, pane.term, chunk)
+        local alt = ends_on_alt_screen(chunk)
+        if alt ~= nil then
+          -- The attach's first screen is whole; a later return to the main screen after an
+          -- attach during a full-screen program shows Neovim's stale copy, so attach again.
+          if pane.painted == job and pane.alt and not alt and pane.stale_main then
+            pane.stale_main = nil
+            vim.schedule(function() pane.refresh_pending = true; refresh(pane) end)
+          end
+          pane.alt = alt
+        end
+        pane.painted = job
+        launch = pane.launch
+        if launch and not launch.written then
+          launch.written = true
+          if not launch_file(launch.path, launch.command) then
+            vim.notify("herdr-core: could not write the launch file", vim.log.levels.ERROR)
+          end
+        end
+      end,
+      on_exit = function() attach_ended(pane, job) end,
+    })
+    if job <= 0 then return false end
+    pane.job, pane.width, pane.height = job, width, height
+    return true
+  end
+
+  -- Attaches again at the window's size, when it was shown or resized (even back to the same
+  -- size) since the last attach, or when that size differs.
+  refresh = function(pane)
+    if not pane.job then return end
+    local width, height = window_size(pane)
+    if not width then return end
+    if not pane.refresh_pending and width == pane.width and height == pane.height then return end
+    pane.refresh_pending = nil
+    if pane.alt then pane.stale_main = true end
+    local old = pane.job
+    pane.job = nil
+    pcall(vim.fn.jobstop, old)
+    -- hc's first screen leaves the alternate screen, which restores the saved cursor: save a
+    -- visible one first, or Neovim hides the cursor.
+    pcall(api.nvim_chan_send, pane.term, "\27[?25h\0277")
+    if not connect(pane, width, height, 0) then attach_ended(pane, nil) end
+  end
+  backend.refresh = refresh
+
+  local function settle_then_refresh(pane)
+    pane.refresh_pending = true
+    if pane.settle then vim.fn.timer_stop(pane.settle) end
+    pane.settle = vim.fn.timer_start(60, function()
+      pane.settle = nil
+      if state.buffers[pane.bufnr] == pane then refresh(pane) end
+    end)
+  end
+
+  -- Neovim rewraps a terminal as soon as a window showing it changes size, even when the change
+  -- is undone in the same tick, and nothing reports it. So, as the tmux backend does, a pane
+  -- attaches again whenever it is shown, and when its size changes while it is shown; a hidden
+  -- pane whose size changed attaches again when it is shown. Its hc size changes only then.
+  function backend.show_view(win, buf)
+    local pane = state.buffers[buf]
+    if pane then settle_then_refresh(pane) end
+  end
+
+  local function check_size(pane)
+    local width, height = window_size(pane)
+    if not width then return end
+    local size = width .. "x" .. height
+    if pane.term_size ~= size then
+      pane.term_size = size
+      vim.schedule(function() settle_then_refresh(pane) end)
+    end
+  end
+
+  local function check_sizes()
+    for _, pane in pairs(state.buffers) do check_size(pane) end
+  end
+
+  -- Each redraw too, measured during it: a size can change and change back between autocmds.
+  local size_watch = api.nvim_create_namespace(opts.augroup .. "Size")
+  api.nvim_set_decoration_provider(size_watch, {
+    on_win = function(_, _, buf)
+      local pane = state.buffers[buf]
+      if pane then check_size(pane) end
+      return false
+    end,
+  })
+
+  function backend.send(buf, bytes)
+    local pane = state.buffers[buf]
+    if not pane or not pane.job then return false end
+    local ok, sent = pcall(vim.fn.chansend, pane.job, bytes)
+    return ok and sent > 0
+  end
+
   local function attach(buf, record, launch)
     record.bufnr, record.process = buf, backend
     state.buffers[buf], state.pane_index = record, nil
     local vars = vim.b[buf]
     vars.luanphan_persist_term = true
     vars.luanphan_hc_terminal, vars.luanphan_view_kind, vars.luanphan_view_cwd = record.address, record.data.kind, record.data.cwd
-    -- A hidden buffer gets the terminal's size from a hidden window while the job starts.
-    local win = vim.fn.bufwinid(buf)
-    local temporary = win == -1
-    if temporary then
-      win = api.nvim_open_win(buf, false, {
-        relative = "editor", row = 0, col = 0, width = record.width or 80, height = record.height or 24,
-        hide = true, style = "minimal", noautocmd = true,
-      })
-    end
-    local job
-    api.nvim_win_call(win, function()
-      -- hc attach opens with "leave the alternate screen", which restores the saved cursor: in
-      -- Neovim's terminal, a never-saved cursor is hidden. Saving it first keeps it visible.
-      job = vim.fn.jobstart({ "/bin/sh", "-c", [[printf '\0337'; exec "$@"]], "hc-attach",
-        binary, "attach", record.address, "--history", tostring(history) }, {
-        term = true, clear_env = true, env = environment(),
-        on_stdout = launch and function()
-          if not launch.written then
-            launch.written = true
-            if not launch_file(launch.path, launch.command) then
-              vim.notify("herdr-core: could not write the launch file", vim.log.levels.ERROR)
-            end
-          end
-        end or nil,
-        on_exit = function()
-          if record.job ~= job then return end
-          record.job = nil
-          vim.schedule(function() detached(record) end)
-        end,
-      })
-    end)
-    if temporary then api.nvim_win_close(win, true) end
-    if job <= 0 then
+    record.term = api.nvim_open_term(buf, {
+      force_crlf = false,
+      on_input = function(_, _, _, data)
+        if record.job then pcall(vim.fn.chansend, record.job, data) end
+      end,
+    })
+    pcall(api.nvim_chan_send, record.term, "\0277")
+    local width, height = window_size(record)
+    if not width then width, height = record.width or 80, record.height or 24 end
+    record.launch = launch
+    if not connect(record, width, height, history) then
       state.buffers[buf] = nil
       return false
     end
-    record.job = job
     require("luanphan.view_container.terminal").register(buf, backend)
     return true
   end
@@ -373,6 +485,34 @@ function M.create(opts)
   end
 
   local events = api.nvim_create_augroup(opts.augroup, { clear = true })
+  api.nvim_create_autocmd({ "WinNew", "WinResized", "WinClosed", "VimResized" }, { group = events, callback = check_sizes })
+  api.nvim_create_autocmd("BufWinEnter", {
+    group = events,
+    callback = function(event)
+      local pane = state.buffers[event.buf]
+      if pane then settle_then_refresh(pane) end
+      check_sizes()
+    end,
+  })
+  -- Back from the herdr app, which may have resized a pane this Neovim shows.
+  api.nvim_create_autocmd("FocusGained", {
+    group = events,
+    callback = function()
+      for _, pane in pairs(state.buffers) do
+        if pane.job and vim.fn.bufwinid(pane.bufnr) ~= -1 then
+          pcall(vim.system, { binary, "get", pane.address, "--json" }, { text = true, clear_env = true, env = environment() }, function(result)
+            local info = decode(result.stdout)
+            vim.schedule(function()
+              if info and state.buffers[pane.bufnr] == pane and (info.cols ~= pane.width or info.rows ~= pane.height) then
+                pane.refresh_pending = true
+                refresh(pane)
+              end
+            end)
+          end)
+        end
+      end
+    end,
+  })
   api.nvim_create_autocmd("VimLeavePre", {
     group = events,
     callback = function()

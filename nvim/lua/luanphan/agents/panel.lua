@@ -1,5 +1,5 @@
--- Terminal agents panel factory. Every agents panel (tmux on <leader>a, herdr-core on <leader>A) is the
--- same panel with a different backend, so moving to another backend is a one-line change.
+-- Terminal agents panel factory. The panel is the same on every backend (tmux or herdr-core);
+-- agents/main.lua picks one.
 -- The managed panel does the work; this file lists the agent providers and the agent-only
 -- behavior: sending a selection to an agent and the workspace sidebar.
 local P = {}
