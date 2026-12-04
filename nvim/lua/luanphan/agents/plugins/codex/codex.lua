@@ -2,6 +2,7 @@ local M = {
   icon = "\u{ec81}",
   icon_color = "#FFFFFF",
   plugin = "luanphan-codex-agent",
+  programs = { "codex" },
   status = { initial = "idle" },
 }
 local pending = {}

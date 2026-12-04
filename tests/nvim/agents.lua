@@ -1113,8 +1113,14 @@ local function test_leader_a_sends_visual_selection_to_active_agent()
   assert_true(ok, tostring(err))
 end
 
-local function test_agent_sidebar_restore(repo, agent)
-  local root = temp_root .. "/" .. agent .. "-sidebar"
+-- `backend` "herdr" runs the same restart on herdr-core, in its own hc session.
+local function test_agent_sidebar_restore(repo, agent, backend)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
+  local hc_session = "sr" .. uv.os_getpid()
+  local hc_env = { HC_SESSION = hc_session }
+  local root = temp_root .. "/" .. agent .. "-sidebar" .. (backend == "herdr" and "-hc" or "")
   local first = "00000000-0001-4000-8000-000000000001"
   local second = "00000000-0002-4000-8000-000000000002"
   if agent == "codex" then
@@ -1169,10 +1175,34 @@ local function test_agent_sidebar_restore(repo, agent)
   }
   local function run(lines)
     write(script, vim.list_extend(vim.list_slice(setup), lines))
-    local output = vim.fn.systemlist(child_nvim_luafile_command(repo, script))
+    local env = backend == "herdr" and ("export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+      .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; ") or ""
+    local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+    if vim.v.shell_error ~= 0 and backend == "herdr" then
+      vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
+      vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+    end
     assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
   end
-  run({
+  -- Where the backend keeps each pane's thread id: a tmux pane option, or an hc label.
+  local stored = backend == "herdr" and {
+    "local hc, hc_env = vim.env.LUANPHAN_HC_BINARY, { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }",
+    "assert(vim.wait(5000, function()",
+    "  local listing = vim.json.decode(vim.system({ hc, 'ls', '--json', '--label', 'luanphan-panel=agents' }, { text = true, env = hc_env }):wait().stdout)",
+    "  local labels = ''",
+    "  for _, item in ipairs(listing.terminals) do",
+    "    labels = labels .. vim.system({ hc, 'get', item.address, '--json' }, { text = true, env = hc_env }):wait().stdout",
+    "  end",
+    "  return labels:find(first, 1, true) and labels:find(second, 1, true)",
+    "end, 200), 'hc did not store both agent identities')",
+  } or {
+    "local socket = vim.env.LUANPHAN_AGENT_TMUX_SOCKET",
+    "assert(vim.wait(3000, function()",
+    "  local listing = vim.system({'tmux', '-S', socket, 'list-panes', '-a', '-F', '#{@luanphan-agent}'}, { text = true }):wait()",
+    "  return listing.stdout:find(first, 1, true) and listing.stdout:find(second, 1, true)",
+    "end), 'tmux did not store both agent identities')",
+  }
+  run(vim.list_extend({
     "local sessions = require('luanphan.agents.main').sessions",
     "for _, id in ipairs({ first, second }) do",
     "  vim.env.TEST_AGENT_THREAD = id",
@@ -1180,21 +1210,22 @@ local function test_agent_sidebar_restore(repo, agent)
     "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_thread_id == id end), 'missing exact thread ID')",
     "end",
     "assert(#sessions.list() == 2, 'both same-directory threads should be saved')",
-    "local socket = vim.env.LUANPHAN_AGENT_TMUX_SOCKET",
-    "assert(vim.wait(3000, function()",
-    "  local listing = vim.system({'tmux', '-S', socket, 'list-panes', '-a', '-F', '#{@luanphan-agent}'}, { text = true }):wait()",
-    "  return listing.stdout:find(first, 1, true) and listing.stdout:find(second, 1, true)",
-    "end), 'tmux did not store both agent identities')",
-    "os.exit(0)",
-  })
+  }, vim.list_extend(stored, { "os.exit(0)" })))
   run({
     "agents.toggle()",
     "assert(vim.b.luanphan_view_thread_id == second, 'reattach did not select the most recent running thread')",
     "assert(#require('luanphan.agents.main').sessions.instances(false) == 2, 'reattach lost a running pane')",
     "assert(#vim.fn.readfile(root .. '/invocations') == 2, 'reattach relaunched an existing thread')",
   })
-  assert_true(vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait().code == 0,
-    "could not stop the isolated agent server")
+  -- The backend goes away with every pane (a reboot): only the saved sessions are left.
+  if backend == "herdr" then
+    assert_true(vim.system({ hc, "server", "stop" }, { env = hc_env }):wait().code == 0, "could not stop the isolated hc core")
+    local left = vim.system({ hc, "ls", "--json" }, { text = true, env = hc_env }):wait().stdout or ""
+    assert_true(not left:find(first, 1, true) and not left:find(second, 1, true), "hc kept the terminals: " .. left)
+  else
+    assert_true(vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait().code == 0,
+      "could not stop the isolated agent server")
+  end
   run({
     "agents.toggle()",
     "local main = vim.api.nvim_get_current_win()",
@@ -1243,6 +1274,11 @@ local function test_agent_sidebar_restore(repo, agent)
     "local saved = require('luanphan.agents.main').sessions.list()",
     "assert(#saved == 1 and saved[1].thread_id == second, 'editor exit should preserve the remaining agent')",
   })
+  if backend == "herdr" then
+    vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
+    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+    return
+  end
   if agent == "cursor" then
     write(root .. "/settings.toml", { "[agent_float]", 'display_style = "tile"' })
     write(script, vim.list_extend(vim.list_slice(setup), {
@@ -1990,6 +2026,45 @@ terminal.send(buf, "sh -c 'printf \"\\033]7501;app=demo:state=blocked:kind=quest
 wait("the status hc reports", function() return vim.b[buf].luanphan_view_status == "blocked" end)
 terminal.send(buf, "\3")
 wait("the status cleared when the program ended", function() return vim.b[buf].luanphan_view_status == "clear" end)
+-- A terminal the herdr app starts in a space joins the panel while Neovim runs. Its kind (and so
+-- its icon) is the program hc sees in it: a shell first, then the agent that reports itself.
+local app_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
+local started = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--label", "herdr.space=sp1", "--label", "herdr.tab=tb1", "--", "/bin/sh", "-c",
+  "read line; printf '\\033]7501;app=codex:state=working\\007'; sleep 30" }, { text = true, env = app_env }):wait().stdout)
+local function app_pane()
+  for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[candidate].luanphan_hc_terminal == started.address then return candidate end
+  end
+end
+wait("the app's terminal as a pane", function() return app_pane() ~= nil end)
+local app_buf = app_pane()
+assert(terminal.running(app_buf), "the app's terminal is not attached")
+assert(vim.b[app_buf].luanphan_view_kind == "terminal", "a shell from the app is a " .. tostring(vim.b[app_buf].luanphan_view_kind))
+local function listed_as(kind)
+  return vim.iter(herdr.instances()):any(function(item) return item.bufnr == app_buf and item.kind == kind end)
+end
+assert(listed_as("terminal"), "the app's terminal is not listed in the panel")
+terminal.send(app_buf, "\r")
+wait("the pane's kind following its program", function() return vim.b[app_buf].luanphan_view_kind == "codex" and listed_as("codex") end)
+wait("the app terminal's status", function() return vim.b[app_buf].luanphan_view_status == "working" end)
+wait("the panel's labels on the app's terminal", function()
+  local labels = vim.json.decode(vim.system({ hc, "get", started.address, "--json" }, { text = true, env = app_env }):wait().stdout).labels
+  local ok, data = pcall(vim.json.decode, labels.luanphan or "")
+  return labels["luanphan-panel"] == "agents" and ok and data.kind == "codex" and data.external == true
+end)
+vim.system({ hc, "kill", started.address }, { env = app_env }):wait()
+wait("the pane closing with the app's terminal", function() return app_pane() == nil or not terminal.running(app_buf) end)
+-- Its tile is gone: the first pane has the panel to itself again, at its window's size.
+wait("the first pane's size after the app's tile closed", function()
+  local shown = vim.fn.win_findbuf(buf)[1]
+  if not shown then return false end
+  local info = vim.json.decode(vim.system({ hc, "get", address, "--json" }, { text = true, env = app_env }):wait().stdout)
+  local rows = vim.api.nvim_win_get_height(shown) - (vim.wo[shown].winbar == "" and 0 or 1)
+  return info.cols == vim.api.nvim_win_get_width(shown) and info.rows == rows
+end)
+vim.wait(200)
+win = vim.fn.win_findbuf(buf)[1]
 -- Another client (the herdr app) takes the terminal's size; refocusing Neovim gives it back.
 local hc_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
 local function hc_size()

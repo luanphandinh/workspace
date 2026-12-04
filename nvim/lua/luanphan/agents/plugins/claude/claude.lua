@@ -4,6 +4,7 @@ local M = {
   icon = "\u{ec82}",
   icon_color = "#D97757",
   plugin = "luanphan-claude-agent",
+  programs = { "claude", "claude-code" },
   status = { initial = "idle" },
   defaults = { cmd = "mclaude" },
 }

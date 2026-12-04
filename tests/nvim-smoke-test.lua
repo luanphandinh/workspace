@@ -1,3 +1,9 @@
+-- Tests never use the real herdr-core session: its terminals are the user's running work, and a
+-- test that closes panes would end them. A test that needs herdr-core sets the backend and its
+-- own hc session for its child.
+vim.env.LUANPHAN_AGENT_BACKEND = "tmux"
+vim.env.LUANPHAN_AGENT_HC_SESSION = "smoke-unused-" .. vim.uv.os_getpid()
+
 -- Headless Neovim smoke tests. Test bodies live in tests/nvim/<area>.lua.
 -- Run one test or a group of tests with ONLY="<part of the test name>".
 local dir = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/nvim/"
@@ -348,6 +354,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("Cursor sidebar restores exact threads across editor restarts", function()
     agent_tests.sidebar_restore(repo, "cursor")
+  end)
+  test("Codex threads resume on herdr-core after the core and the editor restart", function()
+    agent_tests.sidebar_restore(repo, "codex", "herdr")
   end)
 
   test("deleted startup workspace falls back to master worktree", function()

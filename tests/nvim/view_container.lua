@@ -452,7 +452,7 @@ local function test_agent_view_container(repo)
     local sidebar_lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
     local ns = vim.api.nvim_create_namespace("LuanphanWindowBar")
     local marks = vim.api.nvim_buf_get_extmarks(sidebar_buf, ns, 0, -1, { details = true })
-    for session, icon in pairs({ codex = "\u{ec81}", cursor = "\u{ec5c}", ["claude 1"] = "\u{ec82}", ["claude 2"] = "\u{ec82}" }) do
+    for session, icon in pairs({ codex = "\u{ec81}", cursor = "\u{f1b2}", ["claude 1"] = "\u{ec82}", ["claude 2"] = "\u{ec82}" }) do
       assert_true(vim.iter(marks):any(function(mark)
         local details = mark[4]
         return details.virt_text_win_col == sidebar_config.width - 2 and details.virt_text[1][1] == icon

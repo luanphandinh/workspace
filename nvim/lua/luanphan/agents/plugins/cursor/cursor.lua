@@ -1,6 +1,7 @@
 local M = {
-  icon = "\u{ec5c}",
+  icon = "\u{f1b2}",
   plugin = "luanphan-cursor-agent",
+  programs = { "agent", "cursor-agent" },
   status = { initial = "idle" },
   defaults = {
     cmd = {

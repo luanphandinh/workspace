@@ -316,14 +316,11 @@ function M.create(owner, opts)
     end
   end
 
-  function owner.restore_running()
-    local running = {}
-    backend.restore(function(record)
-      if providers[record.data.kind] and (location.parse(record.data.cwd) or vim.fn.isdirectory(record.data.cwd) == 1) then
-        running[#running + 1] = record
-      end
-    end)
-    if #running == 0 then return end
+  local function accepts(record)
+    return providers[record.data.kind] and (location.parse(record.data.cwd) or vim.fn.isdirectory(record.data.cwd) == 1)
+  end
+
+  local function adopt_running(running)
     local saved = {}
     for _, record in ipairs(sessions.list()) do saved[sessions.key(record)] = record end
     for _, record in ipairs(running) do
@@ -345,6 +342,49 @@ function M.create(owner, opts)
         vim.b[buf].luanphan_view_saved_label = saved_pane and saved_pane.label or panel.display_title(kind, data.label)
       end
     end
+  end
+
+  function owner.restore_running()
+    local running = {}
+    backend.restore(function(record)
+      if accepts(record) then running[#running + 1] = record end
+    end)
+    if #running > 0 then adopt_running(running) end
+  end
+
+  -- Terminals started outside Neovim (the herdr app) join the panel as they appear. Their kind is
+  -- the provider whose `programs` names the running program, or a plain shell.
+  if backend.on_external then
+    local by_program = {}
+    for kind, provider in pairs(providers) do
+      for _, name in ipairs(provider.programs or {}) do by_program[name] = kind end
+    end
+    local shell = vim.iter(opts.kinds):find(function(kind) return providers[kind].shell end)
+    local function redraw()
+      if container:is_open() then container:refresh() else container:invalidate_sidebar() end
+    end
+    backend.on_external({
+      kind = function(names)
+        for _, name in ipairs(names) do
+          if by_program[name] then return by_program[name] end
+        end
+        return shell
+      end,
+      describe = function(cwd, kind)
+        return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, label = kind }
+      end,
+      added = function(record)
+        if not accepts(record) then return end
+        adopt_running({ record })
+        redraw()
+      end,
+      changed = function(buf)
+        local kind = vim.b[buf].luanphan_view_kind
+        vim.b[buf].luanphan_view_saved_label = panel.display_title(kind, kind)
+        panel.remember(buf)
+        redraw()
+      end,
+    })
   end
 
   function owner.new(kind, options)

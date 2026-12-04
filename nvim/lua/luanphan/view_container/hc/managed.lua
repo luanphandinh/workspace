@@ -385,8 +385,8 @@ function M.create(opts)
   end
 
   -- Status. hc records what each program reports about itself (OSC 7501: idle, working, done,
-  -- blocked or error) and drops it when that program ends. One `hc events` stream follows it for
-  -- every terminal of this panel, so a pane's status is hc's own: right for panes that changed
+  -- blocked or error) and drops it when that program ends. One `hc events` stream follows every
+  -- terminal, so a pane's status is hc's own: right for panes that changed
   -- while hidden or while Neovim was closed, and the same as other hc clients show.
   local statuses, status_listener = {}, nil
 
@@ -406,28 +406,136 @@ function M.create(opts)
     end
   end
 
-  local function status_event(line)
+  local function record_of(info)
+    local ok, data = pcall(vim.json.decode, (info.labels or {}).luanphan or "")
+    if not ok or type(data) ~= "table" or type(data.cwd) ~= "string" or type(data.kind) ~= "string" then return end
+    return {
+      address = info.address, width = info.cols, height = info.rows, data = data,
+      pane_order = tonumber(data.pane_order),
+    }
+  end
+
+  -- Terminals of other hc clients. One that the herdr app placed in a space (it carries a
+  -- `herdr.space` label) becomes a pane of this panel: it gets the panel's labels, so every Neovim
+  -- lists it from then on, and its kind follows the program hc sees running in it.
+  local known, external = {}, nil
+
+  -- Names hc gives the running program: what it reports as itself, then its process.
+  local function program_names(item)
+    local names = {}
+    local function add(name)
+      if type(name) == "string" and name ~= "" then names[#names + 1] = (vim.fs.basename(name):gsub("%.exe$", "")) end
+    end
+    add(item.app)
+    if item.foreground then
+      add(item.foreground.name)
+      add(type(item.foreground.argv) == "table" and item.foreground.argv[1])
+    end
+    return names
+  end
+
+  local function pane_at(address)
+    for _, pane in pairs(state.buffers) do
+      if pane.address == address then return pane end
+    end
+  end
+
+  local function follow_program(address)
+    local item, pane = known[address], pane_at(address)
+    if not external or not item or not pane or not pane.data.external then return end
+    local kind = external.kind(program_names(item))
+    if not kind or kind == pane.data.kind then return end
+    pane.data = vim.tbl_extend("force", pane.data, { kind = kind, label = kind })
+    state.pane_index = nil
+    persist(pane)
+    local buf = pane.bufnr
+    if not api.nvim_buf_is_valid(buf) then return end
+    vim.b[buf].luanphan_view_kind = kind
+    vim.schedule(function()
+      if state.buffers[buf] == pane and api.nvim_buf_is_valid(buf) then external.changed(buf) end
+    end)
+  end
+
+  local function consider(address)
+    local item = known[address]
+    if not external or not item or not item.live or item.adopting or pane_at(address) then return end
+    local labels = item.labels
+    if not labels["herdr.space"] then return end
+    local record
+    if labels["luanphan-panel"] == opts.panel then
+      record = record_of({ address = address, labels = labels, cols = item.cols, rows = item.rows })
+      if not record or not record.data.external then return end
+    elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
+      local kind = external.kind(program_names(item))
+      if not kind then return end
+      local data = external.describe(item.cwd, kind)
+      data.external = true
+      record = { address = address, width = item.cols, height = item.rows, data = data }
+      run_async({ "label", address, panel_label, "luanphan=" .. vim.json.encode(data) })
+    else
+      return
+    end
+    item.adopting = true
+    vim.schedule(function()
+      item.adopting = nil
+      if known[address] == item and item.live and not pane_at(address) then external.added(record) end
+    end)
+  end
+
+  -- whole: `data` is a terminal's full record (the first line lists every terminal that way).
+  local function see(address, data, whole)
+    local item = known[address] or { labels = {} }
+    known[address] = item
+    if whole then
+      item.labels = type(data.labels) == "table" and data.labels or {}
+      item.cwd, item.cols, item.rows, item.live = data.cwd, data.cols, data.rows, data.state == "live"
+      item.foreground = type(data.foreground) == "table" and data.foreground or nil
+      data = { status = data.status }
+    end
+    if data.status ~= nil then
+      item.app = type(data.status) == "table" and data.status.app or nil
+      set_status(address, data.status)
+    end
+    if type(data.labels) == "table" then item.labels = data.labels end
+    if type(data.argv) == "table" then item.foreground = data end
+    consider(address)
+    follow_program(address)
+  end
+
+  local function terminal_event(line)
     local message = decode(line)
     if not message then return end
     for _, item in ipairs(type(message.terminals) == "table" and message.terminals or {}) do
-      if type(item) == "table" and item.address then set_status(item.address, item.status) end
+      if type(item) == "table" and item.address then see(item.address, item, true) end
     end
     local params = message.method == "event" and type(message.params) == "table" and message.params
-    if params and params.type == "status" and params.terminal and type(params.data) == "table" then
-      set_status(params.terminal, params.data.status)
+    local data = params and params.terminal and type(params.data) == "table" and params.data
+    if not data then return end
+    local address, kind = params.terminal, params.type
+    if kind == "created" then
+      see(address, data, true)
+    elseif kind == "status" then
+      see(address, { status = data.status == nil and vim.NIL or data.status })
+    elseif kind == "labels" then
+      see(address, { labels = data.labels })
+    elseif kind == "foreground" then
+      see(address, data)
+    elseif kind == "finished" or kind == "removed" then
+      known[address] = nil
+      set_status(address, nil)
     end
   end
 
   local function watch_status(delay)
     if state.status_job or state.leaving then return end
     local partial, heard = "", false
-    local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json", "--label", panel_label }, {
+    local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json" }, {
       clear_env = true, env = environment(),
       on_stdout = function(_, data)
         heard = true
         data[1] = partial .. data[1]
         partial = table.remove(data)
-        for _, line in ipairs(data) do status_event(line) end
+        for _, line in ipairs(data) do terminal_event(line) end
       end,
       on_exit = function(job)
         if state.status_job ~= job then return end
@@ -435,7 +543,7 @@ function M.create(opts)
         -- The core restarted or is not there yet: listen again, slower while it stays away.
         local wait = heard and 1000 or math.min((delay or 1000) * 2, 30000)
         vim.defer_fn(function()
-          if next(state.buffers) then watch_status(wait) end
+          if next(state.buffers) or external then watch_status(wait) end
         end, wait)
       end,
     })
@@ -445,6 +553,14 @@ function M.create(opts)
   -- callback(buf, status) runs when hc's status for a pane changes.
   function backend.on_status(callback)
     status_listener = callback
+  end
+
+  -- Takes in the terminals the herdr app starts. handler.kind(names) gives the pane kind for a
+  -- running program, handler.describe(cwd, kind) the pane's metadata; handler.added(record) adopts
+  -- a terminal and handler.changed(buf) runs when a pane's kind followed its program.
+  function backend.on_external(handler)
+    external = handler
+    watch_status()
   end
 
   -- Whether hc has a status for the pane, so nothing else should guess one.
@@ -489,15 +605,6 @@ function M.create(opts)
     end
     require("luanphan.view_container.terminal").register(buf, backend)
     return true
-  end
-
-  local function record_of(info)
-    local ok, data = pcall(vim.json.decode, (info.labels or {}).luanphan or "")
-    if not ok or type(data) ~= "table" or type(data.cwd) ~= "string" or type(data.kind) ~= "string" then return end
-    return {
-      address = info.address, width = info.cols, height = info.rows, data = data,
-      pane_order = tonumber(data.pane_order),
-    }
   end
 
   function backend.launch(buf, command, data, width, height, position)
@@ -559,6 +666,7 @@ function M.create(opts)
     if record.data.title then vim.b[buf].term_title = record.data.title end
     if not attach(buf, record, nil) then return false end
     show_in_app({ record })
+    follow_program(record.address)
     return true
   end
 
