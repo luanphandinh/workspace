@@ -959,6 +959,7 @@ local function test_tiled_agent_workspace_picker(repo, worktree)
     "vim.g.luanphan_recent_paths_file = " .. string.format("%q", fixture .. "/recent.json"),
     "vim.g.luanphan_codex_sessions_dir = " .. string.format("%q", fixture .. "/codex-sessions"),
     "vim.g.luanphan_cursor_sessions_dir = " .. string.format("%q", fixture .. "/cursor-sessions"),
+    "vim.g.luanphan_terminal_sessions_dir = " .. string.format("%q", fixture .. "/terminal-sessions"),
     "local destination = " .. string.format("%q", worktree),
   }
   local restart_setup = vim.list_slice(script_lines)
@@ -992,7 +993,11 @@ local function choose_workspace(buf)
   assert(picker.layout_strategy == 'center' and vim.api.nvim_win_get_width(0) <= 96,
     'agent window picker did not use the compact centered layout')
   assert(vim.wait(3000, function() return picker.manager and picker.manager:num_results() == 2 end, 20),
-    'agent window picker did not show one entry per workspace')
+    'agent window picker did not show one entry per workspace: ' .. vim.inspect((function()
+      local lines = {}
+      if picker.manager then for entry in picker.manager:iter() do lines[#lines + 1] = entry.display end end
+      return lines
+    end)()))
   actions.select_default(prompt)
   assert(vim.wait(3000, function() return vim.api.nvim_get_current_buf() == buf end, 20),
     'agent window picker did not return to the last session of the previous workspace')

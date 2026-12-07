@@ -214,6 +214,9 @@ CREATE INDEX invitation_outbox_due
 - Namespace/key: `delivery.retry` (`delays_seconds`, `lease_seconds`).
 - `Retry` reuses final delay after configured sequence.
 
+<details>
+<summary><strong>Config change — worker.yaml</strong></summary>
+
 ```diff
 delivery:
   batch_size: 100
@@ -226,6 +229,8 @@ delivery:
 +    lease_seconds: 60
   ...
 ```
+
+</details>
 
 # 7. Rollout Plan
 

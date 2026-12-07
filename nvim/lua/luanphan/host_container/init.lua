@@ -187,6 +187,179 @@ function M.command(host, argv)
   })
 end
 
+-- Runs `argv` at `host` (or here) and waits. Returns the result, or nil and the reason when the
+-- program could not start or did not answer in time.
+function M.run(host, argv, timeout)
+  local ok, job = pcall(vim.system, M.command(host, argv), { text = true })
+  if not ok then return nil, tostring(job) end
+  local result = job:wait(timeout or 10000)
+  if result.signal ~= 0 then return nil, "no answer from " .. (host or "this machine") end
+  return result
+end
+
+-- Folders used on each host, newest first, kept across restarts.
+local recent
+local function recent_file()
+  return vim.g.luanphan_remote_folders_file or (vim.fn.stdpath("state") .. "/remote-folders.json")
+end
+
+function M.recent_paths(host)
+  if not recent then
+    local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(recent_file()), "\n")) end)
+    recent = ok and type(data) == "table" and data or {}
+  end
+  local paths = vim.list_slice(type(recent[host]) == "table" and recent[host] or {})
+  local last = M.saved_path(host)
+  if last and not vim.tbl_contains(paths, last) then table.insert(paths, 1, last) end
+  return paths
+end
+
+local function remember_path(host, path)
+  local paths = vim.tbl_filter(function(item) return item ~= path end, M.recent_paths(host))
+  table.insert(paths, 1, path)
+  recent[host] = vim.list_slice(paths, 1, 20)
+  vim.fn.mkdir(vim.fs.dirname(recent_file()), "p")
+  vim.fn.writefile({ vim.json.encode(recent) }, recent_file())
+end
+
+function M.forget_path(host, path)
+  local paths = M.recent_paths(host)
+  local kept = vim.tbl_filter(function(item) return item ~= path end, paths)
+  if #kept == #paths then return false end
+  recent[host] = kept
+  vim.fn.writefile({ vim.json.encode(recent) }, recent_file())
+  return true
+end
+
+vim.api.nvim_create_autocmd("User", {
+  group = vim.api.nvim_create_augroup("LuanphanHostRecentPaths", { clear = true }),
+  pattern = "LuanphanHostChanged",
+  callback = function() if current then remember_path(current.host, current.path) end end,
+})
+
+-- Folder lookups on `host`, or on this machine without one, so one folder picker serves both.
+-- A remote lookup goes over the shared SSH connection once per folder and is remembered for as
+-- long as the returned table lives. `failed(reason)` runs once when the host stops answering.
+-- Returns { host, home(), normalize(path), expand(input), children(path), is_dir(path) }.
+function M.files(host, failed)
+  local uv = vim.uv
+  local files = { host = host }
+
+  function files.normalize(path)
+    local normalized = vim.fs.normalize(host and path or vim.fn.fnamemodify(path, ":p"))
+    if normalized ~= "/" then normalized = normalized:gsub("/+$", "") end
+    return normalized
+  end
+
+  if not host then
+    function files.home() return files.normalize(vim.fn.expand("~")) end
+    function files.expand(input) return vim.fn.expand(input) end
+    function files.is_dir(path)
+      if path == "" then return false end
+      local stat = uv.fs_stat(path)
+      return stat and stat.type == "directory" or false
+    end
+    -- Names of the folders in `path` that are not hidden, or nil when it is not a folder.
+    function files.children(path)
+      if not files.is_dir(path) then return nil end
+      local names = {}
+      local handle = uv.fs_scandir(path)
+      while handle do
+        local name = uv.fs_scandir_next(handle)
+        if not name then break end
+        if name:sub(1, 1) ~= "." and files.is_dir(path .. (path == "/" and "" or "/") .. name) then names[#names + 1] = name end
+      end
+      table.sort(names)
+      return names
+    end
+    return files
+  end
+
+  local listed, home, down = {}, nil, false
+  local function ask(script, argument)
+    if down then return nil end
+    local result, reason = M.run(host, { "sh", "-c", script, "sh", argument or "" })
+    -- 255 is ssh's own failure; the script's codes are 0 and 3.
+    if not result or result.code == 255 then
+      down = true
+      if failed then failed(reason or vim.trim(result.stderr or "")) end
+      return nil
+    end
+    return result
+  end
+
+  function files.home()
+    if not home then
+      local result = ask('cd && pwd')
+      home = result and result.code == 0 and vim.trim(result.stdout):match("^/[^\n]*") or "/"
+    end
+    return home
+  end
+
+  function files.expand(input)
+    if input == "~" or input:sub(1, 2) == "~/" then return files.home() .. input:sub(2) end
+    return input
+  end
+
+  function files.children(path)
+    if listed[path] == nil then
+      local result = ask([[cd -- "$1" 2>/dev/null || exit 3; for d in */; do [ -d "$d" ] && printf '%s\n' "${d%/}"; done; exit 0]], path)
+      if not result then return nil end
+      listed[path] = result.code == 0 and vim.split(vim.trim(result.stdout), "\n", { trimempty = true }) or false
+      if listed[path] then table.sort(listed[path]) end
+    end
+    return listed[path] or nil
+  end
+
+  function files.is_dir(path)
+    if path == "" then return false end
+    if path == "/" or listed[path] then return true end
+    -- A listed parent answers for its visible folders; hidden ones and unknown parents are asked.
+    local parent, name = vim.fs.dirname(path), vim.fs.basename(path)
+    if listed[parent] and name:sub(1, 1) ~= "." then return vim.tbl_contains(listed[parent], name) end
+    return files.children(path) ~= nil
+  end
+
+  return files
+end
+
+-- Steps a connect runs before the host is shown, such as installing a tool there. Each is
+-- prepare(host, done) and calls done(ok, message): a message is shown as an error when not ok, as
+-- a warning otherwise. A failed step does not stop the connect; it says what will not work.
+local preparers, preparer_order = {}, {}
+
+function M.prepare(name, step)
+  if not preparers[name] then preparer_order[#preparer_order + 1] = name end
+  preparers[name] = step
+end
+
+function M.run_prepare(host, done)
+  local index = 0
+  local function next_step()
+    index = index + 1
+    local step = preparers[preparer_order[index]]
+    if not step then return done() end
+    local called = false
+    local ok, err = pcall(step, host, function(success, message)
+      if called then return end
+      called = true
+      vim.schedule(function()
+        if message then vim.notify(message, success and vim.log.levels.WARN or vim.log.levels.ERROR) end
+        next_step()
+      end)
+    end)
+    if not ok and not called then
+      called = true
+      vim.notify(tostring(err), vim.log.levels.ERROR)
+      next_step()
+    end
+  end
+  next_step()
+end
+
+-- Shell text that adds the setup's tool folders to PATH on a host.
+M.remote_path = remote_path
+
 vim.api.nvim_create_user_command("Host", function(command)
   local key = vim.trim(command.args)
   if key ~= "" and not M.parse(key) then

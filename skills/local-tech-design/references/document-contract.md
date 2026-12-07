@@ -30,6 +30,28 @@ One fact belongs to one section. Initial draft contains minimum facts needed to 
 - Remove filler articles and connectives when meaning stays clear.
 - Never write `The config ... below`, `This section describes`, `we will`, `in order to`, `after that`, or `then`. Use heading, identifier, direct action, or numbered step.
 
+## Collapsible artifacts
+
+- Wrap every fenced code artifact in its own closed `<details>` block: code, diffs, IDL and schema, configuration diffs, SQL, payload samples. Never add `open`. PlantUML and Mermaid diagrams stay visible.
+- Write `<details>` and `<summary>` on separate lines; the summary is one line. Lark sync turns the summary into a folded H6.
+- Summary names:
+  - Code: `Code change — <symbol> (<path>)`.
+  - IDL or schema: `IDL — <file>` for a new file; `IDL change — <file>` for a diff.
+  - Configuration: `Config change — <config_name>`.
+  - Other: `<Kind> — <subject>`.
+- Place each `<details>` block as the last content before the next heading or the next `<details>` block. Lark folds a heading up to the next heading, so content after `</details>` disappears into the fold. Put supporting bullets before the block or inside it.
+
+````markdown
+<details>
+<summary><strong>IDL — webcast/diamond/manager.thrift</strong></summary>
+
+```thrift
+<new IDL>
+```
+
+</details>
+````
+
 ## Cross-service call naming
 
 - Across prose, logic, tables, PlantUML diagrams, and call chains, write every cross-service call as `<target-service>.<MethodName>`.
@@ -80,7 +102,7 @@ Every arrow names the exact RPC method, HTTP method/path, SQL operation/table, c
 
 Omit section when no external contract changes.
 
-Use one H2 per changed API with only changed request/response fields, behavior, and schema diff. For a new API, show complete contract. Do not discuss internal libraries or module versions.
+Use one H2 per changed API with only changed request/response fields, behavior, and schema diff, wrapped per Collapsible artifacts. For a new API, show complete contract. Do not discuss internal libraries or module versions.
 
 Existing fields without an IDL or schema change are not external design. Do not add request/response tables or per-API `N/A` statements; put changed handling in `Logic change` and implementation in `Code changes`.
 
@@ -120,7 +142,7 @@ Do not repeat architecture, external contracts, or production actions here.
 - Keep runtime intent in `Logic change` and implementation detail here. Do not explain behavior already visible in a diff.
 - Existing code: show its signature, locating context, `-`/`+` lines, and `...` for omissions.
 - New function or schema: show the complete definition; for a new function, add a small caller diff.
-- Before presentation, commit, or remote sync, inspect every `### Code changes` section: all direct artifacts are wrapped, each wrapper has one summary, opening and closing counts match, and no `###### Code change` or `###### Code path` heading remains. Any failure blocks completion until corrected. Configuration diffs under `### Config changes` are exempt.
+- Before presentation, commit, or remote sync, inspect the whole document: every non-diagram fenced artifact is wrapped, each wrapper has one summary, opening and closing counts match, nothing but a heading or another `<details>` follows `</details>`, and no `###### Code change` or `###### Code path` heading remains. Any failure blocks completion until corrected.
 
 ### Config changes
 
@@ -136,7 +158,7 @@ Use this structure for each changed configuration.
 
 1. Name changed namespace or key once: `Namespace/key: <config_name>.<nested_key>`. For nearby keys, name nearest shared namespace and list keys without values.
 2. Add only read/use behavior absent from diff. Do not repeat `Logic change`.
-3. Add one concise fenced `diff` block.
+3. Add one concise fenced `diff` block in a `Config change — <config_name>` `<details>` block, last in the subsection.
 
 #### Configuration diff
 
@@ -157,6 +179,9 @@ Required form:
 
 - Namespace/key: `<config_name>.<parent_key>.<child_key>` (`<nested_key>`, `<other_key>`).
 
+<details>
+<summary><strong>Config change — <config_name></strong></summary>
+
 ```diff
 {
   "<parent_key>": {
@@ -173,6 +198,8 @@ Required form:
   }
 }
 ```
+
+</details>
 ````
 
 ## 7. Rollout Plan

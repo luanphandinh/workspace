@@ -49,22 +49,23 @@ function M.list()
   return hosts
 end
 
--- Connects once and checks the host can run agents. Returns its home folder (where the login shell
--- starts), or nil after telling why not.
+-- Connects once and checks the host can run the panels. Returns its home folder (where the login
+-- shell starts), or nil after telling why not.
 local function check(host)
   local script = [[pwd; for tool in tmux mcodex mclaude; do command -v "$tool" >/dev/null || echo "missing:$tool"; done]]
-  local result = vim.system(location.command(host, { "sh", "-c", script }), { text = true }):wait(20000)
-  local output = vim.trim(result.stdout or "")
+  local result, failure = location.run(host, { "sh", "-c", script }, 20000)
+  local output = vim.trim(result and result.stdout or "")
   local home = output:match("^(/[^\n]*)")
-  if result.code ~= 0 or not home then
-    local reason = vim.trim(result.stderr or "")
-    vim.notify("Could not connect to " .. host .. (reason ~= "" and (": " .. reason) or ""), vim.log.levels.ERROR)
+  if not result or result.code ~= 0 or not home then
+    local reason = failure or vim.trim(result.stderr or "")
+    if reason == "" then reason = "ssh ended with code " .. result.code end
+    vim.notify("Could not connect to " .. host .. ": " .. reason, vim.log.levels.ERROR)
     return
   end
   local missing = {}
   for tool in output:gmatch("missing:(%S+)") do missing[#missing + 1] = tool end
   if vim.tbl_contains(missing, "tmux") then
-    vim.notify(host .. " has no tmux on PATH; agents need it there", vim.log.levels.ERROR)
+    vim.notify(host .. " has no tmux on PATH; terminals need it there", vim.log.levels.ERROR)
     return
   end
   if #missing > 0 then
@@ -74,19 +75,18 @@ local function check(host)
   return home
 end
 
+-- Checks the host, lets the panels prepare it (see host_container.prepare), then asks for its
+-- folder in the workspace folder picker, browsing the host.
 function M.connect(host)
   local home = check(host)
   if not home then return end
-  vim.ui.input({ prompt = "Folder on " .. host .. ": ", default = location.saved_path(host) or home },
-    function(path)
-      path = vim.trim(path or "")
-      if path == "" then return end
-      if not path:match("^/") then
-        vim.notify("Use an absolute folder on " .. host, vim.log.levels.ERROR)
-        return
-      end
+  -- The panels register their steps when they load.
+  pcall(require, "luanphan.agents.main")
+  location.run_prepare(host, function()
+    require("luanphan.plugins.worktree").pick_host_folder(host, location.saved_path(host) or home, function(path)
       location.switch(location.key(host, path), "agents")
     end)
+  end)
 end
 
 function M.pick()

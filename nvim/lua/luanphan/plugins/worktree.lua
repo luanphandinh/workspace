@@ -763,9 +763,15 @@ local function setup()
     return normalized
   end
 
-  local function list_folder_entries(path)
-    local current = normalize_directory(path)
-    if not dir_exists(current) then
+  -- Folder lookups go through a host's files (see host_container.files), so the folder picker
+  -- browses this machine or a connected host with the same code.
+  local local_files = require("luanphan.host_container").files(nil)
+
+  local function list_folder_entries(path, fs)
+    fs = fs or local_files
+    local current = fs.normalize(path)
+    local names = fs.children(current)
+    if not names then
       return {}
     end
 
@@ -773,17 +779,8 @@ local function setup()
       { name = ".", path = current, current = true },
     }
     local children = {}
-    local uv = vim.uv or vim.loop
-    local handle = uv.fs_scandir(current)
-    if handle then
-      while true do
-        local name = uv.fs_scandir_next(handle)
-        if not name then break end
-        local child = current .. (current == "/" and "" or "/") .. name
-        if name:sub(1, 1) ~= "." and dir_exists(child) then
-          children[#children + 1] = { name = name .. "/", path = child, child = true }
-        end
-      end
+    for _, name in ipairs(names) do
+      children[#children + 1] = { name = name .. "/", path = current .. (current == "/" and "" or "/") .. name, child = true }
     end
     table.sort(children, function(a, b)
       return a.name < b.name
@@ -792,19 +789,20 @@ local function setup()
     return entries
   end
 
-  local function folder_path_context(input, base)
+  local function folder_path_context(input, base, fs)
+    fs = fs or local_files
     input = vim.trim(input or "")
     local explicit = input:sub(1, 1) == "/" or input:sub(1, 1) == "~" or input:sub(1, 1) == "."
     if not explicit then
       return nil, false, nil, nil
     end
 
-    local expanded = vim.fn.expand(input)
+    local expanded = fs.expand(input)
     local path = expanded:sub(1, 1) == "/" and expanded or (base .. "/" .. expanded)
-    path = normalize_directory(path)
-    local resolved = dir_exists(path) and path or nil
+    path = fs.normalize(path)
+    local resolved = fs.is_dir(path) and path or nil
     local browse_path = path
-    while not dir_exists(browse_path) do
+    while not fs.is_dir(browse_path) do
       local parent = vim.fn.fnamemodify(browse_path, ":h")
       if parent == browse_path then
         browse_path = base
@@ -812,24 +810,26 @@ local function setup()
       end
       browse_path = parent
     end
-    return resolved, true, path, normalize_directory(browse_path)
+    return resolved, true, path, fs.normalize(browse_path)
   end
 
-  local function resolve_folder_input(input, base)
-    local resolved, explicit = folder_path_context(input, base)
+  local function resolve_folder_input(input, base, fs)
+    local resolved, explicit = folder_path_context(input, base, fs)
     return resolved, explicit
   end
 
-  local function folder_picker_entries(current, prompt)
-    local resolved, path_input, search_prompt, path_browse = folder_path_context(prompt, current)
+  -- target: { fs, recents(current) } of the machine being browsed; this machine without one.
+  local function folder_picker_entries(current, prompt, target)
+    local fs = target and target.fs or local_files
+    local resolved, path_input, search_prompt, path_browse = folder_path_context(prompt, current, fs)
     local browse_path = path_input and path_browse or current
-    local browser = list_folder_entries(browse_path)
+    local browser = list_folder_entries(browse_path, fs)
     local entries = {}
     local seen = {}
 
     local function append(entry)
       if entry.path then
-        local path = normalize_directory(entry.path)
+        local path = fs.normalize(entry.path)
         if seen[path] then
           return
         end
@@ -856,12 +856,13 @@ local function setup()
 
     local recents = {}
     local recent_name_width = 0
-    local recent_entries = recent_paths.switch_targets(recent_paths.entries(), function(path)
+    local recent_entries = target and target.recents(current) or recent_paths.switch_targets(recent_paths.entries(), function(path)
       return path
     end, current)
     for _, path in ipairs(recent_entries) do
-      path = normalize_directory(path)
-      if dir_exists(path) and not seen[path] then
+      path = fs.normalize(path)
+      -- A remote recent folder is not checked: that would be one round trip each.
+      if (fs.host or fs.is_dir(path)) and not seen[path] then
         local name = vim.fn.fnamemodify(path, ":t")
         recent_name_width = math.max(recent_name_width, vim.fn.strdisplaywidth(name))
         recents[#recents + 1] = { name = name, path = path }
@@ -1495,21 +1496,58 @@ local function setup()
     switch_to(path, "folder")
   end
 
-  local function pick_folder(start_path)
-    if rescue_deleted_cwd() then
+  -- The folder picker of a connected host: it browses the host's folders and shows the picked one
+  -- in the host-bound panels (or hands it to on_pick).
+  local function host_folder_target(host, on_pick)
+    local location = require("luanphan.host_container")
+    local fs = location.files(host, function(reason)
+      vim.notify("Could not read folders on " .. host .. (reason ~= "" and (": " .. reason) or ""), vim.log.levels.ERROR)
+    end)
+    return {
+      fs = fs,
+      title = "Folder on " .. host,
+      recents = function(current)
+        return vim.tbl_filter(function(path) return path ~= current end, location.recent_paths(host))
+      end,
+      forget = function(path) return location.forget_path(host, path) end,
+      activate = on_pick or function(path) location.switch(location.key(host, path)) end,
+    }
+  end
+
+  local pick_folder
+
+  -- start_path defaults to the folder shown on the host, then the last one used, then its home.
+  local function pick_host_folder(host, start_path, on_pick)
+    local location = require("luanphan.host_container")
+    local target = host_folder_target(host, on_pick)
+    local start = start_path or (location.host() == host and location.path()) or location.saved_path(host)
+    if not start or not target.fs.is_dir(start) then start = target.fs.home() end
+    return pick_folder(start, target)
+  end
+
+  -- target: { fs, title, recents(current), forget(path), activate(path) } for another machine's
+  -- folders; without one, this machine's. With a host shown and no arguments, that host's.
+  pick_folder = function(start_path, target)
+    if not target and not start_path then
+      local host = require("luanphan.host_container").host()
+      if host then return pick_host_folder(host) end
+    end
+    if not target and rescue_deleted_cwd() then
       return
     end
 
     local pickers, finders, conf, actions, action_state = telescope_modules()
     if not pickers then return end
-    local current = normalize_directory(start_path or safe_getcwd())
-    if not dir_exists(current) then
+    local fs = target and target.fs or local_files
+    local activate = target and target.activate or activate_folder
+    local current = fs.normalize(start_path or safe_getcwd())
+    if not fs.is_dir(current) then
       vim.notify("folder path not found: " .. current, vim.log.levels.ERROR)
       return
     end
 
     local function folder_results(prompt)
-      return folder_picker_entries(current, prompt)
+      return folder_picker_entries(current, prompt, target)
     end
 
     local function finder()
@@ -1529,7 +1567,7 @@ local function setup()
     local sorter = make_folder_sorter(base_sorter, require("telescope.sorters"))
 
     pickers.new(compact_picker_opts(), {
-      prompt_title = "Workspace Folder",
+      prompt_title = target and target.title or "Workspace Folder",
       finder = finder(),
       sorter = sorter,
       attach_mappings = function(prompt_bufnr, map)
@@ -1540,13 +1578,13 @@ local function setup()
           move_project_selection(action_state.get_current_picker(bufnr), -1)
         end)
         actions.select_default:replace(function()
-          local input_path, path_input = resolve_folder_input(action_state.get_current_line(), current)
+          local input_path, path_input = resolve_folder_input(action_state.get_current_line(), current, fs)
           local selection = action_state.get_selected_entry()
           if not selection or not selection.value or not selection.value.path then
             if input_path then
               actions.close(prompt_bufnr)
               vim.schedule(function()
-                activate_folder(input_path)
+                activate(input_path)
               end)
               return
             end
@@ -1559,7 +1597,7 @@ local function setup()
           if selection.value.current or selection.value.recent then
             actions.close(prompt_bufnr)
             vim.schedule(function()
-              activate_folder(selection.value.path)
+              activate(selection.value.path)
             end)
             return
           end
@@ -1573,7 +1611,9 @@ local function setup()
           if not selection or not selection.value or not selection.value.recent then
             return
           end
-          if recent_paths.remove(selection.value.path) then
+          local removed
+          if target then removed = target.forget(selection.value.path) else removed = recent_paths.remove(selection.value.path) end
+          if removed then
             action_state.get_current_picker(prompt_bufnr):refresh(finder(), { reset_prompt = false })
           end
         end)
@@ -1994,7 +2034,7 @@ local function setup()
     vim.api.nvim_create_user_command("WorktreeSwitch", pick_worktree, {
       desc = "Switch nvim instance to another git worktree",
     })
-    vim.api.nvim_create_user_command("FolderSwitch", pick_folder, {
+    vim.api.nvim_create_user_command("FolderSwitch", function() pick_folder() end, {
       desc = "Browse folders and switch the current workspace",
     })
     vim.api.nvim_create_user_command("ProjectSwitch", pick_workspace_project, {
@@ -2017,6 +2057,7 @@ local function setup()
     switch_to = switch_to,
     pick_worktree = pick_worktree,
     pick_folder = pick_folder,
+    pick_host_folder = pick_host_folder,
     pick_add_repository = pick_add_repository,
     pick_remove_repository = pick_remove_repository,
     pick_project = pick_project,
@@ -2090,6 +2131,9 @@ local spec = {
   end,
   agent_workspace = function(cwd)
     return ensure_setup().agent_workspace(cwd)
+  end,
+  pick_host_folder = function(host, start_path, on_pick)
+    return ensure_setup().pick_host_folder(host, start_path, on_pick)
   end,
   activate_agent = function(instance, windows, opts, panel)
     return ensure_setup().activate_agent(instance, windows, opts, panel)
