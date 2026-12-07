@@ -8,7 +8,10 @@
 for arg in "$@"; do
   case "$arg" in
     */remote-window/*.sock)
-      if [ -S "$arg" ]; then exec nc -U "$arg"; fi
+      if [ -S "$arg" ]; then
+        # Neovide's side moves to descriptors 3 and 4, so that Neovim leaves it alone.
+        exec nvim -u NONE -i NONE -l "$(dirname "$0")/neovide-nvim-bridge.lua" "$arg" 3<&0 4>&1 </dev/null >/dev/null
+      fi
       ;;
   esac
 done

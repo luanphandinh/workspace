@@ -2109,6 +2109,61 @@ local function test_remote_window()
     assert_true(there[1] == remote_home and there[2] == first[2] and there[3] == "1", "the program did not connect to the host's Neovim: " .. vim.inspect(there))
     assert_true(there[4] == "example-host", "the host's Neovim does not know the name it was opened by: " .. vim.inspect(there))
     vim.fn.jobstop(bridged)
+    -- A new Neovide window reads each of its settings with a call of its own, and writes the ones
+    -- not set. The program fetches them from the host in one call, answers the reads itself and
+    -- does not wait for the host on writes: on a slow connection that was most of the wait.
+    -- `seen` is every call that reaches the host.
+    local seen = {}
+    local counted_socket = remote_home .. "/here/remote-window/counted.sock"
+    local relay = uv.new_pipe()
+    relay:bind(counted_socket)
+    relay:listen(8, function()
+      local near, far, unpack = uv.new_pipe(), uv.new_pipe(), vim.mpack.Unpacker()
+      relay:accept(near)
+      far:connect(socket, function()
+        near:read_start(function(_, chunk)
+          if not chunk then return far:close() end
+          local pos = 1
+          while pos <= #chunk do
+            local message, after = unpack(chunk, pos)
+            if message == nil then break end
+            seen[#seen + 1] = message[3] .. " " .. tostring(message[4][1])
+            pos = after
+          end
+          far:write(chunk)
+        end)
+        far:read_start(function(_, chunk)
+          if not chunk then return near:close() end
+          near:write(chunk)
+        end)
+      end)
+    end)
+    local direct = vim.fn.sockconnect("pipe", socket, { rpc = true })
+    vim.rpcrequest(direct, "nvim_set_var", "neovide_example_set", 0.5)
+    local counted = vim.fn.jobstart({ wrapper, "--embed", "-p", counted_socket }, { rpc = true })
+    local function setting(name) return pcall(vim.rpcrequest, counted, "nvim_get_var", name) end
+    local found, value = setting("neovide_example_set")
+    assert_true(found and value == 0.5, "a setting of the host was not read: " .. tostring(value))
+    for index = 1, 20 do
+      local name = "neovide_example_" .. index
+      found, value = setting(name)
+      assert_true(not found and tostring(value):find("Key not found: " .. name, 1, true), "a setting that is not set was not reported so: " .. tostring(value))
+      vim.rpcrequest(counted, "nvim_set_var", name, index)
+      assert_true(vim.rpcrequest(counted, "nvim_get_option", "lines") > 0, "a call that is not a setting did not pass")
+      assert_true(select(2, setting(name)) == index, "a written setting did not read back")
+    end
+    assert_true(vim.rpcrequest(counted, "nvim_eval", "g:neovide_example_20") == 20, "written settings did not reach the host")
+    -- After a call that can change things, the settings are read from the host again.
+    vim.rpcrequest(direct, "nvim_set_var", "neovide_example_1", "changed")
+    assert_true(select(2, setting("neovide_example_1")) == "changed", "a setting changed on the host was not seen")
+    local function count(pattern)
+      return #vim.tbl_filter(function(call) return call:find(pattern) ~= nil end, seen)
+    end
+    assert_true(count("^nvim_get_var") == 0 and count("^nvim_eval filter") == 2 and count("^nvim_set_var neovide_example_") == 20,
+      "settings were not read in one call each time: " .. vim.inspect(seen))
+    vim.fn.jobstop(counted)
+    vim.fn.chanclose(direct)
+    relay:close()
     local here = vim.fn.jobstart({ wrapper, "--embed", "-u", "NONE", "-i", "NONE" }, { rpc = true })
     local mine = vim.rpcrequest(here, "nvim_eval", "[$HOME, $LUANPHAN_NEOVIDE_NVIM]")
     assert_true(mine[1] == vim.env.HOME and mine[2] == "1", "the program did not start this machine's Neovim: " .. vim.inspect(mine))
