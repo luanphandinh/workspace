@@ -5,7 +5,6 @@
 local P = {}
 local view_container = require("luanphan.view_container")
 local selection = require("luanphan.agents.selection")
-local location = require("luanphan.host_container")
 
 local agent_order = { "codex", "cursor", "claude", "terminal" }
 local panels = {}
@@ -15,10 +14,9 @@ function P.all()
   return vim.list_slice(panels)
 end
 
--- opts: name (overlay and host panel name), key, backend (module name), noun, label (key
--- descriptions), suffix (keeps
--- plugin names, augroups and saved-session folders apart; "" for the first panel), hosts
--- (follow remote hosts), extra_keys, restore_at_startup.
+-- opts: name (overlay name), key, backend (module name), noun, label (key descriptions), suffix
+-- (keeps plugin names, augroups and saved-session folders apart; "" for the first panel),
+-- extra_keys, restore_at_startup.
 function P.create(opts)
   local M = {}
   local suffix = opts.suffix or ""
@@ -48,11 +46,6 @@ function P.create(opts)
   if opts.restore_at_startup == false then vim.g[startup_flag] = true end
   local group = "LuanphanAgent" .. suffix:gsub("%-(%l)", string.upper)
 
-  local function include(instance)
-    -- The host header picks the host; the sidebar lists that host's sessions.
-    return location.parse(instance.path) == (opts.hosts and location.host() or nil)
-  end
-
   M.panel = require("luanphan.view_container.managed_panel").create(M, {
     backend = require(opts.backend),
     providers = providers, kinds = agent_order, noun = opts.noun, default_title = "Default Agent",
@@ -67,20 +60,13 @@ function P.create(opts)
     defaults = selection.defaults,
     extend_api = selection.attach,
     hint_open = agent_key, toggle = M.toggle,
-    workspace = function(cwd)
-      -- A remote location groups its own panes; worktree lookups need local files.
-      if location.parse(cwd) then return cwd end
-      return require("luanphan.plugins.worktree").agent_workspace(cwd)
-    end,
+    workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
     group = group .. "Panel", startup_group = group .. "Startup", startup_flag = startup_flag,
     view = {
-      -- A panel without hosts runs on this machine, whatever host the other panels show.
-      context = not opts.hosts and function() return vim.fn.getcwd() end or nil,
       layout = function()
         return view_container.layout(require("luanphan.global_settings").read().agent_float,
-          { border = "single", zindex = 45, min_height = 12, header = opts.hosts and location.has_tabs() })
+          { border = "single", zindex = 45, min_height = 12 })
       end,
-      header = opts.hosts and function() return location.header(opts.name) end or nil,
       bar = function() return M.window_bar().bar end,
       highlights = "NormalFloat:Normal,EndOfBuffer:,WinBar:Normal,WinBarNC:Normal,"
         .. "TabLineSel:Title,TabLine:LineNr,TabLineFill:Normal",
@@ -92,18 +78,11 @@ function P.create(opts)
     },
   })
 
-  local view = {
+  view_container.register_overlay(opts.name, {
     visible = function() return M.panel.visible() ~= nil end,
     show = function() return M.panel.reopen() end,
     hide = function() return M.hide() end,
-    relocate = function()
-      -- The sidebar lists the shown host's sessions: after a move to another host in the same
-      -- windows it must list again, as it does when the panel opens.
-      M.container:invalidate_sidebar()
-      return M.panel.reopen()
-    end,
-  }
-  if opts.hosts then location.register(opts.name, view) else view_container.register_overlay(opts.name, view) end
+  })
 
   M.sessions = M.panel.sessions
   M.instances = M.panel.instances
@@ -138,7 +117,6 @@ function P.create(opts)
     window_bar.bar = M.panel.create_bar({
       title = "Workspaces",
       filetype = "agent-window-bar",
-      include = include,
       activate = function(item, view_mode)
         return window_bar.select_session(item.thread, view_mode and { view_mode = true } or nil)
       end,

@@ -35,7 +35,6 @@ local function tab_text(label, selected)
 	if selected then return " [" .. label .. "] ", "TabLineSel" end
 	return " " .. label .. " ", "TabLine"
 end
-M.tab_text = tab_text
 
 function M.format(tabs, active, title)
 	local parts = {}

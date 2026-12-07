@@ -55,121 +55,20 @@ function M.create(opts)
     pcall(vim.system, vim.list_extend({ binary }, args), { text = true, clear_env = true, env = environment() })
   end
 
-  -- A remote host is an hc machine: its terminals have addresses like "name/t7" and otherwise
-  -- behave as local ones. Machines are matched to hosts by the ssh target they were added with.
-  local location = require("luanphan.host_container")
-  -- With opts.machine_via (a custom ssh command) the machine is reached through that command and
-  -- named after the host instead.
-  local machines
-  local via_hosts = {}
-  local function via_name(host)
-    return (host:lower():gsub("[^a-z0-9_-]", "-"):sub(1, 32))
+  -- A terminal of another machine the core is linked to (its address is "name/t7") belongs to
+  -- that machine's own Neovim.
+  local function elsewhere(address)
+    return address:find("/", 1, true) ~= nil
   end
-  local function read_machines(list)
-    machines = { by_host = {}, by_name = {}, state = {} }
-    for _, machine in ipairs(list and list.machines or {}) do
-      if type(machine.name) == "string" and type(machine.target) == "string" then
-        machines.state[machine.name] = machine.state or ""
-        if not machine.via then machines.by_host[machine.target], machines.by_name[machine.name] = machine.name, machine.target end
-      end
-    end
-  end
-  -- The machine's name for a host among the machines read last, or nil.
-  local function known_machine(host)
-    if machines.by_host[host] then return machines.by_host[host] end
-    local name = via_name(host)
-    if opts.machine_via and opts.machine_via(host) and machines.state[name] then
-      via_hosts[name] = host
-      return name
-    end
-  end
-  local function machine_of(host)
-    local name = machines and known_machine(host)
-    if name then return name end
-    read_machines(run({ "machine", "ls", "--json" }))
-    return known_machine(host)
-  end
-  -- The host of a terminal's address: nil for this machine, false for a machine no host matches.
-  local function host_of(address)
-    local name = address:match("^(.-)/")
-    if not name then return nil end
-    if not machines or not (machines.by_name[name] or via_hosts[name]) then read_machines(run({ "machine", "ls", "--json" })) end
-    return machines.by_name[name] or via_hosts[name] or false
-  end
-
-  -- What hc said went wrong, from its JSON error or its plain output.
-  local function failure(result)
-    for _, text in ipairs({ result.stdout or "", result.stderr or "" }) do
-      local reply = decode(vim.trim(text))
-      local err = reply and reply.error
-      if type(err) == "table" and err.message then
-        return err.message .. (err.hint and (" (" .. err.hint .. ")") or "")
-      end
-    end
-    local text = vim.trim((result.stderr or "") .. (result.stdout or ""))
-    return text ~= "" and text or ("herdr-core ended with code " .. tostring(result.code))
-  end
-
-  -- Connecting to a host adds it as a machine, which also copies herdr-core there when the host
-  -- has none or an older one.
-  location.prepare("herdr-core", function(host, done)
-    local function call(args, timeout, callback)
-      local ok, err = pcall(vim.system, vim.list_extend({ binary }, args),
-        { text = true, clear_env = true, env = environment(), timeout = timeout }, callback)
-      if not ok then done(false, "herdr-core could not run here, so agents will not start on " .. host .. ": " .. tostring(err)) end
-    end
-    local unusable = "; agents will not start on " .. host .. " until this is fixed"
-    call({ "machine", "ls", "--json" }, 10000, function(listing)
-      if listing.code ~= 0 then return done(false, "herdr-core did not list its machines: " .. failure(listing) .. unusable) end
-      vim.schedule(function()
-        read_machines(decode(listing.stdout))
-        local name = known_machine(host)
-        if name then
-          local state = machines.state[name]
-          if state == "connected" or state == "connecting" then return done(true) end
-          return done(true, ("herdr-core cannot reach %s (%s). Run `herdr-core machine login %s`, or `herdr-core machine update %s` when it asks for an update")
-            :format(host, tostring(state), name, name))
-        end
-        vim.notify("Setting up herdr-core on " .. host .. "…")
-        local add = { "machine", "add", "--install", "--json" }
-        local via = opts.machine_via and opts.machine_via(host)
-        if via then vim.list_extend(add, { "--via", via, "--name", via_name(host) }) else add[#add + 1] = host end
-        if opts.machine_session then vim.list_extend(add, { "--session", opts.machine_session }) end
-        call(add, 180000, function(added)
-          if added.code ~= 0 then
-            return done(false, "herdr-core could not be set up on " .. host .. ": " .. failure(added) .. unusable)
-          end
-          vim.schedule(function()
-            machines = nil
-            vim.notify("herdr-core is ready on " .. host)
-            done(true)
-          end)
-        end)
-      end)
-    end)
-  end)
 
   -- The herdr app shows only terminals in its layout document: spaces > tabs > panes. Each pane
   -- gets a tab in the space for its workspace folder, made when missing.
-  -- With a callback the call does not wait: callback(result, error) runs later.
-  local function rpc(method, params, callback)
+  local function rpc(method, params)
     local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n"
-    local function answer(result)
-      local reply = decode(vim.split(result.stdout or "", "\n")[1])
-      return reply and reply.result, reply and reply.error
-    end
-    local options = { text = true, stdin = request, clear_env = true, env = environment() }
-    if callback then
-      options.timeout = 20000
-      local ok = pcall(vim.system, { binary, "connect" }, options, function(result)
-        vim.schedule(function() callback(answer(result)) end)
-      end)
-      if not ok then callback(nil) end
-      return
-    end
-    local ok, job = pcall(vim.system, { binary, "connect" }, options)
+    local ok, job = pcall(vim.system, { binary, "connect" }, { text = true, stdin = request, clear_env = true, env = environment() })
     if not ok then return end
-    return answer(job:wait(5000))
+    local reply = decode(vim.split(job:wait(5000).stdout or "", "\n")[1])
+    return reply and reply.result, reply and reply.error
   end
 
   local function new_id(prefix, seed)
@@ -182,24 +81,9 @@ function M.create(opts)
     for _, child in ipairs(node.children or {}) do each_block(child, callback) end
   end
 
-  -- change(spaces) edits the layout in place and returns true when it changed. Each machine
-  -- keeps its own layout document; another machine's is edited without waiting for it.
-  local function edit_layout(change, machine, attempt)
+  -- change(spaces) edits the layout in place and returns true when it changed.
+  local function edit_layout(change)
     if not opts.app_layout then return end
-    if machine then
-      rpc("doc.get", { name = opts.app_layout, on = machine }, function(current)
-        if not current then return end
-        local layout = type(current.value) == "table" and current.value or {}
-        layout.spaces = type(layout.spaces) == "table" and layout.spaces or {}
-        if not change(layout.spaces) then return end
-        rpc("doc.set", { name = opts.app_layout, on = machine, value = layout, version = current.version }, function(_, err)
-          if err and vim.tbl_get(err, "data", "kind") == "conflict" and (attempt or 1) < 3 then
-            edit_layout(change, machine, (attempt or 1) + 1)
-          end
-        end)
-      end)
-      return
-    end
     for _ = 1, 3 do
       local current = rpc("doc.get", { name = opts.app_layout })
       if not current then return end
@@ -211,55 +95,38 @@ function M.create(opts)
     end
   end
 
-  -- A terminal's name inside its own machine's layout: "t7" for "name/t7".
-  local function local_address(address)
-    return (address:gsub("^.-/", ""))
-  end
-
   local function show_in_app(panes)
-    -- Each machine's panes go into that machine's layout, with that machine's folders.
-    local groups = {}
-    for _, pane in ipairs(panes) do
-      local machine = pane.address:match("^(.-)/") or false
-      groups[machine] = groups[machine] or {}
-      table.insert(groups[machine], pane)
-    end
-    for machine, group in pairs(groups) do
-      edit_layout(function(spaces)
-        local shown = {}
-        for _, space in ipairs(spaces) do
-          for _, tab in ipairs(space.tabs or {}) do
-            each_block(tab.root, function(block) shown[vim.tbl_get(block, "content", "terminal") or ""] = true end)
-          end
+    edit_layout(function(spaces)
+      local shown = {}
+      for _, space in ipairs(spaces) do
+        for _, tab in ipairs(space.tabs or {}) do
+          each_block(tab.root, function(block) shown[vim.tbl_get(block, "content", "terminal") or ""] = true end)
         end
-        local changed = false
-        for _, pane in ipairs(group) do
-          local address = local_address(pane.address)
-          if not shown[address] then
-            local _, folder = location.parse(pane.data.workspace or pane.data.cwd)
-            local space = vim.iter(spaces):find(function(item) return item.folder == folder and not item.machine end)
-            if not space then
-              space = { id = new_id("sp", folder), name = "", folder = folder, tabs = {} }
-              spaces[#spaces + 1] = space
-            end
-            space.tabs = space.tabs or {}
-            local tab = new_id("tb", address)
-            space.tabs[#space.tabs + 1] = { id = tab, name = "", root = {
-              id = tab, type = "row",
-              children = { { id = new_id("pd", address), type = "block", content = { terminal = address } } },
-            } }
-            shown[address], changed = true, true
+      end
+      local changed = false
+      for _, pane in ipairs(panes) do
+        if not shown[pane.address] then
+          local folder = pane.data.workspace or pane.data.cwd
+          local space = vim.iter(spaces):find(function(item) return item.folder == folder and not item.machine end)
+          if not space then
+            space = { id = new_id("sp", folder), name = "", folder = folder, tabs = {} }
+            spaces[#spaces + 1] = space
           end
+          space.tabs = space.tabs or {}
+          local tab = new_id("tb", pane.address)
+          space.tabs[#space.tabs + 1] = { id = tab, name = "", root = {
+            id = tab, type = "row",
+            children = { { id = new_id("pd", pane.address), type = "block", content = { terminal = pane.address } } },
+          } }
+          shown[pane.address], changed = true, true
         end
-        return changed
-      end, machine or nil)
-    end
+      end
+      return changed
+    end)
   end
 
   -- Drops the terminal's tab, and its space when that was the last tab.
   local function hide_in_app(address)
-    local machine = address:match("^(.-)/")
-    address = local_address(address)
     edit_layout(function(spaces)
       local changed = false
       for index = #spaces, 1, -1 do
@@ -278,7 +145,7 @@ function M.create(opts)
         if emptied and #space.tabs == 0 then table.remove(spaces, index) end
       end
       return changed
-    end, machine)
+    end)
   end
 
   -- The window order is this Neovim's layout, so it stays in a local file.
@@ -342,27 +209,6 @@ function M.create(opts)
     local temp = path .. ".part"
     if vim.fn.writefile(lines, temp) ~= 0 then return false end
     return uv.fs_rename(temp, path) ~= nil
-  end
-
-  -- The launch file of a terminal on another machine, written there. That machine keeps its own
-  -- environment: the program starts from its login shell, plus the setup's tool folders.
-  local function remote_launch_file(launch)
-    local start = { "${SHELL:-sh}", "-lc", vim.fn.shellescape(location.remote_path .. 'exec "$@"'), "sh" }
-    vim.list_extend(start, vim.tbl_map(vim.fn.shellescape, launch.command))
-    local lines = { "unset TMUX TMUX_PANE", "export TERM=xterm-256color COLORTERM=truecolor",
-      'set -- "' .. start[1] .. '" ' .. table.concat(start, " ", 2), "" }
-    local write = [[cat > "$1.part" && mv "$1.part" "$1"]]
-    local ok, err = pcall(vim.system,
-      { binary, "exec", "--on", launch.machine, "-i", "--", "sh", "-c", write, "sh", launch.path },
-      { text = true, stdin = table.concat(lines, "\n"), clear_env = true, env = environment() },
-      function(result)
-        if result.code == 0 then return end
-        local reason = vim.trim((result.stderr or "") .. (result.stdout or ""))
-        vim.schedule(function()
-          vim.notify("herdr-core: could not start the program on " .. launch.machine .. ": " .. reason, vim.log.levels.ERROR)
-        end)
-      end)
-    if not ok then vim.notify("herdr-core: could not write the launch file: " .. tostring(err), vim.log.levels.ERROR) end
   end
 
   -- The attach ended: the program exited (the terminal is gone with --rm), or this client was
@@ -435,9 +281,7 @@ function M.create(opts)
     local launch = pane.launch
     if launch and not launch.written then
       launch.written = true
-      if launch.machine then
-        remote_launch_file(launch)
-      elseif not launch_file(launch.path, launch.command) then
+      if not launch_file(launch.path, launch.command) then
         vim.notify("herdr-core: could not write the launch file", vim.log.levels.ERROR)
       end
     end
@@ -630,9 +474,7 @@ function M.create(opts)
     elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
       local kind = external.kind(program_names(item))
       if not kind then return end
-      local host = host_of(address)
-      if host == false then return end
-      local data = external.describe(location.key(host, item.cwd), kind)
+      local data = external.describe(item.cwd, kind)
       data.external = true
       record = { address = address, width = item.cols, height = item.rows, data = data }
       run_async({ "label", address, panel_label, "luanphan=" .. vim.json.encode(data) })
@@ -648,6 +490,7 @@ function M.create(opts)
 
   -- whole: `data` is a terminal's full record (the first line lists every terminal that way).
   local function see(address, data, whole)
+    if elsewhere(address) then return end
     local item = known[address] or { labels = {} }
     known[address] = item
     if whole then
@@ -775,28 +618,18 @@ function M.create(opts)
   end
 
   function backend.launch(buf, command, data, width, height, position)
-    local host, cwd = location.parse(data.cwd)
+    vim.fn.mkdir(vim.fs.dirname(script), "p")
+    vim.fn.writefile(vim.split(launcher, "\n"), script)
     data.pane_order = position
-    local args = { "run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--cwd", cwd,
-      "--label", panel_label, "--label", "luanphan=" .. vim.json.encode(data) }
-    local launch = { command = command }
-    if host then
-      launch.machine = machine_of(host)
-      if not launch.machine then
-        return false, "herdr-core is not set up on " .. host .. "; connect to it again (<leader>wc) to set it up"
-      end
-      launch.path = "/tmp/hc-launch-" .. vim.fn.sha256(data.cwd .. uv.hrtime() .. math.random()):sub(1, 24)
-      vim.list_extend(args, { "--on", launch.machine, "--", "/bin/sh", "-c", launcher, "sh", launch.path })
-    else
-      vim.fn.mkdir(vim.fs.dirname(script), "p")
-      vim.fn.writefile(vim.split(launcher, "\n"), script)
-      launch.path = vim.fn.tempname() .. "-hc-launch"
-      vim.list_extend(args, { "--", "/bin/sh", script, launch.path })
-    end
-    local info, err = run(args)
+    local path = vim.fn.tempname() .. "-hc-launch"
+    local info, err = run({
+      "run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--cwd", data.cwd,
+      "--label", panel_label, "--label", "luanphan=" .. vim.json.encode(data),
+      "--", "/bin/sh", script, path,
+    })
     if not info or not info.address then return false, err end
     local record = { address = info.address, width = width, height = height, data = data }
-    local attached = attach(buf, record, launch)
+    local attached = attach(buf, record, { path = path, command = command })
     if not attached then run({ "kill", record.address }) end
     if attached then show_in_app({ record }) end
     return attached
@@ -808,9 +641,9 @@ function M.create(opts)
   -- and, when they find a terminal this Neovim does not show, make the next call block again.
   local listed, unknown_seen
   function backend.restore(callback)
-    -- What the event stream already told needs no listing: asking hc, and another machine
-    -- through it, takes a noticeable moment. A listing is still made when the background check
-    -- below finds a terminal the stream never mentioned.
+    -- What the event stream already told needs no listing: asking hc takes a noticeable moment.
+    -- A listing is still made when the background check below finds a terminal the stream never
+    -- mentioned.
     if not state.status_job and not listed and not unknown_seen then
       -- The stream's first message tells every terminal in one answer; a listing would then ask
       -- about each terminal in turn.
@@ -841,7 +674,8 @@ function M.create(opts)
           local shown = {}
           for _, pane in pairs(state.buffers) do shown[pane.address] = true end
           for _, item in ipairs(list and list.terminals or {}) do
-            if item.state == "live" and not shown[item.address] and not (known[item.address] and state.known_all) then
+            if item.state == "live" and not shown[item.address] and not elsewhere(item.address)
+              and not (known[item.address] and state.known_all) then
               listed, unknown_seen = nil, true
             end
           end
@@ -855,7 +689,7 @@ function M.create(opts)
     local shown = {}
     for _, pane in pairs(state.buffers) do shown[pane.address] = true end
     for _, item in ipairs(list.terminals or {}) do
-      if item.state == "live" and not shown[item.address] then
+      if item.state == "live" and not shown[item.address] and not elsewhere(item.address) then
         local info = run({ "get", item.address, "--json" })
         local record = info and record_of(info)
         if record then callback(record) end
@@ -959,32 +793,6 @@ function M.create(opts)
           end)
         end
       end
-    end,
-  })
-  -- A host shown for the first time may have terminals this Neovim has not listed yet. Later
-  -- switches to it do not wait for a listing: the check after each panel toggle covers them.
-  local seen_hosts = {}
-  api.nvim_create_autocmd("User", {
-    group = events, pattern = "LuanphanHostChanged",
-    callback = function(event)
-      local host = event.data.host or ""
-      if not seen_hosts[host] then seen_hosts[host], listed = true, nil end
-    end,
-  })
-  -- Drops a disconnected host's panes from this Neovim; they keep running there.
-  api.nvim_create_autocmd("User", {
-    group = events, pattern = "LuanphanHostDisconnected",
-    callback = function(event)
-      for buf, pane in pairs(state.buffers) do
-        if location.parse(pane.data.cwd) == event.data.host then
-          state.buffers[buf] = nil
-          local job = pane.job
-          pane.job = nil
-          if job then pcall(vim.fn.jobstop, job) end
-          if api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, { force = true }) end
-        end
-      end
-      state.pane_index, listed, seen_hosts[event.data.host] = nil, nil, nil
     end,
   })
   api.nvim_create_autocmd("VimLeavePre", {

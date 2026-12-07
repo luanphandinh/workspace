@@ -1692,638 +1692,9 @@ assert(is_left_of_agent(shell.bufnr), 'recovering the server lost the shell tile
 ]=])
 end
 
--- Agents on a remote host: a fake ssh runs the remote command on this machine, with its own tmux dir.
-local function test_remote_host_agents(repo)
-  if vim.fn.executable("tmux") == 0 then return end
-  local root = temp_root .. "/remote-host"
-  local remote_tmux = uv.fs_mkdtemp("/tmp/rtmux-XXXXXX")
-  local remote_dir = root .. "/remote-home/ws"
-  vim.fn.mkdir(remote_dir, "p")
-  write_executable(root .. "/bin/fake-ssh", {
-    "#!/bin/sh",
-    [[while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do case "$1" in -o) shift 2 ;; -T) shift ;; -O) control=$2; shift 2 ;; *) host=$1; shift ;; esac; done]],
-    -- Closing the shared connection, as a disconnect does.
-    [[if [ -n "$control" ]; then printf 'control %s %s\n' "$control" "$host" >> "$FAKE_SSH_LOG"; exit 0; fi]],
-    "shift",
-    [[printf '%s\n' "$host" >> "$FAKE_SSH_LOG"]],
-    -- Like a host whose login PATH lists only system folders; its tools live under $HOME.
-    [[home="$FAKE_REMOTE_HOME"; [ "$host" = example-broken ] && home="$FAKE_REMOTE_HOME/../broken-home"]],
-    [[export HOME="$home" PATH=/usr/bin:/bin SHELL="${0%/*}/fake-login-shell" TMUX_TMPDIR="$FAKE_REMOTE_TMUX"]],
-    "unset TMUX TMUX_PANE",
-    -- A network round trip: the control connection is ready only after the panel has shown its panes.
-    [[case "$1" in *attach-session*) sleep 0.5 ;; esac]],
-    [[exec /bin/sh -c "$1"]],
-  })
-  -- The host's login shell. A real `sh -l` would reorder PATH and skip the test's mcodex.
-  write_executable(root .. "/bin/fake-login-shell", {
-    "#!/bin/sh", [[[ "$1" = -lc ] || exec /bin/sh "$@"]], "shift", [[exec /bin/sh -c "$@"]],
-  })
-  local remote_home = root .. "/remote-home"
-  vim.fn.mkdir(remote_home .. "/.nix-profile/bin", "p")
-  vim.fn.mkdir(root .. "/broken-home", "p")
-  assert_true(vim.uv.fs_symlink(vim.fn.exepath("tmux"), remote_home .. "/.nix-profile/bin/tmux"), "could not link tmux")
-  write_executable(remote_home .. "/bin/mclaude", { "#!/bin/sh", [[printf 'remote-claude cwd=%s\n' "$PWD"]], "exec cat" })
-  write_executable(remote_home .. "/bin/mcodex", {
-    "#!/bin/sh",
-    [[printf 'remote-agent cwd=%s term=%s/%s\n' "$PWD" "$TERM" "$COLORTERM"]],
-    "exec cat",
-  })
-  write(root .. "/ssh_config", {
-    "Host example-host-b", "  HostName 192.0.2.10", "  User example-user",
-    "Host example-host-c", "  HostName 192.0.2.11",
-    "Host *", "  ServerAliveInterval 15",
-  })
-  local key = "example-host:" .. remote_dir
-  local script = root .. "/session.lua"
-  local setup = {
-    "local root, key, remote_dir = " .. string.format("%q, %q, %q", root, key, remote_dir),
-    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
-    "vim.g.luanphan_recent_paths_file = root .. '/recent.json'",
-    "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
-    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
-    "vim.g.luanphan_ssh_command = root .. '/bin/fake-ssh'",
-    "vim.g.luanphan_ssh_config = root .. '/ssh_config'",
-    "vim.g.luanphan_remote_hosts_file = root .. '/remote-hosts.json'",
-    "vim.g.luanphan_remote_folders_file = root .. '/remote-folders.json'",
-    "vim.env.FAKE_SSH_LOG = root .. '/ssh.log'",
-    "vim.env.FAKE_REMOTE_TMUX = " .. string.format("%q", remote_tmux),
-    "vim.env.FAKE_REMOTE_HOME = " .. string.format("%q", remote_home),
-    "vim.o.shell = '/bin/sh'",
-    "vim.o.columns, vim.o.lines = 160, 48",
-    "vim.cmd.cd(root)",
-    "local agents = require('luanphan.agents.main')",
-    "local location = require('luanphan.host_container')",
-    "local function has_line(buf, text) return vim.iter(vim.api.nvim_buf_get_lines(buf, 0, -1, false)):any(function(line) return line:find(text, 1, true) end) end",
-    "local function remote_panes() return vim.system({ 'tmux', '-L', 'luanphan-agents', 'list-panes', '-a', '-F', '#{pane_current_path}' }, { env = { TMUX_TMPDIR = vim.env.FAKE_REMOTE_TMUX }, text = true }):wait() end",
-  }
-  local function run_child(body)
-    write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
-    local output = vim.fn.systemlist(child_nvim_luafile_command(repo, script))
-    assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
-  end
-  local ok, err = xpcall(function()
-    run_child([=[
-vim.cmd('Host ' .. key)
-assert(location.current() == key, 'Host did not set the remote location')
-local buf = agents.new('codex')
-assert(buf and vim.b[buf].luanphan_view_cwd == key, 'remote agent did not keep its location')
-assert(vim.wait(8000, function() return has_line(buf, 'remote-agent cwd=') end, 50), 'remote agent output did not reach Neovim')
-assert(has_line(buf, '/remote-home/ws term='), 'remote agent did not start in the remote directory')
-assert(has_line(buf, 'term=xterm-256color/truecolor'), 'remote agent did not get a color terminal')
-local listed = remote_panes()
-assert(listed.code == 0 and listed.stdout:find(remote_dir, 1, true), 'agent did not run on the remote tmux server')
-assert(vim.fn.readfile(root .. '/ssh.log')[1] == 'example-host', 'tmux did not go through ssh to the host')
-assert(require('luanphan.view_container.terminal').send(buf, 'typed-over-ssh\r'), 'remote agent rejected input')
-assert(vim.wait(4000, function() return has_line(buf, 'typed-over-ssh') end, 50), 'input did not reach the remote agent')
-vim.cmd('Host')
-assert(location.current() == vim.fn.getcwd(), 'Host without a location did not return to this machine')
-
--- A host without tmux is refused with a reason, and agents stay on this machine.
-local notes = {}
-local notify = vim.notify
-vim.notify = function(message, level) notes[#notes + 1] = { message, level } end
-local asked = false
-vim.ui.input = function(_, done) asked = true; done(remote_dir) end
-require('luanphan.host_container.picker').connect('example-broken')
-vim.notify = notify
-assert(not asked and location.host() == nil, 'connected to a host without tmux')
-assert(vim.iter(notes):any(function(note) return note[1]:find('no tmux', 1, true) and note[2] == vim.log.levels.ERROR end),
-  'host without tmux gave no error: ' .. vim.inspect(notes))
-
--- <leader>wc lists SSH config hosts with their address, then asks for the folder in the folder picker.
-vim.fn.maparg('<leader>wc', 'n', false, true).callback()
-local action_state, actions = require('telescope.actions.state'), require('telescope.actions')
-local prompt_bufnr = vim.api.nvim_get_current_buf()
-local picker = assert(action_state.get_current_picker(prompt_bufnr), '<leader>wc did not open the host picker')
-local labels = vim.tbl_map(function(entry) return entry.display end, picker.finder.results)
-assert(vim.tbl_contains(labels, 'example-host-b (192.0.2.10)  · disconnected') and vim.tbl_contains(labels, 'example-host-c (192.0.2.11)  · disconnected'),
-  'host picker did not list SSH config hosts with addresses: ' .. vim.inspect(labels))
-picker:set_prompt('example-host-b')
-assert(vim.wait(3000, function() local entry = action_state.get_selected_entry(); return entry and entry.value.id == 'example-host-b' end, 20),
-  'host picker did not select the typed host')
-actions.select_default(prompt_bufnr)
--- Picking a host opens it in a window of its own (tested on its own); this host has no Neovim.
-assert(vim.wait(8000, function() return vim.fn.execute('messages'):find('Could not start Neovim on example-host-b', 1, true) ~= nil end, 50),
-  'picking a host did not try to open its window: ' .. vim.fn.execute('messages'))
--- The host's folders and agents inside this Neovim: the earlier way, still a command.
-vim.cmd('HostConnectHere example-host-b')
-local folder_picker
-assert(vim.wait(8000, function()
-  folder_picker = action_state.get_current_picker(vim.api.nvim_get_current_buf())
-  return folder_picker ~= nil and folder_picker.prompt_title == 'Folder on example-host-b'
-end, 50), 'connecting did not open the folder picker of the host')
-assert(not asked, 'connecting asked for the folder in a plain prompt')
--- It starts where the host's login shell does and lists that host's folders.
-local function folder_lines()
-  local lines = {}
-  if folder_picker.manager then for entry in folder_picker.manager:iter() do lines[#lines + 1] = entry.display end end
-  return lines
-end
-assert(vim.wait(3000, function() return vim.tbl_contains(folder_lines(), '  remote-home/') end, 20),
-  'folder picker did not list the folders of the host: ' .. vim.inspect(folder_lines()))
-folder_picker:set_prompt(remote_dir)
-assert(vim.wait(3000, function()
-  local entry = action_state.get_selected_entry()
-  return entry and entry.value.exact and entry.value.path == remote_dir
-end, 20), 'typing a folder of the host did not select it')
-actions.select_default(vim.api.nvim_get_current_buf())
-local second_host = 'example-host-b:' .. remote_dir
-assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
-  'connecting from the picker did not show agents on the host')
-local bar = require('luanphan.agents.window_bar').bar
-local function header_line()
-  local header = require('luanphan.host_container').header('agents')
-  if not (header and header.win and vim.api.nvim_win_is_valid(header.win) and bar.win and vim.api.nvim_win_is_valid(bar.win)) then return '' end
-  return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(header.win), 0, 1, false)[1]
-end
-assert(vim.wait(3000, function() return header_line() == ' local  example-host  [example-host-b] ' end, 20),
-  'host header does not show the host tabs: ' .. vim.inspect(header_line()))
-local header_cfg, bar_cfg = vim.api.nvim_win_get_config(require('luanphan.host_container').header('agents').win), vim.api.nvim_win_get_config(bar.win)
-assert(header_cfg.row == 0 and bar_cfg.row >= 1 and header_cfg.col <= bar_cfg.col, 'host header is not above the panel')
-local function shown_hosts()
-  bar:refresh()
-  local hosts = {}
-  for _, group in ipairs(bar.cached_groups or {}) do
-    for _, item in ipairs(group.items) do hosts[location.parse(item.thread.path) or 'local'] = true end
-  end
-  return hosts
-end
-assert(vim.deep_equal(shown_hosts(), { ['example-host-b'] = true }), 'sidebar listed sessions from another host')
--- Up from the sidebar reaches the header; h shows the previous host.
-vim.api.nvim_set_current_win(bar.win)
-vim.fn.maparg('<C-k>', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() == require('luanphan.host_container').header('agents').win, '<C-k> from the sidebar did not focus the host header')
-vim.fn.maparg('h', 'n', false, true).callback()
-assert(vim.wait(8000, function() return location.current() == key and agents.panel.visible() ~= nil end, 50),
-  'h in the host header did not show the previous host')
-assert(vim.wait(3000, function() return header_line() == ' local  [example-host]  example-host-b ' end, 20),
-  'host tabs did not follow the switch: ' .. vim.inspect(header_line()))
-assert(vim.deep_equal(shown_hosts(), { ['example-host'] = true }), 'sidebar did not switch to the host sessions')
--- <leader>E from an agent pane focuses the host header; <Tab> shows the next host and stays there.
-local pane_win = agents.container.layout_anchor
-vim.api.nvim_set_current_win(pane_win)
-vim.fn.maparg('<leader>E', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() == require('luanphan.host_container').header('agents').win, '<leader>E from an agent pane did not focus the host header')
-vim.fn.maparg('<Tab>', 'n', false, true).callback()
-assert(vim.wait(8000, function()
-  return location.current() == second_host and agents.panel.visible() ~= nil and vim.api.nvim_get_current_win() == require('luanphan.host_container').header('agents').win
-end, 50), '<Tab> in the host header did not show the next host and keep focus there')
-assert(header_line() == ' local  example-host  [example-host-b] ', 'host header did not follow <Tab>: ' .. vim.inspect(header_line()))
-vim.fn.maparg('<CR>', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() == agents.container.layout_anchor, '<CR> in the host header did not go back to the panel')
-vim.fn.maparg('<leader>E', 'n', false, true).callback()
-vim.fn.maparg('<leader>e', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() == bar.win, '<leader>e in the host header did not focus the sidebar')
-vim.fn.maparg('<leader>E', 'n', false, true).callback()
-vim.fn.maparg('<leader>E', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() == bar.win, '<leader>E in the host header did not go back to the sidebar')
--- <Tab> in the sidebar goes back to the agent pane.
-vim.fn.maparg('<Tab>', 'n', false, true).callback()
-assert(vim.api.nvim_get_current_win() ~= bar.win and vim.b.luanphan_view_cwd == second_host,
-  '<Tab> in the sidebar did not focus the agent pane')
-
--- The floating terminal follows the shown host, on that host's tmux server, with the same host tabs.
-local hosts = require('luanphan.host_container')
-local floating = require('luanphan.view_container.floating')
-local function remote_terminal_panes()
-  local result = vim.system({ 'env', '-u', 'TMUX', 'tmux', 'list-panes', '-a', '-F', '#{session_name}\t#{pane_current_path}' },
-    { env = { TMUX_TMPDIR = vim.env.FAKE_REMOTE_TMUX }, text = true }):wait()
-  return result.code == 0 and result.stdout or ''
-end
-local function floating_header()
-  local header = hosts.header('floating')
-  if not (header.win and vim.api.nvim_win_is_valid(header.win)) then return '' end
-  return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(header.win), 0, 1, false)[1]
-end
-floating.toggle()
-assert(vim.wait(8000, function() return floating.visible() and floating_header() == ' local  example-host  [example-host-b] ' end, 50),
-  'floating terminal did not open with the host tabs: ' .. vim.inspect(floating_header()))
-assert(remote_terminal_panes():find('^terminal\t[^\n]*/remote%-home/ws\n'), 'floating terminal did not run on the host: ' .. remote_terminal_panes())
-assert(agents.panel.visible() == nil, 'agents stayed shown under the floating terminal')
--- Hiding keeps the connection: showing again makes no SSH call and shows the same pane buffer.
-local floating_buf = vim.api.nvim_get_current_buf()
-floating.toggle()
-assert(vim.wait(3000, function() return not floating.visible() end, 20), 'floating terminal did not hide')
-assert(vim.api.nvim_buf_is_valid(floating_buf), 'hiding the floating terminal dropped its pane buffer')
-local calls = #vim.fn.readfile(root .. '/ssh.log')
-floating.toggle()
-assert(floating.visible() and vim.api.nvim_get_current_buf() == floating_buf, 'floating terminal did not show its pane again right away')
-assert(#vim.fn.readfile(root .. '/ssh.log') == calls, 'showing the floating terminal again went over SSH')
--- Switching host from the floating terminal keeps the floating terminal in front, on the new host.
-assert(hosts.header('floating'):focus(), 'floating terminal has no host tabs to focus')
-vim.fn.maparg('h', 'n', false, true).callback()
-assert(vim.wait(8000, function()
-  return location.current() == key and floating.visible() and vim.api.nvim_get_current_win() == hosts.header('floating').win
-    and floating_header() == ' local  [example-host]  example-host-b '
-end, 50), 'h in the floating host tabs did not switch host and keep focus: ' .. vim.inspect(floating_header()))
-assert(agents.panel.visible() == nil, 'switching host from the floating terminal showed agents')
-floating.toggle()
-assert(vim.wait(3000, function() return not floating.visible() end, 20), 'floating terminal did not close')
-
--- Picking a connected host disconnects it: its tab and panes leave this Neovim, and keep running there.
-location.switch(second_host)
-assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
-  'could not show the second host again')
-vim.fn.maparg('<leader>wc', 'n', false, true).callback()
-prompt_bufnr = vim.api.nvim_get_current_buf()
-picker = assert(action_state.get_current_picker(prompt_bufnr), '<leader>wc did not open the host picker')
-labels = vim.tbl_map(function(entry) return entry.display end, picker.finder.results)
-assert(vim.tbl_contains(labels, 'example-host  · connected'), 'host picker did not mark the connected host: ' .. vim.inspect(labels))
-assert(vim.wait(3000, function()
-  local entry = action_state.get_selected_entry()
-  if entry and entry.value.id == 'example-host' then return true end
-  actions.move_selection_next(prompt_bufnr)
-end, 50), 'host picker did not select the connected host')
-actions.select_default(prompt_bufnr)
-assert(vim.wait(3000, function() return not vim.tbl_contains(location.connected(), 'example-host') end, 20), 'picking a connected host did not disconnect it')
-assert(vim.wait(3000, function() return header_line() == ' local  [example-host-b] ' end, 20),
-  'disconnected host kept its tab: ' .. vim.inspect(header_line()))
-assert(not vim.iter(vim.api.nvim_list_bufs()):any(function(b) return vim.api.nvim_buf_is_valid(b) and vim.b[b].luanphan_view_cwd == key end),
-  'disconnected host kept its panes in Neovim')
-assert(remote_panes().stdout:find(remote_dir, 1, true), 'disconnecting stopped the panes on the host')
--- Host tabs by position: 1 is this machine, 2 the first connected host.
-location.switch_tab(1)
-assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), 'host tab 1 did not show this machine')
-location.switch_tab(2)
-assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
-  'host tab 2 did not show the first connected host')
-assert(vim.iter(vim.fn.readfile(root .. '/ssh.log')):any(function(line) return line == 'control exit example-host' end),
-  'disconnecting did not close the shared SSH connection')
--- Connecting again shows its running agent.
-location.switch(key)
-local again
-assert(vim.wait(8000, function()
-  again = vim.iter(vim.api.nvim_list_bufs()):find(function(b) return vim.api.nvim_buf_is_valid(b) and vim.b[b].luanphan_view_cwd == key end)
-  return again and has_line(again, 'typed-over-ssh')
-end, 50), 'reconnecting did not show the running agent')
-assert(vim.json.decode(table.concat(vim.fn.readfile(root .. '/remote-hosts.json'), ''))['example-host-b'] == remote_dir,
-  'connected folder was not remembered')
-vim.cmd('Host')
-]=])
-    -- A restarted editor, at another size, finds the agent still running on the host and paints it.
-    run_child([=[
-vim.o.columns, vim.o.lines = 132, 40
-vim.cmd('Host ' .. key)
-agents.toggle()
-local buf
-assert(vim.wait(8000, function()
-  buf = vim.api.nvim_get_current_buf()
-  return vim.b[buf].luanphan_view_cwd == key and has_line(buf, 'typed-over-ssh')
-end, 50), 'restart did not restore the remote agent and its output')
-vim.cmd('Host')
-agents.hide()
-assert(agents.panel.visible() == nil, 'switching host left the remote agent shown')
-]=])
-  end, debug.traceback)
-  vim.system({ "tmux", "-L", "luanphan-agents", "kill-server" }, { env = { TMUX_TMPDIR = remote_tmux } }):wait()
-  vim.fn.delete(remote_tmux, "rf")
-  assert_true(ok, tostring(err))
-end
-
 -- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
 -- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
 -- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
--- Agents on a remote host with the herdr-core backend: connecting sets herdr-core up there, the
--- folder comes from the folder picker browsing the host, and agents run in that host's herdr-core.
--- A fake ssh runs the remote side on this machine, with its own home and its own hc session.
-local function test_remote_host_herdr(repo)
-  local hc = vim.fn.exepath("herdr-core")
-  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
-  if vim.fn.executable(hc) == 0 or vim.fn.executable("tmux") == 0 then
-    print("skip herdr remote host: herdr-core or tmux is not installed")
-    return
-  end
-  local root = temp_root .. "/herdr-remote"
-  -- hc keeps its socket under the home's state folder, whose path length is limited.
-  local remote_home = uv.fs_realpath(uv.fs_mkdtemp("/tmp/rhc-XXXXXX"))
-  local session, remote_session = "rhl" .. uv.os_getpid(), "rhr" .. uv.os_getpid()
-  local remote_dir = remote_home .. "/ws"
-  for _, dir in ipairs({ "ws", "projects/alpha", "projects/beta", ".hidden", ".nix-profile/bin" }) do
-    vim.fn.mkdir(remote_home .. "/" .. dir, "p")
-  end
-  write_executable(root .. "/bin/fake-ssh", {
-    "#!/bin/sh",
-    -- Neovim's calls carry ssh options; herdr-core's own (`fake-ssh host -- line`) carry none.
-    [[plain=1]],
-    [[while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do case "$1" in -o) plain=0; shift 2 ;; -T) shift ;; -O) exit 0 ;; *) host=$1; shift ;; esac; done]],
-    "shift",
-    [[if [ "$host" = example-down ]; then echo "ssh: connect to host example-down port 22: Connection refused" >&2; exit 255; fi]],
-    [[if [ "$host" = example-nocore ] && [ "$plain" = 1 ]; then echo "no space left on device" >&2; exit 1; fi]],
-    -- Written into the script: herdr-core's server runs this too, without Neovim's environment.
-    "export HOME=" .. vim.fn.shellescape(remote_home) .. " HC_SESSION=" .. remote_session
-      .. [[ PATH=/usr/bin:/bin SHELL="${0%/*}/fake-login-shell"]],
-    "unset TMUX TMUX_PANE XDG_STATE_HOME",
-    [[cd "$HOME" || exit 1]],
-    [[exec /bin/sh -c "$1"]],
-  })
-  write_executable(root .. "/bin/fake-login-shell", {
-    "#!/bin/sh", [[[ "$1" = -lc ] || exec /bin/sh "$@"]], "shift", [[exec /bin/sh -c "$@"]],
-  })
-  assert_true(vim.uv.fs_symlink(vim.fn.exepath("tmux"), remote_home .. "/.nix-profile/bin/tmux"), "could not link tmux")
-  write_executable(remote_home .. "/bin/mclaude", { "#!/bin/sh", "exec cat" })
-  write_executable(remote_home .. "/bin/mcodex", {
-    "#!/bin/sh",
-    [[printf 'remote-agent cwd=%s\nterm=%s/%s\nhome=%s\n' "$PWD" "$TERM" "$COLORTERM" "$HOME"]],
-    "exec cat",
-  })
-  -- A workstation on the host: source repositories, and workspaces holding checkouts of them.
-  local station = remote_home .. "/station"
-  for _, repository in ipairs({ "repo-a", "group/repo-b", "local_workspaces/feature-x/repo-a" }) do
-    vim.fn.mkdir(station .. "/" .. repository, "p")
-    vim.fn.system({ "git", "init", "-q", station .. "/" .. repository })
-    assert_true(vim.v.shell_error == 0, "could not create the repository " .. repository)
-  end
-  vim.fn.mkdir(station .. "/local_workspaces/feature-y", "p")
-  write_executable(remote_home .. "/bin/mkws", {
-    "#!/bin/sh",
-    [[case "$1" in]],
-    [[  --add) name=${2#"$HOME"/station/}; mkdir -p "$name" && git init -q "$name" ;;]],
-    [[  remove) rm -rf -- "$2" ;;]],
-    [[  *) echo "unexpected mkws $*" >&2; exit 2 ;;]],
-    "esac",
-  })
-  write(root .. "/ssh_config", { "Host example-host", "  HostName 192.0.2.10" })
-  local script = root .. "/session.lua"
-  local setup = {
-    "local root, remote_home, remote_dir = " .. string.format("%q, %q, %q", root, remote_home, remote_dir),
-    "local hc = " .. string.format("%q", hc),
-    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
-    "vim.g.luanphan_recent_paths_file = root .. '/recent.json'",
-    "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
-    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
-    "vim.g.luanphan_ssh_command = root .. '/bin/fake-ssh'",
-    "vim.g.luanphan_ssh_config = root .. '/ssh_config'",
-    "vim.g.luanphan_remote_hosts_file = root .. '/remote-hosts.json'",
-    "vim.g.luanphan_remote_folders_file = root .. '/remote-folders.json'",
-    "vim.env.XDG_STATE_HOME = nil",
-    "vim.o.shell = '/bin/sh'",
-    "vim.o.columns, vim.o.lines = 160, 48",
-    "vim.cmd.cd(root)",
-    "local started_in = vim.fn.getcwd()",
-    -- A folder of the host is not a folder of this machine: the config must not ask this
-    -- machine's disk about one. (Here both are one disk, so a wrong lookup would even succeed;
-    -- on a real host it answers nothing and can take long under an automounted folder.)
-    "local disk_lookups = {}",
-    "local function watch_disk(tbl, name, reads)",
-    "  local original = tbl[name]",
-    "  tbl[name] = function(path, ...)",
-    "    if type(path) == 'string' and vim.startswith(path, remote_home) and (not reads or reads(...)) then",
-    "      for level = 2, 12 do",
-    "        local info = debug.getinfo(level, 'Sl')",
-    "        if not info then break end",
-    "        local file = info.short_src:match('luanphan/(.+)$')",
-    "        if file then disk_lookups[name .. ' at ' .. file .. ':' .. info.currentline] = true break end",
-    "      end",
-    "    end",
-    "    return original(path, ...)",
-    "  end",
-    "end",
-    "for _, name in ipairs({ 'fs_realpath', 'fs_stat', 'fs_lstat', 'fs_scandir', 'fs_access' }) do watch_disk(vim.uv, name) end",
-    "for _, name in ipairs({ 'isdirectory', 'filereadable', 'expand', 'resolve', 'getftype', 'glob', 'readdir', 'finddir', 'findfile' }) do",
-    "  rawset(vim.fn, name, vim.fn[name])",
-    "  watch_disk(vim.fn, name)",
-    "end",
-    "rawset(vim.fn, 'fnamemodify', vim.fn.fnamemodify)",
-    "watch_disk(vim.fn, 'fnamemodify', function(mods) return type(mods) == 'string' and mods:find(':p', 1, true) ~= nil end)",
-    "local agents = require('luanphan.agents.main')",
-    "local location = require('luanphan.host_container')",
-    "local connect = require('luanphan.host_container.picker').connect",
-    "local action_state, actions = require('telescope.actions.state'), require('telescope.actions')",
-    "local function has_line(buf, text) return vim.iter(vim.api.nvim_buf_get_lines(buf, 0, -1, false)):any(function(line) return line:find(text, 1, true) end) end",
-    "local notes = {}",
-    "vim.notify = function(message, level) notes[#notes + 1] = { message, level or vim.log.levels.INFO } end",
-    "local function noted(text, level) return vim.iter(notes):any(function(note) return note[1]:find(text, 1, true) and (not level or note[2] == level) end) end",
-    "local function folder_picker(title)",
-    "  local picker",
-    "  assert(vim.wait(20000, function()",
-    "    picker = action_state.get_current_picker(vim.api.nvim_get_current_buf())",
-    "    return picker ~= nil and picker.prompt_title == title",
-    "  end, 50), 'no folder picker titled ' .. title .. ': ' .. vim.inspect(notes))",
-    "  return picker",
-    "end",
-    "local function shown(picker)",
-    "  local lines = {}",
-    "  if picker.manager then for entry in picker.manager:iter() do lines[#lines + 1] = entry.display end end",
-    "  return lines",
-    "end",
-    "local function lists(picker, ...)",
-    "  local wanted = { ... }",
-    "  return vim.wait(3000, function()",
-    "    local lines = shown(picker)",
-    "    return vim.iter(wanted):all(function(line) return vim.tbl_contains(lines, line) end)",
-    "  end, 20)",
-    "end",
-    "local function pick(picker, path)",
-    "  picker:set_prompt(path)",
-    "  assert(vim.wait(3000, function()",
-    "    local entry = action_state.get_selected_entry()",
-    "    return entry and entry.value.exact and entry.value.path == path",
-    "  end, 20), 'typing ' .. path .. ' did not select it: ' .. vim.inspect(shown(picker)))",
-    "  actions.select_default(vim.api.nvim_get_current_buf())",
-    "end",
-  }
-  local function child(body)
-    write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
-    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session
-      .. " LUANPHAN_AGENT_HC_MACHINE_SESSION=" .. remote_session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc)
-      .. " XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state") .. "; "
-    local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
-    return vim.v.shell_error == 0, table.concat(output, "\n")
-  end
-  local ok, output = child([=[
--- A host that cannot be reached says why, and nothing opens.
-connect('example-down')
-assert(noted('Could not connect to example-down', vim.log.levels.ERROR) and noted('Connection refused'),
-  'unreachable host gave no reason: ' .. vim.inspect(notes))
-assert(location.host() == nil and action_state.get_current_picker(vim.api.nvim_get_current_buf()) == nil,
-  'an unreachable host still opened something')
-
--- A host herdr-core cannot be copied to says why; its folders can still be picked.
-notes = {}
-connect('example-nocore')
-local picker = folder_picker('Folder on example-nocore')
-assert(noted('herdr-core could not be set up on example-nocore', vim.log.levels.ERROR) and noted('agents will not start on example-nocore'),
-  'failed herdr-core setup gave no error: ' .. vim.inspect(notes))
-actions.close(vim.api.nvim_get_current_buf())
-
--- Connecting sets herdr-core up on the host, then opens the folder picker on the host's home.
-notes = {}
-connect('example-host')
-picker = folder_picker('Folder on example-host')
-assert(noted('Setting up herdr-core on example-host') and noted('herdr-core is ready on example-host'),
-  'herdr-core setup was not announced: ' .. vim.inspect(notes))
-assert(not vim.iter(notes):any(function(note) return note[2] == vim.log.levels.ERROR end), 'connect reported an error: ' .. vim.inspect(notes))
-local machines = vim.json.decode(vim.system({ hc, 'machine', 'ls', '--json' },
-  { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait().stdout).machines
-assert(#machines == 1 and machines[1].name == 'example-host', 'host was not added as a machine: ' .. vim.inspect(machines))
-assert(lists(picker, '[folders]  ' .. remote_home, '  projects/', '  ws/'), 'folder picker did not list the host home: ' .. vim.inspect(shown(picker)))
-assert(not vim.iter(shown(picker)):any(function(line) return line:find('.hidden', 1, true) end), 'folder picker listed a hidden folder')
--- Typing a path browses that folder on the host.
-picker:set_prompt(remote_home .. '/projects/')
-assert(lists(picker, '  alpha/', '  beta/'),
-  'typing a host path did not list its folders: ' .. vim.inspect(shown(picker)))
-pick(picker, remote_dir)
-local key = 'example-host:' .. remote_dir
-assert(vim.wait(8000, function() return location.current() == key and agents.panel.visible() ~= nil end, 50),
-  'picking a folder did not show agents on the host')
-
--- An agent there runs in the host's herdr-core, from its login shell, and takes input.
-local buf = agents.new('codex')
-assert(buf and vim.b[buf].luanphan_view_cwd == key, 'remote agent did not keep its location: ' .. vim.inspect(notes))
-assert(vim.b[buf].luanphan_hc_terminal:match('^example%-host/'), 'agent is not a terminal of the machine: ' .. tostring(vim.b[buf].luanphan_hc_terminal))
-assert(vim.wait(15000, function() return has_line(buf, 'remote-agent cwd=') end, 50), 'remote agent output did not reach Neovim: ' .. vim.inspect(notes))
-local function screen() return table.concat(vim.api.nvim_buf_get_lines(buf, 0, 12, false), '\n') end
-assert(has_line(buf, 'cwd=' .. remote_dir), 'remote agent did not start in the host folder: ' .. screen())
-assert(vim.wait(3000, function() return has_line(buf, 'home=' .. remote_home) end, 50), 'remote agent did not get the host environment: ' .. screen())
-assert(has_line(buf, 'term=xterm-256color/truecolor'), 'remote agent did not get a color terminal: ' .. screen())
--- The herdr app reads each machine's tabs from that machine's own layout: the agent is put there.
-local function machine_layout()
-  local request = vim.json.encode({ jsonrpc = '2.0', id = 1, method = 'doc.get', params = { name = 'herdr-app', on = 'example-host' } }) .. '\n'
-  return vim.system({ hc, 'connect' }, { text = true, stdin = request, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait().stdout
-end
-local on_machine = (vim.b[buf].luanphan_hc_terminal:gsub('^.-/', ''))
-assert(vim.wait(8000, function()
-  local doc = machine_layout()
-  return doc:find('"terminal":"' .. on_machine .. '"', 1, true) and doc:find('"folder":"' .. remote_dir .. '"', 1, true)
-end, 100), "the agent is not in the machine's app layout: " .. machine_layout())
-assert(require('luanphan.view_container.terminal').send(buf, 'typed-to-machine\r'), 'remote agent rejected input')
-assert(vim.wait(5000, function() return has_line(buf, 'typed-to-machine') end, 50), 'input did not reach the remote agent')
-local remote = vim.system({ hc, 'ls', '--json' }, { text = true, env = { HOME = remote_home, HC_SESSION = vim.env.LUANPHAN_AGENT_HC_MACHINE_SESSION, PATH = vim.env.PATH } }):wait()
-assert(remote.stdout:find(remote_dir, 1, true), "agent is not in the host's herdr-core: " .. remote.stdout .. remote.stderr)
-
--- <leader>wf with a host shown browses that host and moves the panels to the picked folder.
-agents.hide()
--- The first press loads the workspace plugin, which puts its own mapping in place.
-require('lazy').load({ plugins = { 'luanphan-worktree' } })
-vim.fn.maparg('<leader>wf', 'n', false, true).callback()
-picker = folder_picker('Folder on example-host')
-assert(lists(picker, '[folders]  ' .. remote_dir), '<leader>wf did not start in the shown host folder: ' .. vim.inspect(shown(picker)))
-pick(picker, remote_home .. '/projects/alpha')
-local moved = 'example-host:' .. remote_home .. '/projects/alpha'
-assert(vim.wait(8000, function() return location.current() == moved end, 50), '<leader>wf did not switch the host folder')
-assert(vim.fn.getcwd() == started_in, '<leader>wf on a host changed the local folder to ' .. vim.fn.getcwd())
--- The folder left behind is offered as a recent one.
-vim.fn.maparg('<leader>wf', 'n', false, true).callback()
-picker = folder_picker('Folder on example-host')
-assert(vim.wait(3000, function()
-  return vim.iter(shown(picker)):any(function(line) return line:find('|  ' .. remote_dir, 1, true) end)
-end, 20), 'recent host folders were not listed: ' .. vim.inspect(shown(picker)))
-actions.close(vim.api.nvim_get_current_buf())
-
--- The repository and workspace pickers list the shown host and act there.
-local station = remote_home .. '/station'
-local workspace = station .. '/local_workspaces/feature-x'
-local function choose(key, title, name)
-  vim.fn.maparg(key, 'n', false, true).callback()
-  local opened = folder_picker(title)
-  opened:set_prompt(name)
-  -- The picker's own selection: the shared one still holds the last picker's entry for a moment.
-  assert(vim.wait(3000, function()
-    local entry = opened:get_selection()
-    return entry and entry.value.name == name and action_state.get_selected_entry() == entry
-  end, 20), key .. ' did not offer ' .. name .. ' on the host: ' .. vim.inspect(shown(opened)))
-  local value = opened:get_selection().value
-  actions.select_default(vim.api.nvim_get_current_buf())
-  return value
-end
-local function shows(path, label)
-  assert(vim.wait(8000, function() return location.current() == 'example-host:' .. path end, 50),
-    label .. ': ' .. location.current() .. ' ' .. vim.inspect(notes))
-end
-location.switch('example-host:' .. workspace .. '/repo-a')
-choose('<leader>wr', 'Git Projects', 'group/repo-b')
-shows(station .. '/group/repo-b', '<leader>wr did not switch to the repository on the host')
-choose('<leader>wp', 'Workspaces', 'feature-y')
-shows(station .. '/local_workspaces/feature-y', '<leader>wp did not switch to the workspace on the host')
-location.switch('example-host:' .. workspace .. '/repo-a')
-notes = {}
-choose('<leader>wa', 'Add Repository', 'group/repo-b')
-assert(vim.wait(8000, function() return noted('Added group/repo-b to workspace') end, 50), '<leader>wa did not add the repository on the host: ' .. vim.inspect(notes))
-assert(vim.fn.isdirectory(workspace .. '/group/repo-b/.git') == 1, '<leader>wa did not run in the workspace on the host')
--- Removing the repository shown moves the panels to its workspace.
-location.switch('example-host:' .. workspace .. '/group/repo-b')
-vim.ui.select = function(_, _, done) done('Remove') end
-local removed = choose('<leader>wd', 'Remove Repository', 'group/repo-b')
-assert(removed.path == workspace .. '/group/repo-b', '<leader>wd offered a repository outside the workspace: ' .. removed.path)
-assert(vim.wait(8000, function() return noted('Removed group/repo-b from workspace') end, 50), '<leader>wd did not remove the repository on the host: ' .. vim.inspect(notes))
-assert(vim.fn.isdirectory(workspace .. '/group/repo-b') == 0, '<leader>wd left the repository on the host')
-shows(workspace, '<leader>wd did not leave the removed repository')
-assert(vim.fn.getcwd() == started_in, 'a workspace picker on a host changed the local folder')
-
--- Switching host shows the other host in the panel's own windows: nothing closes and opens again.
-local anchor = assert(agents.container:anchor(), 'agents panel was not shown before the host switch')
-local shown_host = location.current()
--- The hosts whose sessions the sidebar lists.
-local function sidebar_hosts()
-  local hosts = {}
-  for listed in pairs(require('luanphan.agents.window_bar').bar.rows_by_buffer or {}) do
-    hosts[#hosts + 1] = location.parse(vim.b[listed].luanphan_view_cwd) or 'this machine'
-  end
-  table.sort(hosts)
-  return vim.fn.uniq(hosts)
-end
-assert(vim.deep_equal(sidebar_hosts(), { 'example-host' }), 'the sidebar did not list the sessions of the host: ' .. vim.inspect(sidebar_hosts()))
-location.switch(nil)
-assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), 'switching to this machine did not show its agents')
-assert(vim.api.nvim_win_is_valid(anchor) and agents.container:anchor() == anchor, 'switching to this machine closed and reopened the agents panel')
-assert(vim.wait(3000, function() return vim.deep_equal(sidebar_hosts(), { 'this machine' }) end, 50),
-  'the sidebar kept the sessions of the host after switching to this machine: ' .. vim.inspect(sidebar_hosts()))
-location.switch(shown_host)
-assert(vim.wait(8000, function() return location.current() == shown_host and agents.panel.visible() ~= nil end, 50), 'switching back did not show the host')
-assert(vim.api.nvim_win_is_valid(anchor) and agents.container:anchor() == anchor, 'switching to the host closed and reopened the agents panel')
-assert(vim.wait(3000, function() return vim.deep_equal(sidebar_hosts(), { 'example-host' }) end, 50),
-  'the sidebar kept the sessions of this machine after switching to the host: ' .. vim.inspect(sidebar_hosts()))
-
--- Back on this machine <leader>wf browses local folders again.
-location.switch(nil)
-vim.fn.maparg('<leader>wf', 'n', false, true).callback()
-picker = folder_picker('Workspace Folder')
-assert(vim.wait(3000, function()
-  return vim.iter(shown(picker)):any(function(line) return vim.startswith(line, '[folders]  ') and line:find('herdr-remote', 1, true) end)
-end, 20), '<leader>wf did not return to local folders: ' .. vim.inspect(shown(picker)))
-actions.close(vim.api.nvim_get_current_buf())
-
--- Disconnecting drops the host's panes here and keeps them running there.
-location.disconnect('example-host')
-assert(not vim.api.nvim_buf_is_valid(buf), 'disconnected host kept its pane in Neovim')
-remote = vim.system({ hc, 'ls', '--json' }, { text = true, env = { HOME = remote_home, HC_SESSION = vim.env.LUANPHAN_AGENT_HC_MACHINE_SESSION, PATH = vim.env.PATH } }):wait()
-assert(remote.stdout:find(remote_dir, 1, true), 'disconnecting stopped the agent on the host')
-assert(next(disk_lookups) == nil, "folders of the host were looked up on this machine's disk: " .. table.concat(vim.tbl_keys(disk_lookups), ', '))
-]=])
-  local restored_ok, restored = true, ""
-  if ok then
-    -- A restarted editor finds the machine already set up and shows the agent still running there.
-    restored_ok, restored = child([=[
-connect('example-host')
-local picker = folder_picker('Folder on example-host')
-assert(not noted('Setting up herdr-core'), 'a host that is already a machine was set up again')
-assert(lists(picker, '[folders]  ' .. remote_home .. '/station/local_workspaces/feature-x'), 'folder picker did not start in the last folder used: ' .. vim.inspect(shown(picker)))
-pick(picker, remote_dir)
-local key = 'example-host:' .. remote_dir
-local buf
-assert(vim.wait(10000, function()
-  -- The folder also has the plain shell the panel opened there.
-  buf = vim.iter(vim.api.nvim_list_bufs()):find(function(b)
-    return vim.api.nvim_buf_is_valid(b) and vim.b[b].luanphan_view_cwd == key and has_line(b, 'typed-to-machine')
-  end)
-  return buf ~= nil
-end, 50), 'the agent running on the host was not shown again: ' .. vim.inspect({
-  notes = notes, host = location.current(),
-  listed = vim.system({ hc, 'ls', '--json' }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait().stdout,
-}))
-assert(require('luanphan.view_container.terminal').stop(buf), 'could not stop the remote agent')
-]=])
-  end
-  for _, env in ipairs({ { HC_SESSION = session }, { HC_SESSION = remote_session, HOME = remote_home } }) do
-    env.PATH = vim.env.PATH
-    vim.system({ hc, "server", "stop" }, { env = env }):wait()
-  end
-  vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. session, "rf")
-  vim.fn.delete(remote_home, "rf")
-  assert_true(ok, output)
-  assert_true(restored_ok, restored)
-end
-
 local function test_herdr_agents_panel(repo)
   local hc = vim.fn.exepath("herdr-core")
   if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
@@ -2622,9 +1993,17 @@ local function test_remote_window()
   write(root .. "/bin/fake-neovide", { "#!/bin/sh", 'printf "%s\\n" "$@" >> ' .. vim.fn.shellescape(root .. "/neovide-args") })
   vim.fn.setfperm(root .. "/bin/fake-ssh", "rwxr-xr-x")
   vim.fn.setfperm(root .. "/bin/fake-neovide", "rwxr-xr-x")
-  local saved = { vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command, vim.g.luanphan_remote_window_dir, vim.notify }
+  local saved = { vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command, vim.g.luanphan_remote_window_dir, vim.notify,
+    vim.g.luanphan_ssh_config, vim.g.luanphan_remote_hosts_file }
   vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command = root .. "/bin/fake-ssh", root .. "/bin/fake-neovide"
   vim.g.luanphan_remote_window_dir = remote_home .. "/here/remote-window"
+  -- The picker's hosts: the SSH config's, then hosts opened before. Both are the test's own files.
+  write(root .. "/ssh_config", {
+    "Host example-host-b", "  HostName 192.0.2.10", "  User example-user",
+    "Host example-host-c", "  HostName 192.0.2.11",
+    "Host *", "  ServerAliveInterval 15",
+  })
+  vim.g.luanphan_ssh_config, vim.g.luanphan_remote_hosts_file = root .. "/ssh_config", root .. "/remote-hosts.json"
   local notes = {}
   vim.notify = function(message, level) notes[#notes + 1] = { message, level or vim.log.levels.INFO } end
   local function noted(text, level)
@@ -2656,6 +2035,11 @@ local function test_remote_window()
     assert_true(open("example-bare") == false and noted("Could not start Neovim on example-bare: no nvim on PATH there", vim.log.levels.ERROR),
       "a host without Neovim was not reported: " .. vim.inspect(notes))
     assert_true(#asked() == 0, "a window was asked for a host that failed")
+    local function listed()
+      return vim.tbl_map(function(entry) return entry.host .. (entry.address and (" " .. entry.address) or "") end, window.list())
+    end
+    assert_true(vim.deep_equal(listed(), { "example-host-b 192.0.2.10", "example-host-c 192.0.2.11" }),
+      "the host list is not the SSH config's hosts: " .. vim.inspect(listed()))
     -- The window shows the Neovim that runs on the host.
     assert_true(open("example-host") == true, "the host did not open: " .. vim.inspect(notes))
     -- Neovide starts on its own; its arguments land a moment later.
@@ -2664,6 +2048,26 @@ local function test_remote_window()
     local channel, first = host_neovim()
     assert_true(first[1] == remote_home, "the socket does not reach a Neovim on the host: " .. vim.inspect(first))
     vim.fn.chanclose(channel)
+    -- A host opened once is offered again, after the SSH config's; a host that failed is not.
+    assert_true(vim.deep_equal(listed(), { "example-host-b 192.0.2.10", "example-host-c 192.0.2.11", "example-host" }),
+      "an opened host was not remembered: " .. vim.inspect(listed()))
+    -- <leader>wc lists those hosts with their address and opens the picked one.
+    vim.fn.maparg("<leader>wc", "n", false, true).callback()
+    local action_state, actions = require("telescope.actions.state"), require("telescope.actions")
+    local prompt = vim.api.nvim_get_current_buf()
+    local picker = assert(action_state.get_current_picker(prompt), "<leader>wc did not open the host picker")
+    local labels = vim.tbl_map(function(entry) return entry.display end, picker.finder.results)
+    assert_true(vim.deep_equal(labels, { "example-host-b (192.0.2.10)", "example-host-c (192.0.2.11)", "example-host", "Other host…" }),
+      "the host picker does not list the hosts: " .. vim.inspect(labels))
+    picker:set_prompt("example-host-c")
+    assert_true(vim.wait(3000, function()
+      local entry = action_state.get_selected_entry()
+      return entry and entry.value.id == "example-host-c"
+    end, 20), "the host picker did not select the typed host")
+    actions.select_default(prompt)
+    assert_true(vim.wait(10000, function()
+      return vim.iter(asked()):any(function(line) return vim.endswith(line, "/example-host-c.sock") end)
+    end, 20), "picking a host did not open it: " .. vim.inspect({ asked = asked(), notes = notes }))
     -- While a window shows it, opening the host again asks for no second window.
     vim.fn.delete(root .. "/neovide-args")
     local screen = vim.fn.jobstart({ "nvim", "--server", socket, "--remote-ui" }, { pty = true, width = 80, height = 24 })
@@ -2710,6 +2114,7 @@ local function test_remote_window()
     vim.rpcnotify(here, "nvim_command", "qa!")
   end)
   vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command, vim.g.luanphan_remote_window_dir, vim.notify = saved[1], saved[2], saved[3], saved[4]
+  vim.g.luanphan_ssh_config, vim.g.luanphan_remote_hosts_file = saved[5], saved[6]
   vim.env.LUANPHAN_NEOVIDE_NVIM = own_tab
   local remote_socket = remote_home .. "/.local/state/nvim/remote-window.sock"
   if uv.fs_stat(remote_socket) then
@@ -2736,7 +2141,5 @@ return {
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_panel_shell_sessions = test_panel_shell_sessions,
-  test_remote_host_agents = test_remote_host_agents,
   test_herdr_agents_panel = test_herdr_agents_panel,
-  test_remote_host_herdr = test_remote_host_herdr,
 }

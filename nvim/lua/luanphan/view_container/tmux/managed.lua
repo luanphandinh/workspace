@@ -2,20 +2,11 @@ local api, uv = vim.api, vim.uv
 local pty = require("luanphan.view_container.tmux.pane")
 local client = require("luanphan.view_container.tmux.client")
 local connection = require("luanphan.view_container.tmux.connection")
-local location = require("luanphan.host_container")
 
 local M = {}
 
 function M.create(opts)
-  -- One tmux server per host; a pane's host comes from its location key (data.cwd).
-  local servers = {}
-  local function server_for(host)
-    local key = host or ""
-    servers[key] = servers[key] or client.new(function()
-      return vim.tbl_extend("force", opts.server(), { host = host })
-    end)
-    return servers[key]
-  end
+  local server = client.new(opts.server)
   -- `state_key` keeps the live state on `vim` so attached panes survive a config reload.
   local state = (opts.state_key and vim[opts.state_key]) or opts.state or { groups = {}, buffers = {} }
   if opts.state_key then vim[opts.state_key] = state end
@@ -26,52 +17,43 @@ function M.create(opts)
   local history_limit = 10000
   local pane_format = "#{session_id}\t#{session_name}\t#{window_id}\t#{pane_id}\t#{pane_width}\t#{pane_height}\t#{" .. metadata .. "}"
     .. "\t#{" .. pane_order .. "}"
-  -- "$2" is the local environment file, or "-" on a remote host, which keeps its own environment.
   local launch = [[
-  trap '[ "$2" = - ] || rm -- "$2"' EXIT
+  trap 'rm -- "$2"' EXIT
   tmux wait-for "$1" || exit
-  if [ "$2" = - ]; then
-    unset TMUX TMUX_PANE
-    export TERM=xterm-256color COLORTERM=truecolor
-  else
-    . "$2" || exit
-    rm -- "$2"
-  fi
+  . "$2" || exit
+  rm -- "$2"
   trap - EXIT
   shift 2
   exec "$@"
   ]]
 
-  local function run(args, host)
-    local result = server_for(host):run(args)
+  local function run(args)
+    local result = server:run(args)
     if result.code == 0 then return vim.trim(result.stdout or "") end
     return nil, vim.trim(result.stderr or "")
   end
 
   function backend.load_window_order()
-    return server_for(location.host()):load_window_order()
+    return server:load_window_order()
   end
 
   function backend.save_window_order(order)
-    return server_for(location.host()):save_window_order(nil, order)
+    return server:save_window_order(nil, order)
   end
 
   local function flush_pane_order()
     if order_timer then vim.fn.timer_stop(order_timer) end
     order_timer = nil
-    local by_host = {}
+    local args = {}
     for buf, position in pairs(pending_order) do
       local pane = state.buffers[buf]
       if pane then
-        local host = pane.group.host or ""
-        local args = by_host[host] or {}
-        by_host[host] = args
         if #args > 0 then args[#args + 1] = ";" end
         vim.list_extend(args, { "set-option", "-p", "-t", pane.id, pane_order, tostring(position) })
       end
     end
     pending_order = {}
-    for host, args in pairs(by_host) do run(args, host ~= "" and host or nil) end
+    if #args > 0 then run(args) end
   end
 
   function backend.queue_pane_order(buf, position)
@@ -118,10 +100,10 @@ function M.create(opts)
     return vim.json.encode(record)
   end
 
-  local function records(session, host)
+  local function records(session)
     local args = { "list-panes", session and "-s" or "-a", "-F", pane_format }
     if session then vim.list_extend(args, { "-t", session }) end
-    local output = run(args, host)
+    local output = run(args)
     if not output then return nil end
     local result = {}
     for line in output:gmatch("[^\n]+") do
@@ -168,7 +150,7 @@ function M.create(opts)
 
   local connect
   connect = function(group)
-    local client = connection.attach(server_for(group.host), { id = group.id }, {
+    local client = connection.attach(server, { id = group.id }, {
       flags = "ignore-size",
       ready = function()
         for _, pane in pairs(group.panes) do
@@ -184,9 +166,9 @@ function M.create(opts)
       end,
       exit = function()
         group.client = nil
-        if state.leaving or group.dropped then return end
-        local current = records(group.id, group.host)
-        local healthy = current or run({ "show-options", "-sv", "exit-empty" }, group.host)
+        if state.leaving then return end
+        local current = records(group.id)
+        local healthy = current or run({ "show-options", "-sv", "exit-empty" })
         local remaining = {}
         for _, record in ipairs(current or {}) do remaining[record.id] = true end
         for _, pane in pairs(group.panes) do
@@ -204,8 +186,7 @@ function M.create(opts)
   local function attach(buf, record, new)
     local group = state.groups[record.data.workspace]
     if not group then
-      group = { id = record.session, name = record.session_name, workspace = record.data.workspace, panes = {},
-        host = (location.parse(record.data.cwd)) }
+      group = { id = record.session, name = record.session_name, workspace = record.data.workspace, panes = {} }
       state.groups[group.workspace] = group
     end
     record.group, record.bufnr = group, buf
@@ -241,22 +222,18 @@ function M.create(opts)
   end
 
   function backend.launch(buf, command, data, width, height, position)
-    local host, cwd = location.parse(data.cwd)
-    local path, err = "-", nil
-    if not host then
-      path, err = launch_file()
-      if not path then return false, err end
-    end
-    local gate = "pane-" .. vim.fn.sha256(path .. data.cwd .. uv.hrtime()):sub(1, 16)
+    local path, err = launch_file()
+    if not path then return false, err end
+    local gate = "pane-" .. vim.fn.sha256(path):sub(1, 16)
     data.gate = gate
     local group = state.groups[data.workspace]
-    if group and not next(group.panes) and not run({ "has-session", "-t", group.id }, host) then
+    if group and not next(group.panes) and not run({ "has-session", "-t", group.id }) then
       forget_group(group)
       group = nil
     end
     local name = group and group.name or vim.fs.basename(data.workspace):gsub("[:.%c]", "_")
     if name == "" then name = "workspace" end
-    if not group and run({ "has-session", "-t", "=" .. name }, host) then
+    if not group and run({ "has-session", "-t", "=" .. name }) then
       name = name .. "-" .. vim.fn.sha256(data.workspace):sub(1, 12)
     end
     local args = group and { "new-window", "-d", "-t", group.id .. ":" } or {
@@ -265,7 +242,7 @@ function M.create(opts)
       ";", "new-session", "-d", "-s", name, "-x", tostring(width), "-y", tostring(height),
     }
     vim.list_extend(args, {
-      "-c", cwd, "-n", gate, "-P", "-F", "#{session_id}\t#{window_id}\t#{pane_id}",
+      "-c", data.cwd, "-n", gate, "-P", "-F", "#{session_id}\t#{window_id}\t#{pane_id}",
       "sh", "-c", launch, "sh", gate, path,
     })
     vim.list_extend(args, command)
@@ -278,50 +255,27 @@ function M.create(opts)
       vim.list_extend(args, { ";", "set-option", "-p", "-t", target, pane_order, tostring(position) })
     end
     vim.list_extend(args, { ";", "rename-window", "-t", target, "--", window_title(data.label) })
-    local output, error_message = run(args, host)
+    local output, error_message = run(args)
     local session_id, window, id = (output or ""):match("^(%$%d+)\t(@%d+)\t(%%%d+)$")
     if not id then
-      run({ "kill-window", "-t", target }, host)
-      if not host then uv.fs_unlink(path) end
+      run({ "kill-window", "-t", target })
+      uv.fs_unlink(path)
       return false, error_message or output
     end
     local attached = attach(buf, { session = session_id, session_name = name, window = window,
       id = id, width = width, height = height, data = data }, true)
     -- Without a connection nothing opens the start gate, so the window would wait forever.
-    if not attached then run({ "kill-window", "-t", window }, host) end
+    if not attached then run({ "kill-window", "-t", window }) end
     return attached
   end
 
-  -- Adopts the current location's host panes, once per host and server.
   function backend.restore(callback)
-    local host = location.host()
     local endpoint = opts.server()
-    endpoint = host and (host .. ":" .. endpoint.name) or endpoint.socket or endpoint.name
-    state.restored_endpoints = state.restored_endpoints or { [state.restored or ""] = true }
-    if state.restored_endpoints[endpoint] then return end
-    state.restored_endpoints[endpoint] = true
-    for _, record in ipairs(records(nil, host) or {}) do
-      if location.parse(record.data.cwd) == host then callback(record) end
-    end
-  end
-
-  -- Drops a disconnected host's panes from this Neovim; they keep running there.
-  local function drop_host(host)
-    for workspace, group in pairs(state.groups) do
-      if group.host == host then
-        group.dropped, state.groups[workspace] = true, nil
-        local attached = group.client
-        group.client = nil
-        for id, pane in pairs(group.panes) do
-          group.panes[id], state.buffers[pane.bufnr], pane.client = nil, nil, nil
-          if api.nvim_buf_is_valid(pane.bufnr) then pcall(api.nvim_buf_delete, pane.bufnr, { force = true }) end
-        end
-        if attached then attached:detach() end
-      end
-    end
-    state.pane_index = nil
-    for endpoint in pairs(state.restored_endpoints or {}) do
-      if vim.startswith(endpoint, host .. ":") then state.restored_endpoints[endpoint] = nil end
+    endpoint = endpoint.socket or endpoint.name
+    if state.restored == endpoint then return end
+    state.restored = endpoint
+    for _, record in ipairs(records() or {}) do
+      callback(record)
     end
   end
 
@@ -379,7 +333,7 @@ function M.create(opts)
   function backend.stop(buf)
     local pane = state.buffers[buf]
     if not pane then return false end
-    local result = run({ "kill-pane", "-t", pane.id }, pane.group.host)
+    local result = run({ "kill-pane", "-t", pane.id })
     if not result then return false end
     finish(pane, false)
     return true
@@ -400,12 +354,8 @@ function M.create(opts)
     pane.client:request_batch(commands)
   end
 
-  local events = api.nvim_create_augroup(opts.augroup, { clear = true })
-  api.nvim_create_autocmd("User", {
-    group = events, pattern = "LuanphanHostDisconnected", callback = function(event) drop_host(event.data.host) end,
-  })
   api.nvim_create_autocmd("VimLeavePre", {
-    group = events,
+    group = api.nvim_create_augroup(opts.augroup, { clear = true }),
     callback = function()
       state.leaving = true
       flush_pane_order()

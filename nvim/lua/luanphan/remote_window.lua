@@ -1,6 +1,6 @@
--- A host's own Neovim in Neovide. Neovim runs on the host, with the host's config, files,
--- language servers and agents, so nothing in the editor needs to know it is remote. Neovide here
--- only draws it, through the host's Neovim socket forwarded over SSH.
+-- <leader>wc: a host's own Neovim in Neovide. Neovim runs on the host, with the host's config,
+-- files, language servers and agents, so nothing in the editor needs to know it is remote. Neovide
+-- here only draws it, through the host's Neovim socket forwarded over SSH.
 --
 -- It shows as a tab of this Neovide when Neovide starts Neovim through bin/neovide-nvim, which
 -- connects a window asked for with the socket to it; otherwise as a Neovide window of its own.
@@ -77,6 +77,24 @@ local function run(argv, opts, next)
   if not ok then vim.schedule(function() next({ code = 127, stdout = "", stderr = tostring(err) }) end) end
 end
 
+-- Hosts opened before, kept across restarts: a host typed by hand is offered again.
+local function saved_file()
+  return vim.g.luanphan_remote_hosts_file or (vim.fn.stdpath("state") .. "/remote-hosts.json")
+end
+
+local function saved_hosts()
+  local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(saved_file()), "\n")) end)
+  return ok and type(data) == "table" and data or {}
+end
+
+local function remember(host)
+  local hosts = saved_hosts()
+  if hosts[host] then return end
+  hosts[host] = true
+  vim.fn.mkdir(vim.fs.dirname(saved_file()), "p")
+  vim.fn.writefile({ vim.json.encode(hosts) }, saved_file())
+end
+
 local opening = {}
 
 -- Shows `host`'s Neovim in a Neovide window. done(ok) runs when the window was asked for, or the
@@ -112,6 +130,7 @@ function M.open(host, done)
         or { neovide, "--fork", "--server", path }
       local ok, err = pcall(vim.system, ask, { detach = true })
       if not ok then return finish(false, "Could not start Neovide: " .. tostring(err)) end
+      remember(host)
       finish(true)
     end
     if screens(path) then return show() end
@@ -128,5 +147,68 @@ function M.open(host, done)
     end)
   end)
 end
+
+-- Host aliases with their HostName, in file order. Follows Include; skips wildcard patterns.
+local function read_config(path, hosts, seen)
+  path = vim.fn.expand(path)
+  if seen[path] or vim.fn.filereadable(path) ~= 1 then return end
+  seen[path] = true
+  local block = {}
+  for _, line in ipairs(vim.fn.readfile(path)) do
+    local key, value = line:match("^%s*(%S+)%s*=?%s*(.-)%s*$")
+    key = key and key:lower()
+    if key == "host" or key == "match" then
+      block = {}
+      for alias in (key == "host" and value or ""):gmatch("%S+") do
+        if not alias:find("[*?!]") then
+          if not hosts.by_name[alias] then
+            hosts.by_name[alias] = { host = alias }
+            hosts[#hosts + 1] = hosts.by_name[alias]
+          end
+          block[#block + 1] = hosts.by_name[alias]
+        end
+      end
+    elseif key == "hostname" then
+      for _, host in ipairs(block) do host.address = host.address or value end
+    elseif key == "include" then
+      for pattern in value:gmatch("%S+") do
+        if not pattern:match("^[/~]") then pattern = vim.fn.expand("~/.ssh") .. "/" .. pattern end
+        for _, file in ipairs(vim.fn.glob(vim.fn.expand(pattern), false, true)) do read_config(file, hosts, seen) end
+      end
+    end
+  end
+end
+
+-- SSH config hosts, then hosts opened before that the config does not list.
+function M.list()
+  local hosts = { by_name = {} }
+  read_config(vim.g.luanphan_ssh_config or "~/.ssh/config", hosts, {})
+  local saved = vim.tbl_keys(saved_hosts())
+  table.sort(saved)
+  for _, name in ipairs(saved) do
+    if not hosts.by_name[name] then hosts[#hosts + 1] = { host = name } end
+  end
+  hosts.by_name = nil
+  return hosts
+end
+
+function M.pick()
+  local items = {}
+  for _, entry in ipairs(M.list()) do
+    local label = entry.address and entry.address ~= entry.host and (entry.host .. " (" .. entry.address .. ")") or entry.host
+    items[#items + 1] = { id = entry.host, ordinal = label, label = label }
+  end
+  items[#items + 1] = { id = false, label = "Other host…", ordinal = "other" }
+  local views = require("luanphan.view_container")
+  views.select("Remote hosts", items, function(choice)
+    if choice.id then return M.open(choice.id) end
+    vim.ui.input({ prompt = "Host (ssh name or user@address): " }, function(host)
+      host = vim.trim(host or "")
+      if host ~= "" then M.open(host) end
+    end)
+  end, views.compact_picker_opts())
+end
+
+vim.keymap.set("n", "<leader>wc", M.pick, { desc = "Open a remote host in its own window" })
 
 return M

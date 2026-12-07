@@ -466,12 +466,6 @@ function Bar:attach(buf)
   end, vim.tbl_extend("force", opts, { desc = "Switch focus between window bar and content" }))
   vim.keymap.set("n", "<leader>b", function() self:set_hidden(self:visible()) end,
     vim.tbl_extend("force", opts, { desc = "Toggle window bar" }))
-  local container = self.opts.container
-  if container and container.opts.header then
-    vim.keymap.set("n", "<leader>E", function()
-      if not container.opts.header():focus() then vim.notify("No header tabs in this panel yet", vim.log.levels.INFO) end
-    end, vim.tbl_extend("force", opts, { desc = "Focus the panel's header tabs" }))
-  end
   vim.keymap.set({ "n", "t" }, "<LeftMouse>", function() return self:click() end,
     vim.tbl_extend("force", opts, { expr = true }))
 end
@@ -581,14 +575,9 @@ function Bar:layout(anchor, layout)
     vim.keymap.set("n", "<C-S-l>", function() cycle_session(1) end,
       vim.tbl_extend("force", opts, { desc = "Next tmux session" }))
   end
-  local container = self.opts.container
-  local header = container and container.opts.header
   for _, key in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
     local to_content = key == (style == "horizontal" and "<C-j>" or "<C-l>")
-    local action = to_content and function() self:focus_content() end or "<Nop>"
-    -- Up from the bar goes to the panel's header strip, when it has one.
-    if key == "<C-k>" and header and layout.header then action = function() header():focus() end end
-    vim.keymap.set("n", key, action, opts)
+    vim.keymap.set("n", key, to_content and function() self:focus_content() end or "<Nop>", opts)
   end
 end
 

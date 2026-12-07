@@ -717,53 +717,38 @@ local function setup()
     end)
   end
 
-  -- The machine a workspace picker lists and acts on: this one, or the host shown in the
-  -- host-bound panels (see host_site). Every listing below takes one and defaults to this machine.
-  local here = {
-    cwd = function() return safe_getcwd() end,
-    dir_exists = function(path) return dir_exists(path) end,
-    git_repo_exists = function(path) return git_repo_exists(path) end,
-    git_root = function(path) return git_root(path) end,
-    -- Entries of a folder as { name, path, repo, dir }, or nil when it cannot be read.
-    entries = function(path)
-      local uv = vim.uv or vim.loop
-      local handle = uv.fs_scandir(path)
-      if not handle then return nil end
-      local entries = {}
-      while true do
-        local name = uv.fs_scandir_next(handle)
-        if not name then break end
-        local child = path .. "/" .. name
-        local repo = git_repo_exists(child)
-        entries[#entries + 1] = { name = name, path = child, repo = repo, dir = repo or dir_exists(child) }
-      end
-      return entries
-    end,
-    sort = function(items, path_of, fallback) return recent_paths.sort(items, path_of, fallback) end,
-    switch_targets = function(items, path_of, current, fallback)
-      return recent_paths.switch_targets(items, path_of, current, fallback)
-    end,
-    touch = function(path) recent_paths.touch(path) end,
-  }
+  local function list_repos_in_dir(parent, include_nested)
+    local uv = vim.uv or vim.loop
+    local handle = uv.fs_scandir(parent)
+    if not handle then
+      return {}
+    end
 
-  local function list_repos_in_dir(parent, include_nested, site)
-    site = site or here
     local repos = {}
-    for _, entry in ipairs(site.entries(parent, include_nested and 2 or 1) or {}) do
-      if entry.repo then
-        repos[#repos + 1] = { name = entry.name, path = entry.path }
-      elseif include_nested and entry.name ~= WS_CONTAINER and entry.name:sub(1, 1) ~= "." and entry.dir then
-        for _, nested in ipairs(site.entries(entry.path, 1) or {}) do
-          if nested.repo then
-            repos[#repos + 1] = {
-              name = entry.name .. "/" .. nested.name,
-              path = nested.path,
-            }
+    while true do
+      local name = uv.fs_scandir_next(handle)
+      if not name then break end
+      local path = parent .. "/" .. name
+      if git_repo_exists(path) then
+        repos[#repos + 1] = { name = name, path = path }
+      elseif include_nested and name ~= WS_CONTAINER and name:sub(1, 1) ~= "." and dir_exists(path) then
+        local nested_handle = uv.fs_scandir(path)
+        if nested_handle then
+          while true do
+            local nested_name = uv.fs_scandir_next(nested_handle)
+            if not nested_name then break end
+            local nested_path = path .. "/" .. nested_name
+            if git_repo_exists(nested_path) then
+              repos[#repos + 1] = {
+                name = name .. "/" .. nested_name,
+                path = nested_path,
+              }
+            end
           end
         end
       end
     end
-    return site.sort(repos, function(repo)
+    return recent_paths.sort(repos, function(repo)
       return repo.path
     end, function(a, b)
       return a.name < b.name
@@ -778,15 +763,9 @@ local function setup()
     return normalized
   end
 
-  -- Folder lookups go through a host's files (see host_container.files), so the folder picker
-  -- browses this machine or a connected host with the same code.
-  local local_files = require("luanphan.host_container").files(nil)
-
-  local function list_folder_entries(path, fs)
-    fs = fs or local_files
-    local current = fs.normalize(path)
-    local names = fs.children(current)
-    if not names then
+  local function list_folder_entries(path)
+    local current = normalize_directory(path)
+    if not dir_exists(current) then
       return {}
     end
 
@@ -794,8 +773,17 @@ local function setup()
       { name = ".", path = current, current = true },
     }
     local children = {}
-    for _, name in ipairs(names) do
-      children[#children + 1] = { name = name .. "/", path = current .. (current == "/" and "" or "/") .. name, child = true }
+    local uv = vim.uv or vim.loop
+    local handle = uv.fs_scandir(current)
+    if handle then
+      while true do
+        local name = uv.fs_scandir_next(handle)
+        if not name then break end
+        local child = current .. (current == "/" and "" or "/") .. name
+        if name:sub(1, 1) ~= "." and dir_exists(child) then
+          children[#children + 1] = { name = name .. "/", path = child, child = true }
+        end
+      end
     end
     table.sort(children, function(a, b)
       return a.name < b.name
@@ -804,20 +792,19 @@ local function setup()
     return entries
   end
 
-  local function folder_path_context(input, base, fs)
-    fs = fs or local_files
+  local function folder_path_context(input, base)
     input = vim.trim(input or "")
     local explicit = input:sub(1, 1) == "/" or input:sub(1, 1) == "~" or input:sub(1, 1) == "."
     if not explicit then
       return nil, false, nil, nil
     end
 
-    local expanded = fs.expand(input)
+    local expanded = vim.fn.expand(input)
     local path = expanded:sub(1, 1) == "/" and expanded or (base .. "/" .. expanded)
-    path = fs.normalize(path)
-    local resolved = fs.is_dir(path) and path or nil
+    path = normalize_directory(path)
+    local resolved = dir_exists(path) and path or nil
     local browse_path = path
-    while not fs.is_dir(browse_path) do
+    while not dir_exists(browse_path) do
       local parent = vim.fn.fnamemodify(browse_path, ":h")
       if parent == browse_path then
         browse_path = base
@@ -825,26 +812,24 @@ local function setup()
       end
       browse_path = parent
     end
-    return resolved, true, path, fs.normalize(browse_path)
+    return resolved, true, path, normalize_directory(browse_path)
   end
 
-  local function resolve_folder_input(input, base, fs)
-    local resolved, explicit = folder_path_context(input, base, fs)
+  local function resolve_folder_input(input, base)
+    local resolved, explicit = folder_path_context(input, base)
     return resolved, explicit
   end
 
-  -- target: { fs, recents(current) } of the machine being browsed; this machine without one.
-  local function folder_picker_entries(current, prompt, target)
-    local fs = target and target.fs or local_files
-    local resolved, path_input, search_prompt, path_browse = folder_path_context(prompt, current, fs)
+  local function folder_picker_entries(current, prompt)
+    local resolved, path_input, search_prompt, path_browse = folder_path_context(prompt, current)
     local browse_path = path_input and path_browse or current
-    local browser = list_folder_entries(browse_path, fs)
+    local browser = list_folder_entries(browse_path)
     local entries = {}
     local seen = {}
 
     local function append(entry)
       if entry.path then
-        local path = fs.normalize(entry.path)
+        local path = normalize_directory(entry.path)
         if seen[path] then
           return
         end
@@ -871,13 +856,12 @@ local function setup()
 
     local recents = {}
     local recent_name_width = 0
-    local recent_entries = target and target.recents(current) or recent_paths.switch_targets(recent_paths.entries(), function(path)
+    local recent_entries = recent_paths.switch_targets(recent_paths.entries(), function(path)
       return path
     end, current)
     for _, path in ipairs(recent_entries) do
-      path = fs.normalize(path)
-      -- A remote recent folder is not checked: that would be one round trip each.
-      if (fs.host or fs.is_dir(path)) and not seen[path] then
+      path = normalize_directory(path)
+      if dir_exists(path) and not seen[path] then
         local name = vim.fn.fnamemodify(path, ":t")
         recent_name_width = math.max(recent_name_width, vim.fn.strdisplaywidth(name))
         recents[#recents + 1] = { name = name, path = path }
@@ -942,15 +926,14 @@ local function setup()
     })
   end
 
-  local function list_sibling_repos(site)
-    site = site or here
-    local root = site.git_root(site.cwd())
+  local function list_sibling_repos()
+    local root = git_root(safe_getcwd())
     if not root then
       return {}, nil
     end
 
     local parent = vim.fn.fnamemodify(root, ":h")
-    local repos = list_repos_in_dir(parent, false, site)
+    local repos = list_repos_in_dir(parent)
     return repos, root
   end
 
@@ -962,15 +945,12 @@ local function setup()
     return lines[1]
   end
 
-  here.branch = project_branch
-
   local workstation_root
 
-  local function list_all_project_repos(site)
-    site = site or here
-    local siblings, current_root = list_sibling_repos(site)
+  local function list_all_project_repos()
+    local siblings, current_root = list_sibling_repos()
     local marker = "/" .. WS_CONTAINER .. "/"
-    local cwd = site.cwd()
+    local cwd = safe_getcwd()
     local marker_path = current_root or cwd
     local marker_start = marker_path:find(marker, 1, true)
     local repos = {}
@@ -983,7 +963,7 @@ local function setup()
           repos[#repos + 1] = {
             name = repo.name,
             path = repo.path,
-            branch = site.branch(repo.path),
+            branch = project_branch(repo.path),
             scope = scope,
           }
         end
@@ -997,14 +977,14 @@ local function setup()
         return {}, nil
       end
       local workspace = workstation .. marker .. workspace_name
-      append(list_repos_in_dir(workspace, true, site), "workspace")
-      append(list_repos_in_dir(workstation, true, site), "root")
+      append(list_repos_in_dir(workspace, true), "workspace")
+      append(list_repos_in_dir(workstation, true), "root")
       return repos, current_root or workspace
     end
 
-    local workstation = workstation_root(site)
+    local workstation = workstation_root()
     if workstation then
-      append(list_repos_in_dir(workstation, true, site), "root")
+      append(list_repos_in_dir(workstation, true), "root")
       return repos, current_root or workstation
     end
 
@@ -1013,13 +993,12 @@ local function setup()
       return repos, current_root
     end
 
-    append(list_repos_in_dir(cwd, true, site), "root")
+    append(list_repos_in_dir(cwd, true), "root")
     return repos, #repos > 0 and cwd or nil
   end
 
-  workstation_root = function(site)
-    site = site or here
-    local cwd = site.cwd()
+  workstation_root = function()
+    local cwd = safe_getcwd()
     if cwd == "" then
       return nil
     end
@@ -1030,12 +1009,11 @@ local function setup()
       return cwd:sub(1, marker_start - 1)
     end
 
-    if site.dir_exists(cwd .. "/" .. WS_CONTAINER) then
+    if dir_exists(cwd .. "/" .. WS_CONTAINER) then
       return cwd
     end
 
-    local git_top = site.git_root(cwd)
-    local root = git_top or cwd
+    local root = git_root(cwd) or cwd
     marker_start = root:find(marker, 1, true)
     if marker_start then
       return root:sub(1, marker_start - 1)
@@ -1043,42 +1021,45 @@ local function setup()
 
     local candidate = root
     while candidate and candidate ~= "" do
-      if site.dir_exists(candidate .. "/" .. WS_CONTAINER) then
+      if dir_exists(candidate .. "/" .. WS_CONTAINER) then
         return candidate
       end
       local parent = vim.fn.fnamemodify(candidate, ":h")
       if parent == candidate then break end
       candidate = parent
     end
-    return git_top and vim.fn.fnamemodify(root, ":h") or nil
+    return git_root(cwd) and vim.fn.fnamemodify(root, ":h") or nil
   end
 
-  local function list_workspace_directories(site)
-    site = site or here
-    local root = workstation_root(site)
+  local function list_workspace_directories()
+    local root = workstation_root()
     if not root then
       return {}, nil
     end
 
     local container = root .. "/" .. WS_CONTAINER
-    local entries = site.entries(container, 3)
-    if not entries then
+    local uv = vim.uv or vim.loop
+    local handle = uv.fs_scandir(container)
+    if not handle then
       return {}, root
     end
 
     local workspaces = {}
-    for _, entry in ipairs(entries) do
-      if entry.dir then
-        local repos = list_repos_in_dir(entry.path, true, site)
+    while true do
+      local name = uv.fs_scandir_next(handle)
+      if not name then break end
+      local path = container .. "/" .. name
+      if dir_exists(path) then
+        local repos = list_repos_in_dir(path, true)
         workspaces[#workspaces + 1] = {
-          name = entry.name,
-          path = entry.path,
+          name = name,
+          path = path,
           repos = repos,
           empty = #repos == 0,
         }
       end
     end
-    site.sort(workspaces, function(workspace)
+    recent_paths.sort(workspaces, function(workspace)
       return workspace.path
     end, function(a, b)
       return a.name < b.name
@@ -1086,8 +1067,8 @@ local function setup()
     return workspaces, root
   end
 
-  local function list_workspace_destinations(site)
-    local workspaces, root = list_workspace_directories(site)
+  local function list_workspace_destinations()
+    local workspaces, root = list_workspace_directories()
     if not root then
       return {}, nil
     end
@@ -1120,50 +1101,47 @@ local function setup()
     return path:sub(1, marker_start - 1) .. marker .. workspace_name
   end
 
-  local function list_addable_repositories(site)
-    site = site or here
-    local current = site.cwd()
-    local workspace = workspace_root_for_path(site.git_root(current) or current)
-    local root = workstation_root(site)
+  local function list_addable_repositories()
+    local current = safe_getcwd()
+    local workspace = workspace_root_for_path(git_root(current) or current)
+    local root = workstation_root()
     if not workspace or not root then
       return {}, nil
     end
 
     local present = {}
-    for _, repo in ipairs(list_repos_in_dir(workspace, true, site)) do
+    for _, repo in ipairs(list_repos_in_dir(workspace, true)) do
       present[repo.name] = true
     end
 
     local candidates = {}
-    for _, repo in ipairs(list_repos_in_dir(root, true, site)) do
+    for _, repo in ipairs(list_repos_in_dir(root, true)) do
       if not present[repo.name] then
         candidates[#candidates + 1] = {
           name = repo.name,
           path = repo.path,
-          branch = site.branch(repo.path),
+          branch = project_branch(repo.path),
         }
       end
     end
     return candidates, workspace
   end
 
-  local function list_removable_repositories(site)
-    site = site or here
-    local current = site.cwd()
-    local workspace = workspace_root_for_path(site.git_root(current) or current)
+  local function list_removable_repositories()
+    local current = safe_getcwd()
+    local workspace = workspace_root_for_path(git_root(current) or current)
     if not workspace then
       return {}, nil
     end
 
-    local repositories = list_repos_in_dir(workspace, true, site)
+    local repositories = list_repos_in_dir(workspace, true)
     for _, repo in ipairs(repositories) do
-      repo.branch = site.branch(repo.path)
+      repo.branch = project_branch(repo.path)
     end
     return repositories, workspace
   end
 
-  local function group_project_entries(repos, current_root, site)
-    site = site or here
+  local function group_project_entries(repos, current_root)
     local name_width = 0
     for _, repo in ipairs(repos) do
       name_width = math.max(name_width, #repo.name)
@@ -1179,7 +1157,7 @@ local function setup()
         workspace_root = true,
       }
     end
-    candidates = site.switch_targets(candidates, function(repo)
+    candidates = recent_paths.switch_targets(candidates, function(repo)
       return repo.path
     end, current_root, function(a, b)
       if a.scope ~= b.scope then
@@ -1416,267 +1394,6 @@ local function setup()
     return true
   end
 
-  here.switch = function(path, kind) return switch_to(path, kind) end
-  here.run = function(argv, cwd, callback) return vim.system(argv, { cwd = cwd, text = true }, callback) end
-  here.forget = function() end
-
-  -- The site of a connected host. Folders are read over the shared SSH connection. Opening a
-  -- picker asks the host once (`prime`): the checkout the shown folder is in, where its
-  -- workstation is, and the folder trees that picker lists, with which folders are git checkouts
-  -- and on which branch. A site is kept per host, so a picker opened again shows what is known at
-  -- once and asks again in the background.
-  local scan_functions = [[
-branch() {
-  g="$1/.git"
-  if [ -f "$g" ]; then
-    read -r _ p < "$g" || p=
-    case "$p" in /*) g=$p ;; *) g="$1/$p" ;; esac
-  fi
-  ref=
-  [ -f "$g/HEAD" ] && read -r ref < "$g/HEAD"
-  case "$ref" in "ref: refs/heads/"*) printf '%s' "${ref#ref: refs/heads/}" ;; *) printf HEAD ;; esac
-}
-scan() {
-  for d in "$1"/*/; do
-    d=${d%/}
-    [ -d "$d" ] || continue
-    if [ -e "$d/.git" ]; then
-      printf 'r\t%s\t' "$d"; branch "$d"; printf '\n'
-    else
-      printf 'd\t%s\n' "$d"
-      [ "$2" -gt 1 ] && scan "$d" "$(($2 - 1))"
-    fi
-  done
-  return 0
-}
-emit() {
-  if [ -d "$1" ]; then printf 's\t%s\t%s\n' "$1" "$2"; scan "$1" "$2"; else printf 'x\t%s\n' "$1"; fi
-}
-]]
-  local scan_script = scan_functions .. 'emit "${1%/}" "$2"\n'
-  -- $1: the shown folder. $2: the trees to list: s (workstation), w (its workspace), c (all workspaces).
-  local prime_script = scan_functions .. ([[
-cwd=${1%/}
-marker=/@WS@/
-top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
-# git answers with the real path; keep the shown folder's spelling when it goes through a link.
-if [ -n "$top" ]; then
-  real=$(cd "$cwd" 2>/dev/null && pwd -P)
-  case "$real" in "$top"*) rest=${real#"$top"}; case "$cwd" in *"$rest") top=${cwd%"$rest"} ;; esac ;; esac
-fi
-printf 't\t%s\t%s\n' "$cwd" "$top"
-root=${top:-$cwd}
-station=
-has() {
-  if [ -d "$1/@WS@" ]; then printf 'c\t%s\t1\n' "$1"; return 0; fi
-  printf 'c\t%s\t0\n' "$1"; return 1
-}
-case "$cwd" in *"$marker"*) station=${cwd%%"$marker"*} ;; esac
-[ -z "$station" ] && has "$cwd" && station=$cwd
-if [ -z "$station" ]; then
-  case "$root" in *"$marker"*) station=${root%%"$marker"*} ;; esac
-  c=$root
-  while [ -z "$station" ]; do
-    has "$c" && station=$c
-    p=${c%/*}; [ -z "$p" ] && p=/
-    [ "$p" = "$c" ] && break
-    c=$p
-  done
-  [ -z "$station" ] && [ -n "$top" ] && station=${top%/*}
-fi
-[ -n "$station" ] || exit 0
-case "$2" in *s*) emit "$station" 2 ;; esac
-case "$2" in *c*) emit "$station/@WS@" 3 ;; esac
-case "$2" in *w*)
-  case "$root" in *"$marker"*) rest=${root#*"$marker"}; emit "$station$marker${rest%%/*}" 2 ;; esac ;;
-esac
-]]):gsub("@WS@", WS_CONTAINER)
-
-  local host_sites = {}
-
-  local function host_site(host)
-    if host_sites[host] then return host_sites[host] end
-    local location = require("luanphan.host_container")
-    local function unreachable(reason)
-      vim.notify("Could not read folders on " .. host .. (reason and reason ~= "" and (": " .. reason) or ""), vim.log.levels.ERROR)
-    end
-    local fs = location.files(host, unreachable)
-    -- listed: a folder's folders. has: whether a folder exists. primed: when a prime last answered.
-    local listed, branches, roots, has, primed = {}, {}, {}, {}, {}
-    local site = { host = host }
-    host_sites[host] = site
-
-    local function failed(result, reason)
-      if result and result.code ~= 255 then return false end
-      host_sites[host] = nil
-      unreachable(reason or vim.trim(result and result.stderr or ""))
-      return true
-    end
-
-    local function ask(argv)
-      local result, reason = location.run(host, argv, 20000)
-      if failed(result, reason) then return nil end
-      return result
-    end
-
-    -- Takes in what a scan or a prime printed.
-    local function read(output)
-      local top, depth
-      for line in output:gmatch("[^\n]+") do
-        local kind, path, extra = line:match("^(%a)\t([^\t]+)\t?(.*)$")
-        if kind == "t" then
-          roots[path] = extra ~= "" and extra or false
-        elseif kind == "c" then
-          has[path .. "/" .. WS_CONTAINER] = extra == "1"
-        elseif kind == "x" then
-          listed[path] = false
-        elseif kind == "s" then
-          top, depth = path, tonumber(extra)
-          for folder in pairs(listed) do
-            if vim.startswith(folder, top .. "/") then listed[folder] = nil end
-          end
-          listed[top] = {}
-        elseif (kind == "r" or kind == "d") and top then
-          local parent = vim.fs.dirname(path)
-          listed[parent] = listed[parent] or {}
-          table.insert(listed[parent], { name = vim.fs.basename(path), path = path, repo = kind == "r", dir = true })
-          if kind == "r" then
-            branches[path] = extra ~= "" and extra or "HEAD"
-          else
-            -- A folder above the scan's last level had its own folders listed, even if none.
-            local _, level = path:sub(#top + 1):gsub("/", "")
-            if level < depth then listed[path] = listed[path] or {} end
-          end
-        end
-      end
-    end
-
-    local function entry_of(path)
-      local siblings = listed[vim.fs.dirname(path)]
-      if not siblings then return nil, false end
-      return vim.iter(siblings):find(function(entry) return entry.path == path end), true
-    end
-
-    function site.cwd() return location.host() == host and location.path() or fs.home() end
-
-    -- Asks the host for what a picker listing `trees` from the shown folder needs. The first
-    -- time it waits; later it answers from what is known and asks again in the background.
-    function site.prime(trees)
-      local cwd = site.cwd()
-      local key = cwd .. "\n" .. trees
-      local argv = { "sh", "-c", prime_script, "sh", cwd, trees }
-      if not primed[key] then
-        -- From a folder not seen yet, with trees already known: only where it is is waited for.
-        -- A tree it turns out to need and is not known is read when the listing asks for it.
-        local warm = next(listed) ~= nil
-        local result = ask(warm and { "sh", "-c", prime_script, "sh", cwd, "" } or argv)
-        if result and result.code == 0 then
-          read(result.stdout)
-          primed[key] = warm and 0 or vim.uv.now()
-        end
-      end
-      if type(primed[key]) == "number" and vim.uv.now() - primed[key] > 2000 then
-        local asked = primed
-        primed[key] = true
-        local sent = location.request(host, argv, function(result)
-          -- A forget in between dropped what this answer belongs to.
-          if primed ~= asked or host_sites[host] ~= site then return end
-          primed[key] = vim.uv.now()
-          if result.code == 0 then read(result.stdout or "") end
-        end)
-        if not sent then primed[key] = vim.uv.now() end
-      end
-      return site
-    end
-
-    -- Asks, without waiting, for everything the pickers list from the shown folder, so that the
-    -- first picker opened there has it already.
-    function site.prefetch()
-      local cwd, asked = site.cwd(), primed
-      location.request(host, { "sh", "-c", prime_script, "sh", cwd, "swc" }, function(result)
-        if primed ~= asked or host_sites[host] ~= site or result.code ~= 0 then return end
-        read(result.stdout or "")
-        for _, trees in ipairs({ "sw", "w", "c" }) do primed[cwd .. "\n" .. trees] = vim.uv.now() end
-      end)
-    end
-
-    function site.entries(path, depth)
-      if listed[path] == nil then
-        local result = ask({ "sh", "-c", scan_script, "sh", path, tostring(depth or 1) })
-        if result and result.code == 0 then read(result.stdout) end
-        if listed[path] == nil then listed[path] = false end
-      end
-      return listed[path] or nil
-    end
-    function site.dir_exists(path)
-      if has[path] ~= nil then return has[path] end
-      if listed[path] then return true end
-      local entry, known = entry_of(path)
-      if known and vim.fs.basename(path):sub(1, 1) ~= "." then return entry ~= nil end
-      local result = ask({ "test", "-d", path })
-      has[path] = result ~= nil and result.code == 0
-      return has[path]
-    end
-    function site.git_repo_exists(path)
-      local entry, known = entry_of(path)
-      if known and vim.fs.basename(path):sub(1, 1) ~= "." then return entry ~= nil and entry.repo end
-      local result = ask({ "test", "-e", path .. "/.git" })
-      return result ~= nil and result.code == 0
-    end
-    function site.git_root(path)
-      if roots[path] == nil then
-        local result = ask({ "git", "-C", path, "rev-parse", "--show-toplevel" })
-        local root = result and result.code == 0 and vim.trim(result.stdout):match("^/[^\n]*")
-        roots[path] = root and (root:gsub("/$", "")) or false
-      end
-      return roots[path] or nil
-    end
-    function site.branch(path)
-      if not branches[path] then
-        local result = ask({ "git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD" })
-        local branch = result and result.code == 0 and vim.trim(result.stdout) or ""
-        branches[path] = branch ~= "" and branch or "HEAD"
-      end
-      return branches[path]
-    end
-    function site.sort(items, path_of, fallback)
-      return recent_paths.sort(items, path_of, fallback, location.recent_paths(host))
-    end
-    function site.switch_targets(items, path_of, current, fallback)
-      return recent_paths.switch_targets(items, path_of, current, fallback, location.recent_paths(host))
-    end
-    -- Showing a folder of the host records it as recent there.
-    function site.touch() end
-    function site.switch(path) return location.switch(location.key(host, path)) end
-    function site.run(argv, cwd, callback)
-      local command = { "sh", "-c", 'cd -- "$1" && shift && exec "$@"', "sh", cwd }
-      return vim.system(location.command(host, vim.list_extend(command, argv)), { text = true }, callback)
-    end
-    -- After a change on the host: everything is asked again.
-    function site.forget() listed, branches, roots, has, primed = {}, {}, {}, {}, {} end
-    return site
-  end
-
-  vim.api.nvim_create_autocmd("User", {
-    group = vim.api.nvim_create_augroup("LuanphanWorkspaceHostSites", { clear = true }),
-    pattern = "LuanphanHostDisconnected",
-    callback = function(event) host_sites[event.data.host] = nil end,
-  })
-  vim.api.nvim_create_autocmd("User", {
-    group = "LuanphanWorkspaceHostSites",
-    pattern = "LuanphanHostChanged",
-    callback = function(event)
-      if event.data.host then host_site(event.data.host).prefetch() end
-    end,
-  })
-
-  -- The site a workspace picker opens on: the host shown in the host-bound panels, else this
-  -- machine. `trees` names what the picker lists there (see prime_script).
-  local function current_site(trees)
-    local host = require("luanphan.host_container").host()
-    return host and host_site(host).prime(trees) or here
-  end
-
   local function telescope_modules()
     local ok_p, pickers = pcall(require, "telescope.pickers")
     local ok_f, finders = pcall(require, "telescope.finders")
@@ -1778,58 +1495,21 @@ esac
     switch_to(path, "folder")
   end
 
-  -- The folder picker of a connected host: it browses the host's folders and shows the picked one
-  -- in the host-bound panels (or hands it to on_pick).
-  local function host_folder_target(host, on_pick)
-    local location = require("luanphan.host_container")
-    local fs = location.files(host, function(reason)
-      vim.notify("Could not read folders on " .. host .. (reason ~= "" and (": " .. reason) or ""), vim.log.levels.ERROR)
-    end)
-    return {
-      fs = fs,
-      title = "Folder on " .. host,
-      recents = function(current)
-        return vim.tbl_filter(function(path) return path ~= current end, location.recent_paths(host))
-      end,
-      forget = function(path) return location.forget_path(host, path) end,
-      activate = on_pick or function(path) location.switch(location.key(host, path)) end,
-    }
-  end
-
-  local pick_folder
-
-  -- start_path defaults to the folder shown on the host, then the last one used, then its home.
-  local function pick_host_folder(host, start_path, on_pick)
-    local location = require("luanphan.host_container")
-    local target = host_folder_target(host, on_pick)
-    local start = start_path or (location.host() == host and location.path()) or location.saved_path(host)
-    if not start or not target.fs.is_dir(start) then start = target.fs.home() end
-    return pick_folder(start, target)
-  end
-
-  -- target: { fs, title, recents(current), forget(path), activate(path) } for another machine's
-  -- folders; without one, this machine's. With a host shown and no arguments, that host's.
-  pick_folder = function(start_path, target)
-    if not target and not start_path then
-      local host = require("luanphan.host_container").host()
-      if host then return pick_host_folder(host) end
-    end
-    if not target and rescue_deleted_cwd() then
+  local function pick_folder(start_path)
+    if rescue_deleted_cwd() then
       return
     end
 
     local pickers, finders, conf, actions, action_state = telescope_modules()
     if not pickers then return end
-    local fs = target and target.fs or local_files
-    local activate = target and target.activate or activate_folder
-    local current = fs.normalize(start_path or safe_getcwd())
-    if not fs.is_dir(current) then
+    local current = normalize_directory(start_path or safe_getcwd())
+    if not dir_exists(current) then
       vim.notify("folder path not found: " .. current, vim.log.levels.ERROR)
       return
     end
 
     local function folder_results(prompt)
-      return folder_picker_entries(current, prompt, target)
+      return folder_picker_entries(current, prompt)
     end
 
     local function finder()
@@ -1849,7 +1529,7 @@ esac
     local sorter = make_folder_sorter(base_sorter, require("telescope.sorters"))
 
     pickers.new(compact_picker_opts(), {
-      prompt_title = target and target.title or "Workspace Folder",
+      prompt_title = "Workspace Folder",
       finder = finder(),
       sorter = sorter,
       attach_mappings = function(prompt_bufnr, map)
@@ -1860,13 +1540,13 @@ esac
           move_project_selection(action_state.get_current_picker(bufnr), -1)
         end)
         actions.select_default:replace(function()
-          local input_path, path_input = resolve_folder_input(action_state.get_current_line(), current, fs)
+          local input_path, path_input = resolve_folder_input(action_state.get_current_line(), current)
           local selection = action_state.get_selected_entry()
           if not selection or not selection.value or not selection.value.path then
             if input_path then
               actions.close(prompt_bufnr)
               vim.schedule(function()
-                activate(input_path)
+                activate_folder(input_path)
               end)
               return
             end
@@ -1879,7 +1559,7 @@ esac
           if selection.value.current or selection.value.recent then
             actions.close(prompt_bufnr)
             vim.schedule(function()
-              activate(selection.value.path)
+              activate_folder(selection.value.path)
             end)
             return
           end
@@ -1893,9 +1573,7 @@ esac
           if not selection or not selection.value or not selection.value.recent then
             return
           end
-          local removed
-          if target then removed = target.forget(selection.value.path) else removed = recent_paths.remove(selection.value.path) end
-          if removed then
+          if recent_paths.remove(selection.value.path) then
             action_state.get_current_picker(prompt_bufnr):refresh(finder(), { reset_prompt = false })
           end
         end)
@@ -1913,8 +1591,7 @@ esac
   end
 
   local function pick_project()
-    local site = current_site("sw")
-    if not site.host and rescue_deleted_cwd() then
+    if rescue_deleted_cwd() then
       return
     end
 
@@ -1922,7 +1599,7 @@ esac
       vim.cmd("stopinsert")
     end
 
-    local repos, current_root = list_all_project_repos(site)
+    local repos, current_root = list_all_project_repos()
     if #repos == 0 then
       vim.notify("no workspace or root git repositories found", vim.log.levels.WARN)
       return
@@ -1930,7 +1607,7 @@ esac
 
     local pickers, finders, conf, actions, action_state = telescope_modules()
     if not pickers then return end
-    local entries = group_project_entries(repos, current_root, site)
+    local entries = group_project_entries(repos, current_root)
     local sorter = make_project_sorter(conf.generic_sorter({}), require("telescope.sorters"))
     pickers.new(compact_picker_opts(), {
       prompt_title = "Git Projects",
@@ -1964,12 +1641,12 @@ esac
           end
           actions.close(prompt_bufnr)
           if selection.value.path == current_root then
-            site.touch(selection.value.path)
+            recent_paths.touch(selection.value.path)
             vim.notify("already in this project", vim.log.levels.INFO)
             return
           end
           vim.schedule(function()
-            site.switch(selection.value.path, selection.value.workspace_root and "workspace root" or "project")
+            switch_to(selection.value.path, selection.value.workspace_root and "workspace root" or "project")
           end)
         end)
         return true
@@ -1985,9 +1662,8 @@ esac
     }):find()
   end
 
-  local function add_repository(repo, workspace, on_complete, site)
-    site = site or here
-    if not site.host and vim.fn.executable("mkws") ~= 1 then
+  local function add_repository(repo, workspace, on_complete)
+    if vim.fn.executable("mkws") ~= 1 then
       local result = { code = 127, stderr = "mkws is not available on PATH" }
       vim.notify(result.stderr, vim.log.levels.ERROR)
       if on_complete then on_complete(result) end
@@ -1995,11 +1671,10 @@ esac
     end
 
     vim.notify("Adding " .. repo.name .. " to workspace...")
-    site.run({ "mkws", "--add", repo.path }, workspace, function(result)
+    vim.system({ "mkws", "--add", repo.path }, { cwd = workspace, text = true }, function(result)
       vim.schedule(function()
         local target = workspace .. "/" .. repo.name
-        site.forget()
-        if result.code == 0 and not site.git_repo_exists(target) then
+        if result.code == 0 and not git_repo_exists(target) then
           result.code = 1
           result.stderr = vim.trim((result.stderr or "") .. "\nmkws completed without creating " .. target)
         end
@@ -2023,33 +1698,9 @@ esac
     end)
   end
 
-  local function remove_repository(repo, workspace, on_complete, site)
-    site = site or here
+  local function remove_repository(repo, workspace, on_complete)
     local function complete(result)
       if on_complete then on_complete(result) end
-    end
-
-    -- On a host nothing of the repository is open in this Neovim: only the panels may show it.
-    if site.host then
-      vim.notify("Removing " .. repo.name .. " from workspace...")
-      site.run({ "mkws", "remove", repo.name }, workspace, function(result)
-        vim.schedule(function()
-          site.forget()
-          if result.code == 0 and site.dir_exists(repo.path) then
-            result.code = 1
-            result.stderr = vim.trim((result.stderr or "") .. "\nmkws completed without removing " .. repo.path)
-          end
-          if result.code ~= 0 then
-            local output = vim.trim((result.stderr or "") .. "\n" .. (result.stdout or "")):gsub("\27%[[%d;]*m", "")
-            vim.notify("mkws remove failed for " .. repo.name .. (output ~= "" and (":\n" .. output) or ""), vim.log.levels.ERROR)
-          else
-            if path_is_in_dir(site.cwd(), repo.path) then site.switch(workspace) end
-            vim.notify("Removed " .. repo.name .. " from workspace")
-          end
-          complete(result)
-        end)
-      end)
-      return
     end
 
     if vim.fn.executable("mkws") ~= 1 then
@@ -2121,12 +1772,11 @@ esac
   end
 
   local function pick_add_repository()
-    local site = current_site("sw")
-    if not site.host and rescue_deleted_cwd() then
+    if rescue_deleted_cwd() then
       return
     end
 
-    local repositories, workspace = list_addable_repositories(site)
+    local repositories, workspace = list_addable_repositories()
     if not workspace then
       vim.notify("repository add requires a local workspace", vim.log.levels.WARN)
       return
@@ -2163,7 +1813,7 @@ esac
             vim.notify("repository add picker: no selection", vim.log.levels.WARN)
             return
           end
-          add_repository(selection.value, workspace, nil, site)
+          add_repository(selection.value, workspace)
         end)
         return true
       end,
@@ -2171,12 +1821,11 @@ esac
   end
 
   local function pick_remove_repository()
-    local site = current_site("w")
-    if not site.host and rescue_deleted_cwd() then
+    if rescue_deleted_cwd() then
       return
     end
 
-    local repositories, workspace = list_removable_repositories(site)
+    local repositories, workspace = list_removable_repositories()
     if not workspace then
       vim.notify("repository remove requires a local workspace", vim.log.levels.WARN)
       return
@@ -2218,7 +1867,7 @@ esac
             prompt = "Remove " .. repo.name .. " and its worktree?",
           }, function(choice)
             if choice == "Remove" then
-              remove_repository(repo, workspace, nil, site)
+              remove_repository(repo, workspace)
             end
           end)
         end)
@@ -2227,26 +1876,24 @@ esac
     }):find()
   end
 
-  local function activate_workspace(workspace, current_destination, site)
-    site = site or here
+  local function activate_workspace(workspace, current_destination)
     if current_destination then
-      site.touch(current_destination)
+      recent_paths.touch(current_destination)
     end
-    if workspace.path == site.cwd() then
-      site.touch(workspace.path)
+    if workspace.path == safe_getcwd() then
+      recent_paths.touch(workspace.path)
       vim.notify("already in this workspace", vim.log.levels.INFO)
       return
     end
-    site.switch(workspace.path, workspace.root and "root workspace" or "workspace root")
+    switch_to(workspace.path, workspace.root and "root workspace" or "workspace root")
   end
 
   local function pick_workspace_project()
-    local site = current_site("c")
-    if not site.host and rescue_deleted_cwd() then
+    if rescue_deleted_cwd() then
       return
     end
 
-    local workspaces, root = list_workspace_destinations(site)
+    local workspaces, root = list_workspace_destinations()
     if #workspaces == 0 then
       vim.notify("no workspace root found", vim.log.levels.WARN)
       return
@@ -2254,7 +1901,7 @@ esac
 
     local pickers, finders, conf, actions, action_state = telescope_modules()
     if not pickers then return end
-    local current = site.cwd()
+    local current = safe_getcwd()
     local current_destination = root
     for _, workspace in ipairs(workspaces) do
       if not workspace.root and path_is_in_dir(current, workspace.path) then
@@ -2262,7 +1909,7 @@ esac
         break
       end
     end
-    workspaces = site.switch_targets(workspaces, function(workspace)
+    workspaces = recent_paths.switch_targets(workspaces, function(workspace)
       return workspace.path
     end, current_destination, function(a, b)
       return a.name < b.name
@@ -2293,7 +1940,7 @@ esac
           end
           local workspace = selection.value
           vim.schedule(function()
-            activate_workspace(workspace, current_destination, site)
+            activate_workspace(workspace, current_destination)
           end)
         end)
         return true
@@ -2301,25 +1948,18 @@ esac
     }):find()
   end
 
-  -- `panel` is the agents panel showing the instance (default: the tmux agents panel).
+  -- `panel` is the agents panel showing the instance (default: the first agents panel).
   local function activate_agent(instance, agent_windows, opts, panel)
     panel = panel or agents
     if instance.bufnr and not terminal.running(instance.bufnr) then
       return false
     end
-    -- A remote pane moves the agents location; Neovim's own folder stays local.
-    local location = require("luanphan.host_container")
-    if location.parse(instance.path) then
-      if instance.path ~= location.current() then location.set(instance.path) end
-    else
-      if location.host() then location.set(nil) end
-      if instance.path ~= safe_getcwd() then
-        if not switch_to(instance.path, "agent project", nil, agent_windows) then
-          return false
-        end
-      else
-        recent_paths.touch(instance.path)
+    if instance.path ~= safe_getcwd() then
+      if not switch_to(instance.path, "agent project", nil, agent_windows) then
+        return false
       end
+    else
+      recent_paths.touch(instance.path)
     end
     if instance.thread_id and not instance.bufnr then
       return panel.resume(instance, opts)
@@ -2370,7 +2010,6 @@ esac
     switch_to = switch_to,
     pick_worktree = pick_worktree,
     pick_folder = pick_folder,
-    pick_host_folder = pick_host_folder,
     pick_add_repository = pick_add_repository,
     pick_remove_repository = pick_remove_repository,
     pick_project = pick_project,
@@ -2444,9 +2083,6 @@ local spec = {
   end,
   agent_workspace = function(cwd)
     return ensure_setup().agent_workspace(cwd)
-  end,
-  pick_host_folder = function(host, start_path, on_pick)
-    return ensure_setup().pick_host_folder(host, start_path, on_pick)
   end,
   activate_agent = function(instance, windows, opts, panel)
     return ensure_setup().activate_agent(instance, windows, opts, panel)

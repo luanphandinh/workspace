@@ -10,20 +10,16 @@ function M.new(options)
   return setmetatable({ options = options }, Server)
 end
 
--- A server with a host runs there over SSH. Local socket and config paths mean nothing on that host,
--- so it uses the named server and only an empty config.
 function Server:argv(args)
   local command = { "tmux" }
   local options = self.options()
-  if options.socket and options.socket ~= "" and not options.host then
+  if options.socket and options.socket ~= "" then
     vim.list_extend(command, { "-S", options.socket })
   elseif options.name then
     vim.list_extend(command, { "-L", options.name })
   end
-  if options.config and (not options.host or options.config == "/dev/null") then
-    vim.list_extend(command, { "-f", options.config })
-  end
-  return require("luanphan.host_container").command(options.host, vim.list_extend(command, args))
+  if options.config then vim.list_extend(command, { "-f", options.config }) end
+  return vim.list_extend(command, args)
 end
 
 local function environment()
@@ -33,9 +29,7 @@ local function environment()
 end
 
 function Server:run(args)
-  -- The first call to a host also opens its SSH connection.
-  local timeout = self.options().host and 15000 or 2000
-  return vim.system(self:argv(args), { text = true, clear_env = true, env = environment() }):wait(timeout)
+  return vim.system(self:argv(args), { text = true, clear_env = true, env = environment() }):wait(2000)
 end
 
 function Server:load_window_order(session)
@@ -73,14 +67,14 @@ function Server:sessions()
   return sessions
 end
 
-function Server:ensure_session(previous, width, height, cwd)
+function Server:ensure_session(previous, width, height)
   local sessions = self:sessions()
   for _, session in ipairs(sessions) do
     if session.id == previous then return session end
   end
   if sessions[1] then return sessions[1] end
   local result = self:run({
-    "new-session", "-dA", "-s", "terminal", "-c", cwd or vim.fn.getcwd(),
+    "new-session", "-dA", "-s", "terminal", "-c", vim.fn.getcwd(),
     "-x", tostring(width), "-y", tostring(height),
   })
   -- Another client may have created the first session after list-sessions.

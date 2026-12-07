@@ -1,6 +1,4 @@
 local function command()
-  -- A remote host has its own shell; the local 'shell' path may not exist there.
-  if require("luanphan.host_container").host() then return { "sh", "-c", 'exec "${SHELL:-sh}" -i' } end
   return { vim.o.shell, "-i" }
 end
 

@@ -44,9 +44,7 @@ local agent_tests = {
   keys = T.test_agent_keys_invoke_cli_commands,
   lifecycle = T.test_agent_terminal_lifecycle,
   panel_shells = T.test_panel_shell_sessions,
-  remote_host = T.test_remote_host_agents,
   herdr_panel = T.test_herdr_agents_panel,
-  herdr_remote = T.test_remote_host_herdr,
   remote_window = T.test_remote_window,
   reference_links = T.test_terminal_reference_links,
   reference_view = T.test_agent_terminal_reference_restores_view,
@@ -328,16 +326,10 @@ local setup_ok, setup_err = xpcall(function()
   test("plain shells tile with agents and reopen after a restart", function()
     agent_tests.panel_shells(repo)
   end)
-  test("agents run on a remote host over ssh", function()
-    agent_tests.remote_host(repo)
-  end)
   test("agents panel on herdr-core runs in hc, keeps scrollback, follows workspace switches and reopens after a restart", function()
     agent_tests.herdr_panel(repo)
   end)
-  test("agents on a remote host run on herdr-core, which connecting sets up there, with folders picked from the host", function()
-    agent_tests.herdr_remote(repo)
-  end)
-  test("a remote host opens as its own Neovim in a Neovide window, started there once and kept running", agent_tests.remote_window)
+  test("a remote host, picked from the SSH config, opens as its own Neovim in a Neovide window, started there once and kept running", agent_tests.remote_window)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
   test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)

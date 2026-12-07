@@ -13,8 +13,7 @@ local settings = require("luanphan.global_settings")
 function M.create(opts)
   local panel = {}
   local tmux = tmux_client.new(opts.server)
-  -- The session shown last on each host, to show again there.
-  local client, session, previous_sessions = nil, nil, {}
+  local client, session, previous_session
   local windows, panes = {}, {}
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
@@ -25,7 +24,7 @@ function M.create(opts)
   local layout_path, layout_stat, layout_options
 
   local refresh, render, open
-  local events = api.nvim_create_augroup("LuanphanTmuxTerminal" .. (opts.name or ""), { clear = true })
+  local events = api.nvim_create_augroup("LuanphanTmuxTerminal", { clear = true })
 
   local function valid(win)
     return win and api.nvim_win_is_valid(win)
@@ -40,15 +39,7 @@ function M.create(opts)
       layout_options = settings.read(path)[opts.settings]
       layout_path, layout_stat = path, vim.uv.fs_stat(path)
     end
-    return views.layout(layout_options, opts.header and { header = require("luanphan.host_container").has_tabs() } or nil)
-  end
-
-  local function host_key()
-    return opts.server().host or ""
-  end
-
-  local function start_dir()
-    return opts.cwd and opts.cwd() or vim.fn.getcwd()
+    return views.layout(layout_options)
   end
 
   local function run(args, after, failed)
@@ -135,7 +126,7 @@ function M.create(opts)
   end
 
   local function new_window()
-    if session then run({ "new-window", "-t", session.id .. ":", "-c", start_dir() }, focus_new_pane) end
+    if session then run({ "new-window", "-t", session.id .. ":", "-c", vim.fn.getcwd() }, focus_new_pane) end
   end
 
   local function new_tab()
@@ -277,13 +268,12 @@ function M.create(opts)
     tabs = function(group) return group.items end,
     insert_after_active = true,
     relayout = function() render() end,
-    header = opts.header,
     navigate = navigate,
     bar = function() return bar end,
     prepare_pane = prepare_pane,
     new_keys = new_keys,
     editor = {
-      key = function(group) return "tmux:" .. (opts.name or "") .. session.id .. ":" .. group.id end,
+      key = function(group) return "tmux:" .. session.id .. ":" .. group.id end,
       active = function(group) return group.active.bufnr end,
     },
     reorder = reorder_panes,
@@ -443,8 +433,7 @@ function M.create(opts)
     return true
   end
 
-  -- Ends the connection and drops the panes: the session went away, the connection failed, or the
-  -- host was disconnected.
+  -- Ends the connection and drops the panes: the session went away or the connection failed.
   function panel.teardown(closing)
     if not client and not tiles:is_open() then return false end
     shown = false
@@ -476,7 +465,7 @@ function M.create(opts)
     client = connection.attach(tmux, target, {
       flags = "ignore-size,pause-after=5",
       ready = function()
-        previous_sessions[host_key()] = target.id
+        previous_session = target.id
         refresh()
       end,
       pane = function(id) return panes[id] end,
@@ -509,7 +498,7 @@ function M.create(opts)
       return refresh()
     end
     local body = geometry().body
-    local target = tmux:ensure_session(previous_sessions[host_key()], body.width, body.height - 1, start_dir())
+    local target = tmux:ensure_session(previous_session, body.width, body.height - 1)
     if target then open(target) end
   end
 
@@ -533,12 +522,6 @@ function M.create(opts)
     group = events, pattern = "LuanphanWorktreeSwitchPre", callback = function() panel.hide() end,
   })
   api.nvim_create_autocmd("VimLeavePre", { group = events, callback = function() if client then client:detach() end end })
-  if opts.host then
-    api.nvim_create_autocmd("User", {
-      group = events, pattern = "LuanphanHostDisconnected",
-      callback = function(event) if event.data.host == opts.host then panel.teardown() end end,
-    })
-  end
 
   return panel
 end
