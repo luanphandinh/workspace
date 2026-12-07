@@ -64,6 +64,13 @@ local function write_entries(entries)
   return true
 end
 
+-- A path of another machine is compared as text: asking this machine's disk about it answers
+-- nothing, and is slow where the path falls under an automounted folder.
+local function plain(path)
+  if type(path) ~= "string" or path == "" then return nil end
+  return path == "/" and path or (path:gsub("/+$", ""))
+end
+
 function M.touch(path)
   local key = normalize(path)
   if not key or vim.fn.isdirectory(key) ~= 1 then
@@ -106,14 +113,15 @@ end
 
 -- `recent` (paths, newest first) replaces this machine's recent paths, for another machine's items.
 function M.sort(items, path_of, fallback, recent)
+  local key_of = recent and plain or normalize
   local positions = {}
   for index, path in ipairs(recent or read_entries()) do
-    positions[path] = index
+    positions[recent and plain(path) or path] = index
   end
 
   local decorated = {}
   for index, item in ipairs(items) do
-    local key = normalize(path_of(item))
+    local key = key_of(path_of(item))
     decorated[index] = {
       item = item,
       original = index,
@@ -143,11 +151,12 @@ function M.sort(items, path_of, fallback, recent)
 end
 
 function M.switch_targets(items, path_of, current_path, fallback, recent)
-  local current = normalize(current_path)
+  local key_of = recent and plain or normalize
+  local current = key_of(current_path)
   local targets = {}
   local current_targets = {}
   for _, item in ipairs(items) do
-    local target = current and normalize(path_of(item)) == current and current_targets or targets
+    local target = current and key_of(path_of(item)) == current and current_targets or targets
     target[#target + 1] = item
   end
 

@@ -1162,7 +1162,8 @@ local function setup()
     return repositories, workspace
   end
 
-  local function group_project_entries(repos, current_root)
+  local function group_project_entries(repos, current_root, site)
+    site = site or here
     local name_width = 0
     for _, repo in ipairs(repos) do
       name_width = math.max(name_width, #repo.name)
@@ -1178,7 +1179,7 @@ local function setup()
         workspace_root = true,
       }
     end
-    candidates = recent_paths.switch_targets(candidates, function(repo)
+    candidates = site.switch_targets(candidates, function(repo)
       return repo.path
     end, current_root, function(a, b)
       if a.scope ~= b.scope then
@@ -1577,17 +1578,26 @@ esac
       if type(primed[key]) == "number" and vim.uv.now() - primed[key] > 2000 then
         local asked = primed
         primed[key] = true
-        local ok = pcall(vim.system, location.command(host, argv), { text = true, timeout = 20000 }, function(result)
-          vim.schedule(function()
-            -- A forget in between dropped what this answer belongs to.
-            if primed ~= asked or host_sites[host] ~= site then return end
-            primed[key] = vim.uv.now()
-            if result.code == 0 then read(result.stdout or "") end
-          end)
+        local sent = location.request(host, argv, function(result)
+          -- A forget in between dropped what this answer belongs to.
+          if primed ~= asked or host_sites[host] ~= site then return end
+          primed[key] = vim.uv.now()
+          if result.code == 0 then read(result.stdout or "") end
         end)
-        if not ok then primed[key] = vim.uv.now() end
+        if not sent then primed[key] = vim.uv.now() end
       end
       return site
+    end
+
+    -- Asks, without waiting, for everything the pickers list from the shown folder, so that the
+    -- first picker opened there has it already.
+    function site.prefetch()
+      local cwd, asked = site.cwd(), primed
+      location.request(host, { "sh", "-c", prime_script, "sh", cwd, "swc" }, function(result)
+        if primed ~= asked or host_sites[host] ~= site or result.code ~= 0 then return end
+        read(result.stdout or "")
+        for _, trees in ipairs({ "sw", "w", "c" }) do primed[cwd .. "\n" .. trees] = vim.uv.now() end
+      end)
     end
 
     function site.entries(path, depth)
@@ -1651,6 +1661,13 @@ esac
     group = vim.api.nvim_create_augroup("LuanphanWorkspaceHostSites", { clear = true }),
     pattern = "LuanphanHostDisconnected",
     callback = function(event) host_sites[event.data.host] = nil end,
+  })
+  vim.api.nvim_create_autocmd("User", {
+    group = "LuanphanWorkspaceHostSites",
+    pattern = "LuanphanHostChanged",
+    callback = function(event)
+      if event.data.host then host_site(event.data.host).prefetch() end
+    end,
   })
 
   -- The site a workspace picker opens on: the host shown in the host-bound panels, else this
@@ -1913,7 +1930,7 @@ esac
 
     local pickers, finders, conf, actions, action_state = telescope_modules()
     if not pickers then return end
-    local entries = group_project_entries(repos, current_root)
+    local entries = group_project_entries(repos, current_root, site)
     local sorter = make_project_sorter(conf.generic_sorter({}), require("telescope.sorters"))
     pickers.new(compact_picker_opts(), {
       prompt_title = "Git Projects",

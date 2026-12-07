@@ -669,6 +669,8 @@ function M.create(opts)
   local function terminal_event(line)
     local message = decode(line)
     if not message then return end
+    -- The stream starts with every terminal there is: from then on `known` is complete.
+    if type(message.terminals) == "table" then state.known_all = true end
     for _, item in ipairs(type(message.terminals) == "table" and message.terminals or {}) do
       if type(item) == "table" and item.address then see(item.address, item, true) end
     end
@@ -692,6 +694,7 @@ function M.create(opts)
 
   local function watch_status(delay)
     if state.status_job or state.leaving then return end
+    state.known_all = nil
     local partial, heard = "", false
     local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json" }, {
       clear_env = true, env = environment(),
@@ -803,8 +806,31 @@ function M.create(opts)
   -- started or one whose attach was detached.
   -- Runs on every panel toggle. Only the first listing blocks; later ones run in the background
   -- and, when they find a terminal this Neovim does not show, make the next call block again.
-  local listed
+  local listed, unknown_seen
   function backend.restore(callback)
+    -- What the event stream already told needs no listing: asking hc, and another machine
+    -- through it, takes a noticeable moment. A listing is still made when the background check
+    -- below finds a terminal the stream never mentioned.
+    if not state.status_job and not listed and not unknown_seen then
+      -- The stream's first message tells every terminal in one answer; a listing would then ask
+      -- about each terminal in turn.
+      watch_status()
+      vim.wait(3000, function() return state.known_all or not state.status_job end, 10)
+    end
+    if state.known_all and state.status_job and not unknown_seen then
+      local shown, addresses = {}, vim.tbl_keys(known)
+      table.sort(addresses)
+      for _, pane in pairs(state.buffers) do shown[pane.address] = true end
+      for _, address in ipairs(addresses) do
+        local item = known[address]
+        if item.live and not shown[address] and item.labels["luanphan-panel"] == opts.panel then
+          local record = record_of({ address = address, labels = item.labels, cols = item.cols, rows = item.rows })
+          if record then callback(record) end
+        end
+      end
+      listed = true
+    end
+    unknown_seen = nil
     if listed then
       listed = "checking"
       pcall(vim.system, { binary, "ls", "--json", "--label", panel_label }, { text = true, clear_env = true, env = environment() }, function(result)
@@ -815,7 +841,9 @@ function M.create(opts)
           local shown = {}
           for _, pane in pairs(state.buffers) do shown[pane.address] = true end
           for _, item in ipairs(list and list.terminals or {}) do
-            if item.state == "live" and not shown[item.address] then listed = nil end
+            if item.state == "live" and not shown[item.address] and not (known[item.address] and state.known_all) then
+              listed, unknown_seen = nil, true
+            end
           end
         end)
       end)

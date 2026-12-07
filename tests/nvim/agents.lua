@@ -2059,6 +2059,31 @@ local function test_remote_host_herdr(repo)
     "vim.o.columns, vim.o.lines = 160, 48",
     "vim.cmd.cd(root)",
     "local started_in = vim.fn.getcwd()",
+    -- A folder of the host is not a folder of this machine: the config must not ask this
+    -- machine's disk about one. (Here both are one disk, so a wrong lookup would even succeed;
+    -- on a real host it answers nothing and can take long under an automounted folder.)
+    "local disk_lookups = {}",
+    "local function watch_disk(tbl, name, reads)",
+    "  local original = tbl[name]",
+    "  tbl[name] = function(path, ...)",
+    "    if type(path) == 'string' and vim.startswith(path, remote_home) and (not reads or reads(...)) then",
+    "      for level = 2, 12 do",
+    "        local info = debug.getinfo(level, 'Sl')",
+    "        if not info then break end",
+    "        local file = info.short_src:match('luanphan/(.+)$')",
+    "        if file then disk_lookups[name .. ' at ' .. file .. ':' .. info.currentline] = true break end",
+    "      end",
+    "    end",
+    "    return original(path, ...)",
+    "  end",
+    "end",
+    "for _, name in ipairs({ 'fs_realpath', 'fs_stat', 'fs_lstat', 'fs_scandir', 'fs_access' }) do watch_disk(vim.uv, name) end",
+    "for _, name in ipairs({ 'isdirectory', 'filereadable', 'expand', 'resolve', 'getftype', 'glob', 'readdir', 'finddir', 'findfile' }) do",
+    "  rawset(vim.fn, name, vim.fn[name])",
+    "  watch_disk(vim.fn, name)",
+    "end",
+    "rawset(vim.fn, 'fnamemodify', vim.fn.fnamemodify)",
+    "watch_disk(vim.fn, 'fnamemodify', function(mods) return type(mods) == 'string' and mods:find(':p', 1, true) ~= nil end)",
     "local agents = require('luanphan.agents.main')",
     "local location = require('luanphan.host_container')",
     "local connect = require('luanphan.host_container.picker').connect",
@@ -2262,6 +2287,7 @@ location.disconnect('example-host')
 assert(not vim.api.nvim_buf_is_valid(buf), 'disconnected host kept its pane in Neovim')
 remote = vim.system({ hc, 'ls', '--json' }, { text = true, env = { HOME = remote_home, HC_SESSION = vim.env.LUANPHAN_AGENT_HC_MACHINE_SESSION, PATH = vim.env.PATH } }):wait()
 assert(remote.stdout:find(remote_dir, 1, true), 'disconnecting stopped the agent on the host')
+assert(next(disk_lookups) == nil, "folders of the host were looked up on this machine's disk: " .. table.concat(vim.tbl_keys(disk_lookups), ', '))
 ]=])
   local restored_ok, restored = true, ""
   if ok then
