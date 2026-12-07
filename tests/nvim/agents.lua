@@ -1802,6 +1802,11 @@ picker:set_prompt('example-host-b')
 assert(vim.wait(3000, function() local entry = action_state.get_selected_entry(); return entry and entry.value.id == 'example-host-b' end, 20),
   'host picker did not select the typed host')
 actions.select_default(prompt_bufnr)
+-- Picking a host opens it in a window of its own (tested on its own); this host has no Neovim.
+assert(vim.wait(8000, function() return vim.fn.execute('messages'):find('Could not start Neovim on example-host-b', 1, true) ~= nil end, 50),
+  'picking a host did not try to open its window: ' .. vim.fn.execute('messages'))
+-- The host's folders and agents inside this Neovim: the earlier way, still a command.
+vim.cmd('HostConnectHere example-host-b')
 local folder_picker
 assert(vim.wait(8000, function()
   folder_picker = action_state.get_current_picker(vim.api.nvim_get_current_buf())
@@ -1936,16 +1941,12 @@ assert(vim.wait(3000, function() return header_line() == ' local  [example-host-
 assert(not vim.iter(vim.api.nvim_list_bufs()):any(function(b) return vim.api.nvim_buf_is_valid(b) and vim.b[b].luanphan_view_cwd == key end),
   'disconnected host kept its panes in Neovim')
 assert(remote_panes().stdout:find(remote_dir, 1, true), 'disconnecting stopped the panes on the host')
--- Cmd+Shift+digit in Neovide switches to that host tab: 1 is this machine, 2 the first connected host.
-vim.g.neovide = true
-require('luanphan.neovide').setup()
-for _, keys in ipairs({ { '<D-S-1>', '<D-S-2>' }, { '<D-!>', '<D-@>' } }) do
-  vim.fn.maparg(keys[1], 't', false, true).callback()
-  assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), keys[1] .. ' did not show this machine')
-  vim.fn.maparg(keys[2], 'n', false, true).callback()
-  assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
-    keys[2] .. ' did not show the first connected host')
-end
+-- Host tabs by position: 1 is this machine, 2 the first connected host.
+location.switch_tab(1)
+assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), 'host tab 1 did not show this machine')
+location.switch_tab(2)
+assert(vim.wait(8000, function() return location.current() == second_host and agents.panel.visible() ~= nil end, 50),
+  'host tab 2 did not show the first connected host')
 assert(vim.iter(vim.fn.readfile(root .. '/ssh.log')):any(function(line) return line == 'control exit example-host' end),
   'disconnecting did not close the shared SSH connection')
 -- Connecting again shows its running agent.
@@ -2587,7 +2588,139 @@ assert(not app_layout():find('"terminal":"' .. address .. '"', 1, true), "stoppe
   assert_true(adopted_ok, adopted)
 end
 
+-- <leader>wc's window: the host's own Neovim, started there once, reached through a forwarded
+-- socket, and shown by Neovide. The fake ssh runs the host's side on this machine under another
+-- home, and forwards a socket by linking it.
+local function test_remote_window()
+  local root = temp_root .. "/remote-window"
+  local remote_home = uv.fs_realpath(uv.fs_mkdtemp("/tmp/rw-XXXXXX"))
+  vim.fn.mkdir(root .. "/bin", "p")
+  write(root .. "/bin/fake-ssh", {
+    "#!/bin/sh",
+    "op= forward=",
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) shift 2 ;;',
+    '    -O) op=$2; shift 2 ;;',
+    '    -L) forward=$2; shift 2 ;;',
+    '    -T) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'host=$1; shift',
+    '[ "$host" = example-down ] && { echo "connect to host example-down: connection refused" >&2; exit 255; }',
+    'if [ -n "$op" ]; then',
+    '  here=${forward%%:*}',
+    '  case "$op" in forward) ln -s "${forward#*:}" "$here" ;; cancel) rm -f "$here" ;; esac',
+    '  exit 0',
+    'fi',
+    '[ "$1" = -- ] && shift',
+    "unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME NVIM NVIM_APPNAME",
+    '[ "$host" = example-bare ] && PATH=/usr/bin:/bin',
+    "HOME=" .. vim.fn.shellescape(remote_home) .. ' SHELL=/bin/sh PATH="$PATH" exec /bin/sh -c "$1"',
+  })
+  write(root .. "/bin/fake-neovide", { "#!/bin/sh", 'printf "%s\\n" "$@" >> ' .. vim.fn.shellescape(root .. "/neovide-args") })
+  vim.fn.setfperm(root .. "/bin/fake-ssh", "rwxr-xr-x")
+  vim.fn.setfperm(root .. "/bin/fake-neovide", "rwxr-xr-x")
+  local saved = { vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command, vim.g.luanphan_remote_window_dir, vim.notify }
+  vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command = root .. "/bin/fake-ssh", root .. "/bin/fake-neovide"
+  vim.g.luanphan_remote_window_dir = remote_home .. "/here/remote-window"
+  local notes = {}
+  vim.notify = function(message, level) notes[#notes + 1] = { message, level or vim.log.levels.INFO } end
+  local function noted(text, level)
+    return vim.iter(notes):any(function(note) return note[1]:find(text, 1, true) and (not level or note[2] == level) end)
+  end
+  local window = require("luanphan.remote_window")
+  -- Socket paths have a short length limit: this machine's side lives under the short folder too.
+  local socket = remote_home .. "/here/remote-window/example-host.sock"
+  local wrapper = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h") .. "/bin/neovide-nvim"
+  local own_tab = vim.env.LUANPHAN_NEOVIDE_NVIM
+  vim.env.LUANPHAN_NEOVIDE_NVIM = nil
+  local function asked()
+    return vim.fn.filereadable(root .. "/neovide-args") == 1 and vim.fn.readfile(root .. "/neovide-args") or {}
+  end
+  local function open(host)
+    local result
+    window.open(host, function(ok) result = ok end)
+    assert_true(vim.wait(30000, function() return result ~= nil end, 20), "opening " .. host .. " did not finish: " .. vim.inspect(notes))
+    return result
+  end
+  local function host_neovim()
+    local channel = vim.fn.sockconnect("pipe", socket, { rpc = true })
+    return channel, vim.rpcrequest(channel, "nvim_eval", "[$HOME, getpid()]")
+  end
+  local ok, err = pcall(function()
+    -- A host that cannot be reached, or has no Neovim, is told; no window is asked for.
+    assert_true(open("example-down") == false and noted("Could not connect to example-down: connect to host example-down: connection refused", vim.log.levels.ERROR),
+      "unreachable host was not reported: " .. vim.inspect(notes))
+    assert_true(open("example-bare") == false and noted("Could not start Neovim on example-bare: no nvim on PATH there", vim.log.levels.ERROR),
+      "a host without Neovim was not reported: " .. vim.inspect(notes))
+    assert_true(#asked() == 0, "a window was asked for a host that failed")
+    -- The window shows the Neovim that runs on the host.
+    assert_true(open("example-host") == true, "the host did not open: " .. vim.inspect(notes))
+    -- Neovide starts on its own; its arguments land a moment later.
+    local wanted = { "--fork", "--server", socket }
+    assert_true(vim.wait(5000, function() return vim.deep_equal(asked(), wanted) end, 20), "Neovide was not asked for the host's Neovim: " .. vim.inspect(asked()))
+    local channel, first = host_neovim()
+    assert_true(first[1] == remote_home, "the socket does not reach a Neovim on the host: " .. vim.inspect(first))
+    vim.fn.chanclose(channel)
+    -- While a window shows it, opening the host again asks for no second window.
+    vim.fn.delete(root .. "/neovide-args")
+    local screen = vim.fn.jobstart({ "nvim", "--server", socket, "--remote-ui" }, { pty = true, width = 80, height = 24 })
+    wait_until("a screen on the host's Neovim", function()
+      local c = vim.fn.sockconnect("pipe", socket, { rpc = true })
+      local count = vim.rpcrequest(c, "nvim_exec_lua", "return #vim.api.nvim_list_uis()", {})
+      vim.fn.chanclose(c)
+      return count == 1
+    end)
+    assert_true(open("example-host") == true and noted("example-host is already open in another window"), "an open host was not recognized: " .. vim.inspect(notes))
+    vim.wait(300)
+    assert_true(#asked() == 0, "a second window was asked for an open host")
+    -- The window closed: the host's Neovim kept running, and opening the host shows that one.
+    vim.fn.jobstop(screen)
+    wait_until("the screen gone", function()
+      local c = vim.fn.sockconnect("pipe", socket, { rpc = true })
+      local count = vim.rpcrequest(c, "nvim_exec_lua", "return #vim.api.nvim_list_uis()", {})
+      vim.fn.chanclose(c)
+      return count == 0
+    end)
+    -- A forward that went away with the connection is made again.
+    vim.fn.delete(socket)
+    assert_true(open("example-host") == true, "the host did not open again: " .. vim.inspect(notes))
+    assert_true(vim.wait(5000, function() return vim.deep_equal(asked(), wanted) end, 20), "Neovide was not asked again: " .. vim.inspect(asked()))
+    local again, second = host_neovim()
+    assert_true(second[2] == first[2], "opening the host again started another Neovim there")
+    vim.fn.chanclose(again)
+    -- From a Neovim that Neovide started through bin/neovide-nvim, the running Neovide is asked
+    -- for a window on the socket, which that program turns into a tab on the host's Neovim.
+    vim.fn.delete(root .. "/neovide-args")
+    vim.env.LUANPHAN_NEOVIDE_NVIM = "1"
+    assert_true(open("example-host") == true, "the host did not open as a tab: " .. vim.inspect(notes))
+    local tab = { "--reuse-instance", "--new-window", socket }
+    assert_true(vim.wait(5000, function() return vim.deep_equal(asked(), tab) end, 20), "the running Neovide was not asked for a tab: " .. vim.inspect(asked()))
+    -- Neovide starts that program as its Neovim: with the socket it is the host's Neovim, shown
+    -- with this machine's clipboard; without, a Neovim of this machine that knows about tabs.
+    local bridged = vim.fn.jobstart({ wrapper, "--embed", "-p", socket }, { rpc = true })
+    local there = vim.rpcrequest(bridged, "nvim_eval", "[$HOME, getpid(), $LUANPHAN_REMOTE_WINDOW]")
+    assert_true(there[1] == remote_home and there[2] == first[2] and there[3] == "1", "the program did not connect to the host's Neovim: " .. vim.inspect(there))
+    vim.fn.jobstop(bridged)
+    local here = vim.fn.jobstart({ wrapper, "--embed", "-u", "NONE", "-i", "NONE" }, { rpc = true })
+    local mine = vim.rpcrequest(here, "nvim_eval", "[$HOME, $LUANPHAN_NEOVIDE_NVIM]")
+    assert_true(mine[1] == vim.env.HOME and mine[2] == "1", "the program did not start this machine's Neovim: " .. vim.inspect(mine))
+    vim.rpcnotify(here, "nvim_command", "qa!")
+  end)
+  vim.g.luanphan_ssh_command, vim.g.luanphan_neovide_command, vim.g.luanphan_remote_window_dir, vim.notify = saved[1], saved[2], saved[3], saved[4]
+  vim.env.LUANPHAN_NEOVIDE_NVIM = own_tab
+  local remote_socket = remote_home .. "/.local/state/nvim/remote-window.sock"
+  if uv.fs_stat(remote_socket) then
+    vim.system({ "nvim", "--server", remote_socket, "--remote-expr", "execute('qa!')" }):wait(5000)
+  end
+  vim.fn.delete(remote_home, "rf")
+  assert_true(ok, tostring(err))
+end
+
 return {
+  test_remote_window = test_remote_window,
   test_active_agent_discovery = test_active_agent_discovery,
   test_agent_switch_replaces_visible_repo_buffer = test_agent_switch_replaces_visible_repo_buffer,
   test_default_agent_setting = test_default_agent_setting,

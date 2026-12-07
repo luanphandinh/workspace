@@ -1,4 +1,7 @@
 system-native-tabs = true
+# Neovim starts through bin/neovide-nvim, which can connect a window to a remote host's Neovim.
+# `make neovide-config` writes the home folder in place of @HOME@.
+neovim-bin = "@HOME@/bin/neovide-nvim"
 title-hidden = true
 
 [font]

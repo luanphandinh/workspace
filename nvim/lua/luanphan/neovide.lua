@@ -62,6 +62,29 @@ local function configure()
   end
 
   configured = true
+  -- A host's Neovim shown as a Neovide tab (luanphan.remote_window): Neovide takes it for a
+  -- Neovim of its own machine and leaves the clipboard to it, but the clipboard to use is the
+  -- one where Neovide runs. These are the calls Neovide registers for a remote Neovim.
+  if vim.env.LUANPHAN_REMOTE_WINDOW == "1" and vim.g.neovide_channel_id
+    and not (type(vim.g.clipboard) == "table" and vim.g.clipboard.name == "neovide") then
+    local function copy(register)
+      return function(lines) vim.rpcrequest(vim.g.neovide_channel_id, "neovide.set_clipboard", lines, register) end
+    end
+    local function paste(register)
+      return function() return vim.rpcrequest(vim.g.neovide_channel_id, "neovide.get_clipboard", register) end
+    end
+    vim.g.clipboard = {
+      name = "neovide",
+      copy = { ["+"] = copy("+"), ["*"] = copy("*") },
+      paste = { ["+"] = paste("+"), ["*"] = paste("*") },
+      cache_enabled = false,
+    }
+    vim.g.loaded_clipboard_provider = nil
+    vim.cmd.runtime("autoload/provider/clipboard.vim")
+  end
+  -- Closing that tab ends this Neovim, as Neovide does for a Neovim of its own machine; here it
+  -- asks first when something is unsaved.
+  if vim.env.LUANPHAN_REMOTE_WINDOW == "1" and vim.g.neovide_confirm_quit == nil then vim.g.neovide_confirm_quit = true end
   vim.g.neovide_scale_factor = 1.0
 
   local function change_scale(multiplier)
@@ -86,16 +109,6 @@ local function configure()
     vim.keymap.set({ "n", "t" }, "<D-" .. index .. ">", function()
       require("luanphan.view_container.window_bar").focus_window(index)
     end, { silent = true, desc = "Focus window " .. index })
-  end
-
-  -- Cmd+Shift+digit switches to that host tab. Neovide may send the shifted symbol (US layout).
-  local shifted = { "!", "@", "#", "$", "%", "^", "&", "*", "(" }
-  for index = 1, 9 do
-    for _, key in ipairs({ "<D-S-" .. index .. ">", "<D-" .. shifted[index] .. ">" }) do
-      vim.keymap.set({ "n", "i", "t" }, key, function()
-        require("luanphan.host_container").switch_tab(index)
-      end, { silent = true, desc = "Switch to host tab " .. index })
-    end
   end
 
   local function paste_clipboard()

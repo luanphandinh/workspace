@@ -467,6 +467,9 @@ vim.api.nvim_create_user_command("Host", function(command)
 end, { nargs = "?", desc = "Show panels for a host: host:/path, or no argument for this machine" })
 
 vim.keymap.set("n", "<leader>wc", function() require("luanphan.host_container.picker").pick() end,
-  { desc = "Connect or disconnect a remote host" })
+  { desc = "Open a remote host in its own window" })
+vim.api.nvim_create_user_command("HostConnectHere", function(command)
+  require("luanphan.host_container.picker").connect(command.args)
+end, { nargs = 1, desc = "Show a remote host's folders and agents inside this Neovim" })
 
 return M

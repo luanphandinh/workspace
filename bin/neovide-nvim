@@ -1,0 +1,16 @@
+#!/bin/sh
+# The Neovim that Neovide starts for each window (neovim-bin in Neovide's config).
+#
+# Neovide talks to its Neovim over the program's input and output. A new window normally gets a
+# Neovim of this machine. When the window was asked for with a remote host's forwarded Neovim
+# socket (see nvim/lua/luanphan/remote_window.lua), this connects the window to that socket
+# instead, so the host's Neovim shows as one more tab of the same Neovide.
+for arg in "$@"; do
+  case "$arg" in
+    */remote-window/*.sock)
+      if [ -S "$arg" ]; then exec nc -U "$arg"; fi
+      ;;
+  esac
+done
+# Tells this machine's Neovim that a window asked for with a socket becomes a tab.
+LUANPHAN_NEOVIDE_NVIM=1 exec nvim "$@"

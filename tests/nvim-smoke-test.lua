@@ -47,6 +47,7 @@ local agent_tests = {
   remote_host = T.test_remote_host_agents,
   herdr_panel = T.test_herdr_agents_panel,
   herdr_remote = T.test_remote_host_herdr,
+  remote_window = T.test_remote_window,
   reference_links = T.test_terminal_reference_links,
   reference_view = T.test_agent_terminal_reference_restores_view,
   send_selection = T.test_leader_a_sends_visual_selection_to_active_agent,
@@ -336,6 +337,7 @@ local setup_ok, setup_err = xpcall(function()
   test("agents on a remote host run on herdr-core, which connecting sets up there, with folders picked from the host", function()
     agent_tests.herdr_remote(repo)
   end)
+  test("a remote host opens as its own Neovim in a Neovide window, started there once and kept running", agent_tests.remote_window)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
   test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)

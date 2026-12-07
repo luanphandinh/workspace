@@ -1,5 +1,6 @@
--- <leader>wc: pick a host from the SSH config (or type one), pick its folder, and show it. Picking a
--- connected host disconnects it.
+-- <leader>wc: pick a host from the SSH config (or type one) and open its own Neovim in a Neovide
+-- window (see luanphan.remote_window). `:HostConnectHere {host}` is the earlier way: the host's
+-- folders and agents shown inside this Neovim; picking a host connected that way disconnects it.
 local M = {}
 local location = require("luanphan.host_container")
 
@@ -89,6 +90,15 @@ function M.connect(host)
   end)
 end
 
+-- Opens the host's own Neovim in a Neovide window. The panels' steps still run (herdr-core is
+-- set up there and added as a machine), so the host's agents show in the herdr app.
+function M.open_window(host)
+  pcall(require, "luanphan.agents.main")
+  require("luanphan.remote_window").open(host, function(ok)
+    if ok then location.run_prepare(host, function() end) end
+  end)
+end
+
 function M.pick()
   local items = { { id = false, label = "local (this machine)", ordinal = "local", local_machine = true } }
   local connected = location.connected()
@@ -110,10 +120,10 @@ function M.pick()
   views.select("Remote hosts", items, function(choice)
     if choice.local_machine then return location.switch(nil, "agents") end
     if choice.connected then return location.disconnect(choice.id) end
-    if choice.id then return M.connect(choice.id) end
+    if choice.id then return M.open_window(choice.id) end
     vim.ui.input({ prompt = "Host (ssh name or user@address): " }, function(host)
       host = vim.trim(host or "")
-      if host ~= "" then M.connect(host) end
+      if host ~= "" then M.open_window(host) end
     end)
   end, views.compact_picker_opts())
 end

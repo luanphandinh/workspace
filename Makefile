@@ -249,7 +249,7 @@ neovide: setup-deps fonts-install neovide-config
 neovide-config: ## Install Neovide configuration on macOS
 ifeq ($(UNAME),Darwin)
 	test -d ~/.config/neovide || mkdir -p ~/.config/neovide
-	cp ./neovide/config.toml ~/.config/neovide/config.toml
+	sed "s#@HOME@#$$HOME#g" ./neovide/config.toml > ~/.config/neovide/config.toml
 else
 	@echo "neovide-config: skipped; macOS-only"
 endif
