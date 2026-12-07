@@ -220,7 +220,7 @@ mkws --add C
 Either way, omit `--branch` to use the workspace default branch. To add repo(s) on a different branch, use either `mkws --add C@feature/C` or `mkws --add C --branch feature/C`; this records only the added repo(s) on the override branch and keeps the workspace default branch unchanged.
 
 ## Use a non-default base branch
-User intent: "this repo's workspace branch should be based on another local or remote branch instead of main/master".
+User intent: "this repo's workspace branch should be based on another local or remote branch instead of the repo's default branch (origin/HEAD, else main/master)".
 ```
 mkws --name X --branch feature/work \
   --add repo-a --base feature/base-a \
@@ -283,7 +283,7 @@ Detached-HEAD repos are skipped with a warning. `--ff-only` means a diverged bra
 User intent: "temporarily check out the base branches", "restore the workspace branches", "switch every workspace repo to the same branch".
 ```
 cd <root>/local_workspaces/<workspace-name>
-mkws checkout --base       # configured per-repo base, otherwise main/master
+mkws checkout --base       # configured per-repo base, otherwise the repo default branch
 mkws checkout              # restore recorded per-repo workspace branches
 mkws checkout feature/view # use one existing local or remote branch everywhere
 ```

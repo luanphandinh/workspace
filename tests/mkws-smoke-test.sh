@@ -704,6 +704,32 @@ EOF
 	pass "mkws"
 }
 
+test_mkws_remote_default_base() {
+	root="$TMP/mkws-default-root"
+	seed="$TMP/mkws-default-seed"
+	remote="$TMP/mkws-default-remote.git"
+	mkdir -p "$root"
+	init_repo "$seed"
+	git -C "$seed" checkout -q -b develop
+	printf 'develop\n' > "$seed/develop.txt"
+	git -C "$seed" add develop.txt
+	git -C "$seed" commit -q -m "add develop marker"
+	git clone -q --bare "$seed" "$remote"
+	git -C "$remote" symbolic-ref HEAD refs/heads/develop
+	git clone -q "$remote" "$root/repo-default"
+	assert_eq "develop" "$(git -C "$root/repo-default" branch --show-current)"
+	git -C "$root/repo-default" rev-parse --verify -q origin/main >/dev/null
+
+	(
+		cd "$root"
+		mkws --name default-base --branch feature/default --add repo-default >/dev/null
+	)
+	workspace="$root/local_workspaces/default-base"
+	assert_eq "feature/default" "$(git -C "$workspace/repo-default" branch --show-current)"
+	assert_exists "$workspace/repo-default/develop.txt"
+	pass "mkws remote default base"
+}
+
 test_meta_hub() {
 	root="$TMP/meta-hub-root"
 	mkdir -p "$root/station-a" "$root/station-b"
@@ -1134,6 +1160,7 @@ $prefix/notes.md" "$(git -C "$clone" diff --name-only "$before" HEAD)"
 )
 
 test_mkws
+test_mkws_remote_default_base
 test_meta_hub
 test_meta_hub_workspace_index
 

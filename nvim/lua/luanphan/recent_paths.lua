@@ -104,9 +104,10 @@ function M.entries()
   return entries
 end
 
-function M.sort(items, path_of, fallback)
+-- `recent` (paths, newest first) replaces this machine's recent paths, for another machine's items.
+function M.sort(items, path_of, fallback, recent)
   local positions = {}
-  for index, path in ipairs(read_entries()) do
+  for index, path in ipairs(recent or read_entries()) do
     positions[path] = index
   end
 
@@ -141,7 +142,7 @@ function M.sort(items, path_of, fallback)
   return items
 end
 
-function M.switch_targets(items, path_of, current_path, fallback)
+function M.switch_targets(items, path_of, current_path, fallback, recent)
   local current = normalize(current_path)
   local targets = {}
   local current_targets = {}
@@ -150,8 +151,8 @@ function M.switch_targets(items, path_of, current_path, fallback)
     target[#target + 1] = item
   end
 
-  M.sort(targets, path_of, fallback)
-  M.sort(current_targets, path_of, fallback)
+  M.sort(targets, path_of, fallback, recent)
+  M.sort(current_targets, path_of, fallback, recent)
   if #targets == 0 then
     return current_targets
   end

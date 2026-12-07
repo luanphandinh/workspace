@@ -2025,6 +2025,22 @@ local function test_remote_host_herdr(repo)
     [[printf 'remote-agent cwd=%s\nterm=%s/%s\nhome=%s\n' "$PWD" "$TERM" "$COLORTERM" "$HOME"]],
     "exec cat",
   })
+  -- A workstation on the host: source repositories, and workspaces holding checkouts of them.
+  local station = remote_home .. "/station"
+  for _, repository in ipairs({ "repo-a", "group/repo-b", "local_workspaces/feature-x/repo-a" }) do
+    vim.fn.mkdir(station .. "/" .. repository, "p")
+    vim.fn.system({ "git", "init", "-q", station .. "/" .. repository })
+    assert_true(vim.v.shell_error == 0, "could not create the repository " .. repository)
+  end
+  vim.fn.mkdir(station .. "/local_workspaces/feature-y", "p")
+  write_executable(remote_home .. "/bin/mkws", {
+    "#!/bin/sh",
+    [[case "$1" in]],
+    [[  --add) name=${2#"$HOME"/station/}; mkdir -p "$name" && git init -q "$name" ;;]],
+    [[  remove) rm -rf -- "$2" ;;]],
+    [[  *) echo "unexpected mkws $*" >&2; exit 2 ;;]],
+    "esac",
+  })
   write(root .. "/ssh_config", { "Host example-host", "  HostName 192.0.2.10" })
   local script = root .. "/session.lua"
   local setup = {
@@ -2158,6 +2174,46 @@ assert(vim.wait(3000, function()
 end, 20), 'recent host folders were not listed: ' .. vim.inspect(shown(picker)))
 actions.close(vim.api.nvim_get_current_buf())
 
+-- The repository and workspace pickers list the shown host and act there.
+local station = remote_home .. '/station'
+local workspace = station .. '/local_workspaces/feature-x'
+local function choose(key, title, name)
+  vim.fn.maparg(key, 'n', false, true).callback()
+  local opened = folder_picker(title)
+  opened:set_prompt(name)
+  -- The picker's own selection: the shared one still holds the last picker's entry for a moment.
+  assert(vim.wait(3000, function()
+    local entry = opened:get_selection()
+    return entry and entry.value.name == name and action_state.get_selected_entry() == entry
+  end, 20), key .. ' did not offer ' .. name .. ' on the host: ' .. vim.inspect(shown(opened)))
+  local value = opened:get_selection().value
+  actions.select_default(vim.api.nvim_get_current_buf())
+  return value
+end
+local function shows(path, label)
+  assert(vim.wait(8000, function() return location.current() == 'example-host:' .. path end, 50),
+    label .. ': ' .. location.current() .. ' ' .. vim.inspect(notes))
+end
+location.switch('example-host:' .. workspace .. '/repo-a')
+choose('<leader>wr', 'Git Projects', 'group/repo-b')
+shows(station .. '/group/repo-b', '<leader>wr did not switch to the repository on the host')
+choose('<leader>wp', 'Workspaces', 'feature-y')
+shows(station .. '/local_workspaces/feature-y', '<leader>wp did not switch to the workspace on the host')
+location.switch('example-host:' .. workspace .. '/repo-a')
+notes = {}
+choose('<leader>wa', 'Add Repository', 'group/repo-b')
+assert(vim.wait(8000, function() return noted('Added group/repo-b to workspace') end, 50), '<leader>wa did not add the repository on the host: ' .. vim.inspect(notes))
+assert(vim.fn.isdirectory(workspace .. '/group/repo-b/.git') == 1, '<leader>wa did not run in the workspace on the host')
+-- Removing the repository shown moves the panels to its workspace.
+location.switch('example-host:' .. workspace .. '/group/repo-b')
+vim.ui.select = function(_, _, done) done('Remove') end
+local removed = choose('<leader>wd', 'Remove Repository', 'group/repo-b')
+assert(removed.path == workspace .. '/group/repo-b', '<leader>wd offered a repository outside the workspace: ' .. removed.path)
+assert(vim.wait(8000, function() return noted('Removed group/repo-b from workspace') end, 50), '<leader>wd did not remove the repository on the host: ' .. vim.inspect(notes))
+assert(vim.fn.isdirectory(workspace .. '/group/repo-b') == 0, '<leader>wd left the repository on the host')
+shows(workspace, '<leader>wd did not leave the removed repository')
+assert(vim.fn.getcwd() == started_in, 'a workspace picker on a host changed the local folder')
+
 -- Back on this machine <leader>wf browses local folders again.
 location.switch(nil)
 vim.fn.maparg('<leader>wf', 'n', false, true).callback()
@@ -2180,7 +2236,7 @@ assert(remote.stdout:find(remote_dir, 1, true), 'disconnecting stopped the agent
 connect('example-host')
 local picker = folder_picker('Folder on example-host')
 assert(not noted('Setting up herdr-core'), 'a host that is already a machine was set up again')
-assert(lists(picker, '[folders]  ' .. remote_home .. '/projects/alpha'), 'folder picker did not start in the last folder used: ' .. vim.inspect(shown(picker)))
+assert(lists(picker, '[folders]  ' .. remote_home .. '/station/local_workspaces/feature-x'), 'folder picker did not start in the last folder used: ' .. vim.inspect(shown(picker)))
 pick(picker, remote_dir)
 local key = 'example-host:' .. remote_dir
 local buf
