@@ -211,7 +211,8 @@ def run(cmd, cwd=None, capture=True):
 #     - name: repo-a
 #       branch_name: <repo-branch>
 #       base_branch: <optional-base-branch>
-# Omit base_branch to use the default main/master detection.
+# Omit base_branch to use the repo's default branch (origin/HEAD), falling
+# back to main/master.
 # ---------------------------------------------------------------------------
 def read_manifest(yml: Path) -> dict:
     data = {"version": "v1", "name": "", "branch_name": "", "repos": [], "links": []}
@@ -409,7 +410,19 @@ def has_remote_branch(repo: Path, branch: str) -> bool:
     return has_ref(repo, f"refs/remotes/origin/{branch}")
 
 
+def remote_default_branch(repo: Path) -> str:
+    """Branch that origin/HEAD points at (recorded by `git clone`), or ""."""
+    ref = git_output(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+    prefix = "origin/"
+    if ref.startswith(prefix) and has_remote_branch(repo, ref[len(prefix):]):
+        return ref[len(prefix):]
+    return ""
+
+
 def detect_base(repo: Path):
+    default = remote_default_branch(repo)
+    if default:
+        return default
     for b in DEFAULT_BASE_BRANCHES:
         if has_ref(repo, f"refs/heads/{b}") or has_ref(repo, f"refs/remotes/origin/{b}"):
             return b
@@ -787,7 +800,7 @@ def cmd_checkout(target_branch: str = "", use_base: bool = False) -> int:
             if repo["base_branch"]:
                 log.fail(f"configured base_branch '{repo['base_branch']}' not found")
             else:
-                log.fail("could not detect base branch (main/master)")
+                log.fail("could not detect base branch (origin default, main, or master)")
             return "failed"
 
         log.info(f"git switch {BOLD}{branch}{RESET}")
@@ -870,7 +883,7 @@ def cmd_run(command_parts: list) -> int:
 # Shared base-merge helper used by `mkws sync`.
 #
 # Flow:
-#   1. Resolve base (configured base_branch, otherwise main/master) and current
+#   1. Resolve base (configured base_branch, otherwise the repo default) and current
 #      branch. Skip repos on base, detached, or without a base branch.
 #   2. If working tree is dirty, `git stash push -u` (untracked included).
 #   3. Fetch origin/<base> when using a remote base.
@@ -893,7 +906,7 @@ def _sync_base_merge_one(sub: Path, log: RepoLog, base_branch: str = "") -> str:
         if base_branch:
             log.warn(f"base_branch '{base_branch}' not found, skipping base merge")
         else:
-            log.warn("no main/master branch, skipping base merge")
+            log.warn("no default base branch, skipping base merge")
         return "skipped"
 
     cur = run(["git", "-C", str(sub), "rev-parse", "--abbrev-ref", "HEAD"])
@@ -978,7 +991,7 @@ def _merge_base_to_feature_one(sub: Path, requested_base: str, base_branch: str 
         if base_branch:
             warn(f"base_branch '{base_branch}' not found, skipping")
         else:
-            warn("no main/master branch, skipping")
+            warn("no default base branch, skipping")
         return "skipped"
     if not base_branch and requested_base not in (base, "master", "main"):
         warn(f"requested base '{requested_base}' is not the repo's base ('{base}'), skipping")
@@ -1070,7 +1083,7 @@ def _merge_feature_to_base_one(source_repo: Path, feature_branch: str, base_bran
         if base_branch:
             warn(f"base_branch '{base_branch}' not found, skipping")
         else:
-            warn("no main/master branch, skipping")
+            warn("no default base branch, skipping")
         return "skipped"
 
     cur = run(["git", "-C", str(source_repo), "rev-parse", "--abbrev-ref", "HEAD"])
@@ -2028,13 +2041,13 @@ Modes:
   merge      Bidirectional merge driven by <target>:
              • `mkws merge master` (or `main`) — Case B: for each worktree on
                a feature branch: use the configured per-repo base_branch when
-               present, otherwise main/master; pull origin/<feature> if a
+               present, otherwise the repo default; pull origin/<feature> if a
                remote exists, merge the base --no-ff into the feature branch,
                then push the feature branch. Halts on conflict.
              • `mkws merge <workspace-name>` — Case A: for each source
                repo listed in the workspace's manifest: switch to the
                configured per-repo base_branch when present, otherwise
-               main/master; pull --ff-only when the base exists on origin,
+               the repo default; pull --ff-only when the base exists on origin,
                then merge --no-ff <feature> into base. NO push — review and
                `git push origin <base>` yourself when satisfied. Workspace is
                kept for further work.
@@ -2054,7 +2067,7 @@ Modes:
                # inside ONE source repo: land just that one
                cd repo-a && mkws merge myws
   sync       Composite: for every matching repo, pull the current branch and
-             merge its configured base_branch (or default main/master) into
+             merge its configured base_branch (or the repo default) into
              the current branch. With --push, push the current branch after
              the base merge. Repositories run in parallel; output is grouped
              and reported in repo order. Failures and conflicts in one repo
@@ -2117,7 +2130,8 @@ Flags:
                       Repos directly under the root or one grouping folder deep
                       are recorded by root-relative path in workspace.yml.
   --base <branch>     base branch for the immediately preceding --add group.
-                      Omit it to detect main/master. Repeat --add to assign
+                      Omit it to use the repo's default branch (origin/HEAD,
+                      else main/master). Repeat --add to assign
                       different bases: --add a --base base/a --add b --base base/b
   --link <name> <link>
                       add or update one or more quick-access workspace links.
