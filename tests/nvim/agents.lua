@@ -2520,6 +2520,28 @@ assert(read.stdout:find("row%-120"), "hc does not have the output: " .. read.std
 -- A long colored history for the restart below: an attach sends it in large pieces.
 terminal.send(buf, "i=0; while [ $i -lt 3000 ]; do printf '\\033[32mbulk-%d of colored output, wide enough to add up to a large history .....\\033[0m\\n' $i; i=$((i+1)); done\r")
 wait("the long history", function() return text(buf):find("bulk%-2999") ~= nil end)
+-- Hiding the panel and showing it again leaves every pane as it is: none attaches again, the
+-- focused tile included. (A new attach paints the whole screen again, which shows as a flicker.)
+assert(herdr.new("terminal"))
+local second = vim.api.nvim_get_current_buf()
+assert(second ~= buf and vim.fn.bufwinid(buf) ~= -1, "the second terminal did not open as a tile next to the first")
+wait("the second tile's prompt", function() return text(second):find("sh%-[%d.]+%$") ~= nil end)
+vim.wait(600)
+local panes = vim.luanphan_agent_hc.buffers
+local attached = { [buf] = panes[buf].job, [second] = panes[second].job }
+local focused = vim.api.nvim_get_current_buf()
+herdr.toggle()
+wait("the panel hidden", function() return vim.fn.bufwinid(buf) == -1 and vim.fn.bufwinid(second) == -1 end)
+herdr.toggle()
+wait("the panel shown again", function() return vim.fn.bufwinid(buf) ~= -1 and vim.fn.bufwinid(second) ~= -1 end)
+vim.wait(600)
+for pane_buf, job in pairs(attached) do
+  assert(panes[pane_buf].job == job, "showing the panel again attached the "
+    .. (pane_buf == focused and "focused" or "other") .. " tile again")
+end
+assert(terminal.stop(second), "could not stop the second tile")
+wait("the second tile closed", function() return vim.fn.bufwinid(second) == -1 end)
+vim.wait(300)
 -- The herdr app shows it: a tab in the space for its folder.
 local layout = app_layout()
 assert(layout:find('"terminal":"' .. address .. '"', 1, true), "terminal is not in the app layout: " .. layout)

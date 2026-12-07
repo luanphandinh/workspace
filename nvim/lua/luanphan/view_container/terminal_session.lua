@@ -89,7 +89,7 @@ function M.create(profile)
     return true
   end
 
-  local function mount_terminal(buf, opts, fit_first)
+  local function mount_terminal(buf, opts, fit_first, fit_new)
     view_container.show_panel(profile.panel)
     local function open(initial)
       local layout = container.opts.layout()
@@ -98,7 +98,7 @@ function M.create(profile)
       return win
     end
     return terminal_pane.mount(buf, opts and opts.reuse_win, open, function(win) container:reserve(win) end,
-      container.opts.highlights, fit_first)
+      container.opts.highlights, fit_first, fit_new)
   end
 
   local function open_terminal(opts, on_start)
@@ -113,7 +113,11 @@ function M.create(profile)
 
   local function show_terminal(bufnr, opts)
     -- The layout that `show` runs resizes a reused window before the terminal enters it.
-    local win = mount_terminal(bufnr, opts, not container.opts.relayout)
+    local fit = not container.opts.relayout
+    -- A new window is the whole panel's size until the layout runs; only a terminal that will be
+    -- one of several tiles gets another size from it.
+    local tiled = fit and container.opts.layout().display_style == "tile" and #container:tabs(container:context()) > 1
+    local win = mount_terminal(bufnr, opts, fit, tiled)
     apply_scrollback(bufnr)
     profile.mark_used(bufnr)
     pcall(show, bufnr, win)

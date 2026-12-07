@@ -189,13 +189,18 @@ end
 
 -- With `fit_first`, a reused window keeps its old buffer: the caller's layout resizes the window
 -- and then puts the terminal in. Entering at the old size would make Neovim rewrap it twice.
-function M.mount(buf, win, open, prepare, highlights, fit_first)
+function M.mount(buf, win, open, prepare, highlights, fit_first, fit_new)
   -- Open the window empty: the panel fits it around its sidebar before the terminal enters.
   local reused = win and api.nvim_win_is_valid(win)
   if not reused then win = open() end
   -- Drop editor columns first: a narrower window would make Neovim rewrap the terminal and move its cursor.
   M.configure_window(win, highlights)
-  if api.nvim_win_get_buf(win) ~= buf and not (reused and fit_first) then api.nvim_win_set_buf(win, buf) end
+  -- The caller's layout puts the terminal in once the window has its size: with fit_first for a
+  -- reused window, with fit_new for a new one. A new window opens at the whole panel's size; a
+  -- terminal that is one of several tiles would be resized to that for a moment, and a backend
+  -- that follows sizes would paint it again.
+  local fit = (reused and fit_first) or (not reused and fit_new)
+  if api.nvim_win_get_buf(win) ~= buf and not fit then api.nvim_win_set_buf(win, buf) end
   prepare(win)
   api.nvim_set_current_win(win)
   M.configure_window(win, highlights)
