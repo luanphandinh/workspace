@@ -85,6 +85,9 @@ local function configure()
   -- Closing that tab ends this Neovim, as Neovide does for a Neovim of its own machine; here it
   -- asks first when something is unsaved.
   if vim.env.LUANPHAN_REMOTE_WINDOW == "1" and vim.g.neovide_confirm_quit == nil then vim.g.neovide_confirm_quit = true end
+  -- The name on the Neovide tab: the host for a host's Neovim, "local" for this machine's.
+  vim.o.title = true
+  vim.o.titlestring = vim.env.LUANPHAN_REMOTE_WINDOW == "1" and (vim.env.LUANPHAN_REMOTE_HOST or vim.uv.os_gethostname()) or "local"
   vim.g.neovide_scale_factor = 1.0
 
   local function change_scale(multiplier)

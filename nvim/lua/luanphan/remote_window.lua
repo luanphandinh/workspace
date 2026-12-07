@@ -30,7 +30,7 @@ local function ssh(host, extra, command)
 end
 
 -- Runs on the host, in sh under its login shell (for PATH): starts its Neovim unless one already
--- listens, and prints where.
+-- listens, and prints where. `host` is set first: the name the host was opened by, for its tab.
 local start_script = [[
 command -v nvim >/dev/null 2>&1 || { echo "no nvim on PATH there" >&2; exit 3; }
 dir="${XDG_STATE_HOME:-$HOME/.local/state}/nvim"
@@ -42,7 +42,7 @@ if ! listening; then
   cd "$HOME" || exit 4
   run=nohup
   command -v setsid >/dev/null 2>&1 && run="setsid nohup"
-  LUANPHAN_REMOTE_WINDOW=1 $run nvim --headless --listen "$sock" >/dev/null 2>&1 </dev/null &
+  LUANPHAN_REMOTE_WINDOW=1 LUANPHAN_REMOTE_HOST="$host" $run nvim --headless --listen "$sock" >/dev/null 2>&1 </dev/null &
   i=0
   while [ "$i" -lt 150 ] && ! listening; do sleep 0.1; i=$((i + 1)); done
 fi
@@ -109,7 +109,7 @@ function M.open(host, done)
     done(ok)
   end
   vim.notify("Connecting to " .. host .. "…")
-  run(ssh(host, nil, 'exec "${SHELL:-sh}" -lc ' .. quote("exec sh -s")), { stdin = start_script }, function(started)
+  run(ssh(host, nil, 'exec "${SHELL:-sh}" -lc ' .. quote("exec sh -s")), { stdin = "host=" .. quote(host) .. "\n" .. start_script }, function(started)
     local remote = (started.stdout or ""):match("socket\t([^\n]+)")
     if started.code ~= 0 or not remote then
       local what = started.code == 255 and "Could not connect to " or "Could not start Neovim on "

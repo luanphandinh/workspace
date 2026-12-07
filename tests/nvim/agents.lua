@@ -2105,8 +2105,9 @@ local function test_remote_window()
     -- Neovide starts that program as its Neovim: with the socket it is the host's Neovim, shown
     -- with this machine's clipboard; without, a Neovim of this machine that knows about tabs.
     local bridged = vim.fn.jobstart({ wrapper, "--embed", "-p", socket }, { rpc = true })
-    local there = vim.rpcrequest(bridged, "nvim_eval", "[$HOME, getpid(), $LUANPHAN_REMOTE_WINDOW]")
+    local there = vim.rpcrequest(bridged, "nvim_eval", "[$HOME, getpid(), $LUANPHAN_REMOTE_WINDOW, $LUANPHAN_REMOTE_HOST]")
     assert_true(there[1] == remote_home and there[2] == first[2] and there[3] == "1", "the program did not connect to the host's Neovim: " .. vim.inspect(there))
+    assert_true(there[4] == "example-host", "the host's Neovim does not know the name it was opened by: " .. vim.inspect(there))
     vim.fn.jobstop(bridged)
     local here = vim.fn.jobstart({ wrapper, "--embed", "-u", "NONE", "-i", "NONE" }, { rpc = true })
     local mine = vim.rpcrequest(here, "nvim_eval", "[$HOME, $LUANPHAN_NEOVIDE_NVIM]")
