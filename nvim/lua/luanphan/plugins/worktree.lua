@@ -1419,15 +1419,28 @@ local function setup()
   here.run = function(argv, cwd, callback) return vim.system(argv, { cwd = cwd, text = true }, callback) end
   here.forget = function() end
 
-  -- The site of a connected host. Folders are read over the shared SSH connection, one call per
-  -- folder tree: a scan lists a folder's folders, which of them are git checkouts and on which
-  -- branch, a few levels deep. Answers are kept for as long as the site lives (one picker).
-  local scan_script = [[
+  -- The site of a connected host. Folders are read over the shared SSH connection. Opening a
+  -- picker asks the host once (`prime`): the checkout the shown folder is in, where its
+  -- workstation is, and the folder trees that picker lists, with which folders are git checkouts
+  -- and on which branch. A site is kept per host, so a picker opened again shows what is known at
+  -- once and asks again in the background.
+  local scan_functions = [[
+branch() {
+  g="$1/.git"
+  if [ -f "$g" ]; then
+    read -r _ p < "$g" || p=
+    case "$p" in /*) g=$p ;; *) g="$1/$p" ;; esac
+  fi
+  ref=
+  [ -f "$g/HEAD" ] && read -r ref < "$g/HEAD"
+  case "$ref" in "ref: refs/heads/"*) printf '%s' "${ref#ref: refs/heads/}" ;; *) printf HEAD ;; esac
+}
 scan() {
-  for d in "$1"/*; do
+  for d in "$1"/*/; do
+    d=${d%/}
     [ -d "$d" ] || continue
     if [ -e "$d/.git" ]; then
-      printf 'r\t%s\t%s\n' "$d" "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)"
+      printf 'r\t%s\t' "$d"; branch "$d"; printf '\n'
     else
       printf 'd\t%s\n' "$d"
       [ "$2" -gt 1 ] && scan "$d" "$(($2 - 1))"
@@ -1435,53 +1448,106 @@ scan() {
   done
   return 0
 }
-[ -d "$1" ] || exit 3
-scan "${1%/}" "$2"
+emit() {
+  if [ -d "$1" ]; then printf 's\t%s\t%s\n' "$1" "$2"; scan "$1" "$2"; else printf 'x\t%s\n' "$1"; fi
+}
 ]]
+  local scan_script = scan_functions .. 'emit "${1%/}" "$2"\n'
+  -- $1: the shown folder. $2: the trees to list: s (workstation), w (its workspace), c (all workspaces).
+  local prime_script = scan_functions .. ([[
+cwd=${1%/}
+marker=/@WS@/
+top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
+# git answers with the real path; keep the shown folder's spelling when it goes through a link.
+if [ -n "$top" ]; then
+  real=$(cd "$cwd" 2>/dev/null && pwd -P)
+  case "$real" in "$top"*) rest=${real#"$top"}; case "$cwd" in *"$rest") top=${cwd%"$rest"} ;; esac ;; esac
+fi
+printf 't\t%s\t%s\n' "$cwd" "$top"
+root=${top:-$cwd}
+station=
+has() {
+  if [ -d "$1/@WS@" ]; then printf 'c\t%s\t1\n' "$1"; return 0; fi
+  printf 'c\t%s\t0\n' "$1"; return 1
+}
+case "$cwd" in *"$marker"*) station=${cwd%%"$marker"*} ;; esac
+[ -z "$station" ] && has "$cwd" && station=$cwd
+if [ -z "$station" ]; then
+  case "$root" in *"$marker"*) station=${root%%"$marker"*} ;; esac
+  c=$root
+  while [ -z "$station" ]; do
+    has "$c" && station=$c
+    p=${c%/*}; [ -z "$p" ] && p=/
+    [ "$p" = "$c" ] && break
+    c=$p
+  done
+  [ -z "$station" ] && [ -n "$top" ] && station=${top%/*}
+fi
+[ -n "$station" ] || exit 0
+case "$2" in *s*) emit "$station" 2 ;; esac
+case "$2" in *c*) emit "$station/@WS@" 3 ;; esac
+case "$2" in *w*)
+  case "$root" in *"$marker"*) rest=${root#*"$marker"}; emit "$station$marker${rest%%/*}" 2 ;; esac ;;
+esac
+]]):gsub("@WS@", WS_CONTAINER)
+
+  local host_sites = {}
 
   local function host_site(host)
+    if host_sites[host] then return host_sites[host] end
     local location = require("luanphan.host_container")
     local function unreachable(reason)
       vim.notify("Could not read folders on " .. host .. (reason and reason ~= "" and (": " .. reason) or ""), vim.log.levels.ERROR)
     end
     local fs = location.files(host, unreachable)
-    local listed, branches, roots, down = {}, {}, {}, false
+    -- listed: a folder's folders. has: whether a folder exists. primed: when a prime last answered.
+    local listed, branches, roots, has, primed = {}, {}, {}, {}, {}
     local site = { host = host }
+    host_sites[host] = site
+
+    local function failed(result, reason)
+      if result and result.code ~= 255 then return false end
+      host_sites[host] = nil
+      unreachable(reason or vim.trim(result and result.stderr or ""))
+      return true
+    end
 
     local function ask(argv)
-      if down then return nil end
       local result, reason = location.run(host, argv, 20000)
-      if not result or result.code == 255 then
-        down = true
-        unreachable(reason or vim.trim(result.stderr or ""))
-        return nil
-      end
+      if failed(result, reason) then return nil end
       return result
     end
 
-    local function load(path, depth)
-      local result = ask({ "sh", "-c", scan_script, "sh", path, tostring(depth) })
-      if not result or result.code ~= 0 then
-        listed[path] = false
-        return
-      end
-      local fresh = { [path] = {} }
-      for line in result.stdout:gmatch("[^\n]+") do
-        local kind, child, branch = line:match("^([rd])\t([^\t]+)\t?(.*)$")
-        if kind then
-          local parent = vim.fs.dirname(child)
-          fresh[parent] = fresh[parent] or {}
-          table.insert(fresh[parent], { name = vim.fs.basename(child), path = child, repo = kind == "r", dir = true })
+    -- Takes in what a scan or a prime printed.
+    local function read(output)
+      local top, depth
+      for line in output:gmatch("[^\n]+") do
+        local kind, path, extra = line:match("^(%a)\t([^\t]+)\t?(.*)$")
+        if kind == "t" then
+          roots[path] = extra ~= "" and extra or false
+        elseif kind == "c" then
+          has[path .. "/" .. WS_CONTAINER] = extra == "1"
+        elseif kind == "x" then
+          listed[path] = false
+        elseif kind == "s" then
+          top, depth = path, tonumber(extra)
+          for folder in pairs(listed) do
+            if vim.startswith(folder, top .. "/") then listed[folder] = nil end
+          end
+          listed[top] = {}
+        elseif (kind == "r" or kind == "d") and top then
+          local parent = vim.fs.dirname(path)
+          listed[parent] = listed[parent] or {}
+          table.insert(listed[parent], { name = vim.fs.basename(path), path = path, repo = kind == "r", dir = true })
           if kind == "r" then
-            branches[child] = branch ~= "" and branch or "HEAD"
+            branches[path] = extra ~= "" and extra or "HEAD"
           else
             -- A folder above the scan's last level had its own folders listed, even if none.
-            local _, level = child:sub(#path + 1):gsub("/", "")
-            if level < depth then fresh[child] = fresh[child] or {} end
+            local _, level = path:sub(#top + 1):gsub("/", "")
+            if level < depth then listed[path] = listed[path] or {} end
           end
         end
       end
-      for folder, entries in pairs(fresh) do listed[folder] = entries end
     end
 
     local function entry_of(path)
@@ -1491,15 +1557,55 @@ scan "${1%/}" "$2"
     end
 
     function site.cwd() return location.host() == host and location.path() or fs.home() end
+
+    -- Asks the host for what a picker listing `trees` from the shown folder needs. The first
+    -- time it waits; later it answers from what is known and asks again in the background.
+    function site.prime(trees)
+      local cwd = site.cwd()
+      local key = cwd .. "\n" .. trees
+      local argv = { "sh", "-c", prime_script, "sh", cwd, trees }
+      if not primed[key] then
+        -- From a folder not seen yet, with trees already known: only where it is is waited for.
+        -- A tree it turns out to need and is not known is read when the listing asks for it.
+        local warm = next(listed) ~= nil
+        local result = ask(warm and { "sh", "-c", prime_script, "sh", cwd, "" } or argv)
+        if result and result.code == 0 then
+          read(result.stdout)
+          primed[key] = warm and 0 or vim.uv.now()
+        end
+      end
+      if type(primed[key]) == "number" and vim.uv.now() - primed[key] > 2000 then
+        local asked = primed
+        primed[key] = true
+        local ok = pcall(vim.system, location.command(host, argv), { text = true, timeout = 20000 }, function(result)
+          vim.schedule(function()
+            -- A forget in between dropped what this answer belongs to.
+            if primed ~= asked or host_sites[host] ~= site then return end
+            primed[key] = vim.uv.now()
+            if result.code == 0 then read(result.stdout or "") end
+          end)
+        end)
+        if not ok then primed[key] = vim.uv.now() end
+      end
+      return site
+    end
+
     function site.entries(path, depth)
-      if listed[path] == nil then load(path, depth or 1) end
+      if listed[path] == nil then
+        local result = ask({ "sh", "-c", scan_script, "sh", path, tostring(depth or 1) })
+        if result and result.code == 0 then read(result.stdout) end
+        if listed[path] == nil then listed[path] = false end
+      end
       return listed[path] or nil
     end
     function site.dir_exists(path)
+      if has[path] ~= nil then return has[path] end
       if listed[path] then return true end
       local entry, known = entry_of(path)
       if known and vim.fs.basename(path):sub(1, 1) ~= "." then return entry ~= nil end
-      return fs.is_dir(path)
+      local result = ask({ "test", "-d", path })
+      has[path] = result ~= nil and result.code == 0
+      return has[path]
     end
     function site.git_repo_exists(path)
       local entry, known = entry_of(path)
@@ -1536,14 +1642,22 @@ scan "${1%/}" "$2"
       local command = { "sh", "-c", 'cd -- "$1" && shift && exec "$@"', "sh", cwd }
       return vim.system(location.command(host, vim.list_extend(command, argv)), { text = true }, callback)
     end
-    function site.forget() listed, branches, roots = {}, {}, {} end
+    -- After a change on the host: everything is asked again.
+    function site.forget() listed, branches, roots, has, primed = {}, {}, {}, {}, {} end
     return site
   end
 
-  -- The site a workspace picker opens on: the host shown in the host-bound panels, else this machine.
-  local function current_site()
+  vim.api.nvim_create_autocmd("User", {
+    group = vim.api.nvim_create_augroup("LuanphanWorkspaceHostSites", { clear = true }),
+    pattern = "LuanphanHostDisconnected",
+    callback = function(event) host_sites[event.data.host] = nil end,
+  })
+
+  -- The site a workspace picker opens on: the host shown in the host-bound panels, else this
+  -- machine. `trees` names what the picker lists there (see prime_script).
+  local function current_site(trees)
     local host = require("luanphan.host_container").host()
-    return host and host_site(host) or here
+    return host and host_site(host).prime(trees) or here
   end
 
   local function telescope_modules()
@@ -1782,7 +1896,7 @@ scan "${1%/}" "$2"
   end
 
   local function pick_project()
-    local site = current_site()
+    local site = current_site("sw")
     if not site.host and rescue_deleted_cwd() then
       return
     end
@@ -1990,7 +2104,7 @@ scan "${1%/}" "$2"
   end
 
   local function pick_add_repository()
-    local site = current_site()
+    local site = current_site("sw")
     if not site.host and rescue_deleted_cwd() then
       return
     end
@@ -2040,7 +2154,7 @@ scan "${1%/}" "$2"
   end
 
   local function pick_remove_repository()
-    local site = current_site()
+    local site = current_site("w")
     if not site.host and rescue_deleted_cwd() then
       return
     end
@@ -2110,7 +2224,7 @@ scan "${1%/}" "$2"
   end
 
   local function pick_workspace_project()
-    local site = current_site()
+    local site = current_site("c")
     if not site.host and rescue_deleted_cwd() then
       return
     end

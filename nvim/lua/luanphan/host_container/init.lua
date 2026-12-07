@@ -69,15 +69,18 @@ local function save_path(host, path)
   vim.fn.writefile({ vim.json.encode(paths) }, saved_file())
 end
 
-local function hide_panels()
-  for _, name in ipairs(panel_order) do panels[name].hide() end
+local function hide_panels(keep)
+  for _, name in ipairs(panel_order) do
+    if name ~= keep then panels[name].hide() end
+  end
 end
 
--- Sets the location. A new host first hides every host-bound panel, which still show the old host.
-function M.set(key)
+-- Sets the location. A new host first hides every host-bound panel, which still show the old
+-- host, except `keep`: the caller shows the new host in that panel in place.
+function M.set(key, keep)
   local host, path = M.parse(key)
   local previous = M.host()
-  if host ~= previous then hide_panels() end
+  if host ~= previous then hide_panels(keep) end
   current = host and { host = host, path = path } or nil
   if host then
     if not vim.tbl_contains(connected, host) then connected[#connected + 1] = host end
@@ -102,13 +105,14 @@ function M.switch(key, fallback)
   local front = require("luanphan.view_container").front_overlay()
   local name = panels[front] and front or fallback or panel_order[1]
   local moved = M.parse(key) ~= M.host()
-  M.set(key)
   local view = panels[name]
+  -- A shown panel that can relocate moves to the new host in its own windows: closing and
+  -- opening it again would flash what is behind it.
+  local in_place = view ~= nil and view.relocate ~= nil and view.visible()
+  M.set(key, in_place and name or nil)
   if not view then return end
-  if not moved and view.visible() then
-    if view.relocate then view.relocate() end
-    return
-  end
+  if in_place then return view.relocate() end
+  if not moved and view.visible() then return end
   return require("luanphan.view_container").toggle_overlay(name)
 end
 

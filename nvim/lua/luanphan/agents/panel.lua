@@ -96,7 +96,12 @@ function P.create(opts)
     visible = function() return M.panel.visible() ~= nil end,
     show = function() return M.panel.reopen() end,
     hide = function() return M.hide() end,
-    relocate = function() return M.panel.reopen() end,
+    relocate = function()
+      -- The sidebar lists the shown host's sessions: after a move to another host in the same
+      -- windows it must list again, as it does when the panel opens.
+      M.container:invalidate_sidebar()
+      return M.panel.reopen()
+    end,
   }
   if opts.hosts then location.register(opts.name, view) else view_container.register_overlay(opts.name, view) end
 

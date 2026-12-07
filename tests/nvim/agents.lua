@@ -2150,6 +2150,16 @@ local function screen() return table.concat(vim.api.nvim_buf_get_lines(buf, 0, 1
 assert(has_line(buf, 'cwd=' .. remote_dir), 'remote agent did not start in the host folder: ' .. screen())
 assert(vim.wait(3000, function() return has_line(buf, 'home=' .. remote_home) end, 50), 'remote agent did not get the host environment: ' .. screen())
 assert(has_line(buf, 'term=xterm-256color/truecolor'), 'remote agent did not get a color terminal: ' .. screen())
+-- The herdr app reads each machine's tabs from that machine's own layout: the agent is put there.
+local function machine_layout()
+  local request = vim.json.encode({ jsonrpc = '2.0', id = 1, method = 'doc.get', params = { name = 'herdr-app', on = 'example-host' } }) .. '\n'
+  return vim.system({ hc, 'connect' }, { text = true, stdin = request, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait().stdout
+end
+local on_machine = (vim.b[buf].luanphan_hc_terminal:gsub('^.-/', ''))
+assert(vim.wait(8000, function()
+  local doc = machine_layout()
+  return doc:find('"terminal":"' .. on_machine .. '"', 1, true) and doc:find('"folder":"' .. remote_dir .. '"', 1, true)
+end, 100), "the agent is not in the machine's app layout: " .. machine_layout())
 assert(require('luanphan.view_container.terminal').send(buf, 'typed-to-machine\r'), 'remote agent rejected input')
 assert(vim.wait(5000, function() return has_line(buf, 'typed-to-machine') end, 50), 'input did not reach the remote agent')
 local remote = vim.system({ hc, 'ls', '--json' }, { text = true, env = { HOME = remote_home, HC_SESSION = vim.env.LUANPHAN_AGENT_HC_MACHINE_SESSION, PATH = vim.env.PATH } }):wait()
@@ -2213,6 +2223,30 @@ assert(vim.wait(8000, function() return noted('Removed group/repo-b from workspa
 assert(vim.fn.isdirectory(workspace .. '/group/repo-b') == 0, '<leader>wd left the repository on the host')
 shows(workspace, '<leader>wd did not leave the removed repository')
 assert(vim.fn.getcwd() == started_in, 'a workspace picker on a host changed the local folder')
+
+-- Switching host shows the other host in the panel's own windows: nothing closes and opens again.
+local anchor = assert(agents.container:anchor(), 'agents panel was not shown before the host switch')
+local shown_host = location.current()
+-- The hosts whose sessions the sidebar lists.
+local function sidebar_hosts()
+  local hosts = {}
+  for listed in pairs(require('luanphan.agents.window_bar').bar.rows_by_buffer or {}) do
+    hosts[#hosts + 1] = location.parse(vim.b[listed].luanphan_view_cwd) or 'this machine'
+  end
+  table.sort(hosts)
+  return vim.fn.uniq(hosts)
+end
+assert(vim.deep_equal(sidebar_hosts(), { 'example-host' }), 'the sidebar did not list the sessions of the host: ' .. vim.inspect(sidebar_hosts()))
+location.switch(nil)
+assert(vim.wait(8000, function() return location.host() == nil and agents.panel.visible() ~= nil end, 50), 'switching to this machine did not show its agents')
+assert(vim.api.nvim_win_is_valid(anchor) and agents.container:anchor() == anchor, 'switching to this machine closed and reopened the agents panel')
+assert(vim.wait(3000, function() return vim.deep_equal(sidebar_hosts(), { 'this machine' }) end, 50),
+  'the sidebar kept the sessions of the host after switching to this machine: ' .. vim.inspect(sidebar_hosts()))
+location.switch(shown_host)
+assert(vim.wait(8000, function() return location.current() == shown_host and agents.panel.visible() ~= nil end, 50), 'switching back did not show the host')
+assert(vim.api.nvim_win_is_valid(anchor) and agents.container:anchor() == anchor, 'switching to the host closed and reopened the agents panel')
+assert(vim.wait(3000, function() return vim.deep_equal(sidebar_hosts(), { 'example-host' }) end, 50),
+  'the sidebar kept the sessions of this machine after switching to the host: ' .. vim.inspect(sidebar_hosts()))
 
 -- Back on this machine <leader>wf browses local folders again.
 location.switch(nil)
@@ -2347,8 +2381,11 @@ local function listed_as(kind)
   return vim.iter(herdr.instances()):any(function(item) return item.bufnr == app_buf and item.kind == kind end)
 end
 assert(listed_as("terminal"), "the app's terminal is not listed in the panel")
-terminal.send(app_buf, "\r")
-wait("the pane's kind following its program", function() return vim.b[app_buf].luanphan_view_kind == "codex" and listed_as("codex") end)
+-- The key is pressed until it lands: one sent while the attach is still starting is lost.
+wait("the pane's kind following its program", function()
+  if vim.b[app_buf].luanphan_view_kind == "codex" and listed_as("codex") then return true end
+  terminal.send(app_buf, "\r")
+end)
 wait("the app terminal's status", function() return vim.b[app_buf].luanphan_view_status == "working" end)
 wait("the panel's labels on the app's terminal", function()
   local labels = vim.json.decode(vim.system({ hc, "get", started.address, "--json" }, { text = true, env = app_env }):wait().stdout).labels
