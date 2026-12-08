@@ -130,6 +130,12 @@ for _, direction in ipairs({ "h", "j", "k", "l" }) do
   map_editor_tile_key("<C-" .. direction .. ">", "navigate", direction, "<C-w>" .. direction)
   map_editor_tile_key("<C-S-" .. direction .. ">", "move", direction)
 end
+-- Cmd+digit: sent by Neovide, and by a terminal that reports the Cmd key (kitty).
+for index = 1, 9 do
+  vim.keymap.set({ "n", "t" }, "<D-" .. index .. ">", function()
+    require("luanphan.view_container.window_bar").focus_window(index)
+  end, { silent = true, desc = "Focus window " .. index })
+end
 map_editor_tile_key("<Tab>", "cycle", 1)
 map_editor_tile_key("<S-Tab>", "cycle", -1)
 

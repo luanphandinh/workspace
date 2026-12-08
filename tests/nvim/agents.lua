@@ -577,6 +577,19 @@ local function test_terminal_reference_links()
   assert_true(clicked_target and clicked_target.path == second_path, "plain terminal file reference opened the wrong file")
   assert_true(clicked_target.line == 1 and clicked_target.column == 1, "plain terminal file reference lost its position")
 
+  -- A path that ends a sentence opens without its full stop.
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { "Moved it into example-repo/other.go. Done." })
+  clicked_target = nil
+  vim.fn.getmousepos = function()
+    return { winid = vim.api.nvim_get_current_win(), line = 2, column = 20 }
+  end
+  assert_true(click_map.callback() == "<Ignore>", "a file reference that ends a sentence was not consumed")
+  vim.wait(50, function()
+    return clicked_target ~= nil
+  end)
+  assert_true(clicked_target and clicked_target.path == second_path, "a file reference that ends a sentence opened the wrong file")
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, {})
+
   clicked_target = nil
   vim.fn.getmousepos = function()
     return {

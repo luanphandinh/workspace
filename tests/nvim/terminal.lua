@@ -584,7 +584,7 @@ local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return
 local initial = vim.tbl_map(function(group) return group.id end, bar.rows[1].groups)
 local session_id = tmux("display-message", "-p", "-t", focus_pane, "#{session_id}")
 api.nvim_win_set_cursor(bar.win, { 1, 0 })
-api.nvim_feedkeys(vim.keycode("<D-S-j>"), "xt", false)
+api.nvim_feedkeys(vim.keycode("<C-S-j>"), "xt", false)
 assert(bar.rows[1].group.id == initial[2], "native terminal window did not move immediately")
 assert(not pcall(tmux, "show-options", "-v", "-t", session_id, "@luanphan-window-order"),
   "moving a terminal window saved before the debounce")

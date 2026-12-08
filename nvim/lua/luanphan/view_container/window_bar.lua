@@ -562,12 +562,10 @@ function Bar:layout(anchor, layout)
       end
     end, opts)
   end
-  for _, modifier in ipairs({ "C-S", "D-S" }) do
-    vim.keymap.set("n", "<" .. modifier .. "-j>", function() self:move(1) end,
-      vim.tbl_extend("force", opts, { desc = "Move sidebar item down" }))
-    vim.keymap.set("n", "<" .. modifier .. "-k>", function() self:move(-1) end,
-      vim.tbl_extend("force", opts, { desc = "Move sidebar item up" }))
-  end
+  vim.keymap.set("n", "<C-S-j>", function() self:move(1) end,
+    vim.tbl_extend("force", opts, { desc = "Move sidebar item down" }))
+  vim.keymap.set("n", "<C-S-k>", function() self:move(-1) end,
+    vim.tbl_extend("force", opts, { desc = "Move sidebar item up" }))
   local cycle_session = self.opts.cycle_session
   if cycle_session then
     vim.keymap.set("n", "<C-S-h>", function() cycle_session(-1) end,

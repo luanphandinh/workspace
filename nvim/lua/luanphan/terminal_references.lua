@@ -22,10 +22,15 @@ local function resolve_path(cwd, value)
     path = cwd .. "/" .. value
   end
   path = vim.fs.normalize(path)
-  if vim.fn.filereadable(path) ~= 1 then
-    return nil
+  if vim.fn.filereadable(path) == 1 then
+    return path
   end
-  return path
+  -- A path that ends a sentence: "see example-repo/main.go."
+  local trimmed = path:gsub("%.+$", "")
+  if trimmed ~= path and vim.fn.filereadable(trimmed) == 1 then
+    return trimmed
+  end
+  return nil
 end
 
 local function is_web_url(value)

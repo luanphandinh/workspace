@@ -1053,8 +1053,6 @@ assert(vim.wait(1000, function() return #view.group_windows(anchor) == 3 end, 20
   'closing the reference did not restore the panel')
 assert(agents.focus('codex', home, { view_mode = true }))
 
-vim.g.neovide = true
-vim.api.nvim_exec_autocmds('UIEnter', {})
 local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(candidate) return candidate.win == sidebar end)
 assert(bar, 'agent window bar is missing')
 local systemlist = vim.fn.systemlist
@@ -1123,14 +1121,14 @@ vim.api.nvim_set_current_win(sidebar)
 vim.api.nvim_win_set_cursor(sidebar, { 1, 0 })
 local initial_order = vim.tbl_map(function(group) return group.id end, bar.rows[1].groups)
 local function move(key) vim.api.nvim_feedkeys(vim.keycode(key), 'xt', false) end
-move('<D-S-j>')
+move('<C-S-j>')
 assert(bar.rows[1].group.id == initial_order[2], 'moving the workspace took focus or waited on tmux')
-move('<D-S-k>')
+move('<C-S-k>')
 vim.wait(350, function() return false end)
 assert(saves == 0, 'moving back to the original order wrote to tmux')
-move('<D-S-j>')
-move('<D-S-k>')
-move('<D-S-j>')
+move('<C-S-j>')
+move('<C-S-k>')
+move('<C-S-j>')
 assert(saves == 0 and reads == 0, 'moving workspaces queried groups or saved before the debounce')
 assert(vim.wait(1500, function() return saves == 1 end), 'final workspace order was not saved')
 assert(vim.deep_equal(backend.load_window_order(), { initial_order[2], initial_order[1] }),
@@ -1192,7 +1190,7 @@ assert(bars.focus_window(1) and bars.focus_window(2), 'could not switch between 
 assert(has_title(), 'workspace switch brought a raw session ID back into the sidebar')
 vim.api.nvim_set_current_win(sidebar)
 vim.api.nvim_win_set_cursor(sidebar, { 1, 0 })
-vim.api.nvim_feedkeys(vim.keycode('<D-S-j>'), 'xt', false)
+vim.api.nvim_feedkeys(vim.keycode('<C-S-j>'), 'xt', false)
 ]], "\n", { plain = true }))
   write(script, restart_setup)
   output = vim.fn.systemlist(child_nvim_luafile_command(repo, script))
