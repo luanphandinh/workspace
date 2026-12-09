@@ -364,7 +364,7 @@ local function set_diffview_keymaps(buf)
     buffer = buf,
     desc = "Focus Diffview files",
   })
-  vim.keymap.set("n", "<leader>gf", goto_file_edit, { buffer = buf, desc = "Jump to original file" })
+  vim.keymap.set("n", "<leader>o", goto_file_edit, { buffer = buf, desc = "Jump to original file" })
   vim.keymap.set("n", "<leader>gc", commit_diffview, { buffer = buf, desc = "Commit staged changes" })
   vim.keymap.set("n", "<leader>gp", push_diffview, { buffer = buf, desc = "Push origin HEAD" })
   vim.keymap.set("n", "[r", function()

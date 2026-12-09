@@ -328,6 +328,7 @@ function M.open_in_main()
   api.nvim_set_current_win(main)
   editors.apply_appearance(main, options)
   vim.fn.winrestview(state.view)
+  return true
 end
 
 return M

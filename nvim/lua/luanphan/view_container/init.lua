@@ -90,6 +90,16 @@ function M.toggle_overlay(name)
 	return overlays[name].show()
 end
 
+-- Leaves the floating view in front (agents, floating terminal) for the editor behind it; the
+-- view keeps running. False when no floating view is in front.
+function M.focus_editor()
+	local front = front_overlay()
+	if not front or not overlays[front].hide then return false end
+	overlays[front].close()
+	uncover(front)
+	return true
+end
+
 function M.toggle_panel(panel, open)
 	local source = not panel.docked and editor.main_window()
 	if not panel.hide() then return (open or panel.open)() end

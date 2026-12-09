@@ -863,7 +863,7 @@ local function test_git_diff_repository_bar_from_workspace_root()
   local saved_line = math.min(2, vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(initial_main_win)))
   vim.api.nvim_win_set_cursor(initial_main_win, { saved_line, 0 })
   vim.api.nvim_set_current_win(initial_main_win)
-  invoke_map("<leader>gf")
+  invoke_map("<leader>o")
   assert_true(
     realpath(vim.api.nvim_buf_get_name(0)) == realpath(first_repo .. "/first-change.txt"),
     "original file did not open"
@@ -1360,7 +1360,7 @@ local function test_git_diff_original_file_jump_starts_go_runtime(worktree)
     "    vim.api.nvim_set_current_tabpage(tab)",
     "    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do",
     "      if pcall(vim.api.nvim_set_current_win, win) then",
-    "        local map = vim.fn.maparg('<leader>gf', 'n', false, true)",
+    "        local map = vim.fn.maparg('<leader>o', 'n', false, true)",
     "        if type(map) == 'table' and type(map.callback) == 'function' then return true end",
     "      end",
     "    end",
@@ -1378,7 +1378,7 @@ local function test_git_diff_original_file_jump_starts_go_runtime(worktree)
     "      for i, line in ipairs(lines) do",
     "        if line:find(needle, 1, true) then",
     "          vim.api.nvim_set_current_win(win)",
-    "          local map = vim.fn.maparg('<leader>gf', 'n', false, true)",
+    "          local map = vim.fn.maparg('<leader>o', 'n', false, true)",
     "          if not (type(map) == 'table' and type(map.callback) == 'function') then return false end",
     "          vim.api.nvim_win_set_cursor(win, { i, 0 })",
     "          return true",
@@ -1433,7 +1433,7 @@ local function test_git_diff_original_file_jump_starts_go_runtime(worktree)
     "  pattern = 'foldminlines',",
     "  callback = function() foldminlines_changes = foldminlines_changes + 1 end,",
     "})",
-    "invoke_map('<leader>gf')",
+    "invoke_map('<leader>o')",
     "vim.api.nvim_del_augroup_by_id(fold_group)",
     "assert_true(foldminlines_changes == 0, 'diff jump rewrote foldminlines')",
     "wait_until('original file buffer', function() return realpath(vim.api.nvim_buf_get_name(0)) == realpath(file) end, 5000)",
@@ -1473,7 +1473,7 @@ local function test_git_diff_original_file_jump_starts_go_runtime(worktree)
     "wait_until('tree-only diffview files', function() return diffview_file_count() > 0 end, 10000)",
     "focus_diffview_jump_buffer()",
     "focus_diff_line(needle)",
-    "invoke_map('<leader>gf')",
+    "invoke_map('<leader>o')",
     "wait_until('tree-only original file buffer', function() return realpath(vim.api.nvim_buf_get_name(0)) == realpath(file) end, 5000)",
     "assert_true(vim.api.nvim_get_current_win() ~= tree_win, 'tree-only diff jump replaced nvim-tree')",
     "assert_true(vim.api.nvim_win_is_valid(tree_win), 'tree-only diff jump closed nvim-tree')",
@@ -1489,7 +1489,7 @@ local function test_git_diff_original_file_jump_starts_go_runtime(worktree)
     "focus_diff_line(needle)",
     "expected_line = line_number_for_content(file, needle)",
     "assert_true(expected_line ~= nil, 'committed changed line missing from original file')",
-    "invoke_map('<leader>gf')",
+    "invoke_map('<leader>o')",
     "wait_until('committed original file buffer', function() return realpath(vim.api.nvim_buf_get_name(0)) == realpath(file) end, 5000)",
     "assert_true(has_visible_diffview(), 'committed diffview should remain open after original jump')",
     "local actual_line = vim.api.nvim_win_get_cursor(0)[1]",

@@ -117,8 +117,11 @@ vim.keymap.set("x", "<leader>p", "\"_dP")
 
 -- Window / terminal navigation
 vim.keymap.set("n", "<leader>-t", function() require("luanphan.terminal").toggle() end, { desc = "Terminal" })
-vim.keymap.set("n", "<leader>o", function() require("luanphan.view_container.editor").open_in_main() end,
-  { desc = "Open tile file in main editor" })
+-- On a file tile of a panel: the file moves to the editor. Anywhere else on a panel: the editor.
+vim.keymap.set("n", "<leader>o", function()
+  if require("luanphan.view_container.editor").open_in_main() then return end
+  require("luanphan.view_container").focus_editor()
+end, { desc = "Open tile file in the editor, or focus the editor" })
 local function map_editor_tile_key(key, action, value, fallback)
   vim.keymap.set("n", key, function()
     local editor = package.loaded["luanphan.view_container.editor"]
