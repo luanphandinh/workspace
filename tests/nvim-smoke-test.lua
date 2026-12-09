@@ -528,13 +528,21 @@ if not setup_ok then
   vim.cmd("cquit")
 end
 
+-- SHARD="<i>/<n>" runs the i-th of n equal blocks of consecutive tests, so n Neovims can split the
+-- suite while each test still runs after the same tests it follows in a full run.
+local shard, shards = (vim.env.SHARD or ""):match("^(%d+)/(%d+)$")
+shard, shards = tonumber(shard) or 1, tonumber(shards) or 1
+local first, last = math.floor((shard - 1) * #tests / shards) + 1, math.floor(shard * #tests / shards)
+
 local failed = {}
-for _, item in ipairs(tests) do
+for _, item in ipairs({ unpack(tests, first, last) }) do
+  local started = uv.hrtime()
   local ok, err = xpcall(item.fn, debug.traceback)
+  local took = string.format(" (%.1fs)", (uv.hrtime() - started) / 1e9)
   if ok then
-    io.stdout:write("PASS " .. item.name .. "\n")
+    io.stdout:write("PASS " .. item.name .. took .. "\n")
   else
-    failed[#failed + 1] = "FAIL " .. item.name .. "\n" .. tostring(err)
+    failed[#failed + 1] = "FAIL " .. item.name .. took .. "\n" .. tostring(err)
   end
 end
 

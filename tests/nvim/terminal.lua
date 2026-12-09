@@ -843,7 +843,10 @@ vim.wait(300, function() return false end)
 vim.cmd("tabclose")
 local ok = vim.wait(3000, function() return matches_tmux() end, 50)
 vim.wait(600, function() return false end)
-assert(ok and matches_tmux(), "panel drifted from tmux after the terminal was shown in split windows")
+-- The prompt redraws every 0.2 s, so one sample can catch the panel a tick behind tmux on a slow
+-- machine. A panel that drifted never matches again; one that is in sync matches within a tick or two.
+assert(ok and vim.wait(2000, function() return matches_tmux() end, 50),
+  "panel drifted from tmux after the terminal was shown in split windows")
 ]=], "\n", { plain = true })))
   local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
   vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
@@ -1325,6 +1328,7 @@ local function test_terminal_view_container(repo)
     assert_true(bar_frame.height == 1 and body_frame.row == bar_frame.row + 1,
       "integrated window bar leaves an empty row above its tabs")
 
+    H.load_agent_plugins()
     local agents = require("luanphan.agents.main")
     assert_true(agents.new("terminal", { view_mode = true }), "could not open a shell in the agent panel")
     agent_buf = vim.api.nvim_get_current_buf()

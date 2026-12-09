@@ -87,6 +87,7 @@ local function test_agent_view_container(repo)
   local old_terminal_sessions = vim.g.luanphan_terminal_sessions_dir
   local settings_path = temp_root .. "/agent-view-settings.toml"
   local agents = require("luanphan.agents.main")
+  H.load_agent_plugins()
   vim.env.PATH = shim_dir .. ":" .. old_path
   vim.env.NVIM_AGENT_SMOKE_LOG = invoke_log
   vim.env.NVIM_AGENT_SMOKE_INPUT = input_log

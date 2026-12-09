@@ -102,6 +102,10 @@ local function test_active_agent_discovery(repo, worktree)
   local original_focus
 
   local ok, err = xpcall(function()
+    -- The panel adopts running panes once, on first use; do that before the fixtures start, as the
+    -- panel itself does before it launches, or it adopts them a second time.
+    H.load_agent_plugins()
+    api.list_agent_sessions()
     local repo_codex_buf = start_agent_fixture(buffers, "codex", repo, "Review example parser")
     local worktree_codex_buf = start_agent_fixture(buffers, "codex", worktree, "Fix test failures")
     local worktree_cursor_buf = start_agent_fixture(buffers, "cursor", worktree)
@@ -115,7 +119,8 @@ local function test_active_agent_discovery(repo, worktree)
 
     local function live_agents()
       local instances = api.list_agent_sessions()
-      assert_true(#instances == 3, "agent session discovery returned an unexpected instance count")
+      assert_true(#instances == 3, "agent session discovery returned " .. #instances .. " instances, want 3: "
+        .. vim.inspect(vim.tbl_map(function(i) return { i.kind or i.name, i.workspace, i.bufnr } end, instances)))
       local by_buffer = {}
       for _, instance in ipairs(instances) do
         by_buffer[instance.bufnr] = instance
@@ -240,6 +245,7 @@ local function test_default_agent_setting()
       on_select(choices[2])
     end
 
+    H.load_agent_plugins()
     local map = vim.fn.maparg("<leader>sad", "n", false, true)
     assert_true(type(map) == "table" and type(map.callback) == "function", "<leader>sad is missing its picker")
     assert_true(map.desc == "Default agent", "<leader>sad has the wrong description")

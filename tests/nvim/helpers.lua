@@ -425,6 +425,14 @@ local function worktree_test_api()
   return _G._luanphan_wt_test
 end
 
+-- Loads every agent plugin, as the first agent key press would: until then the agent keys are
+-- lazy.nvim stubs that replay the key later and no agent kind is registered.
+local function load_agent_plugins()
+  local plugins = {}
+  for _, spec in ipairs(require("luanphan.agents.main").spec) do plugins[#plugins + 1] = spec[1] end
+  require("lazy").load({ plugins = plugins })
+end
+
 local function open_agent_test_shell(agents, bufnr)
   local shell = vim.o.shell
   vim.o.shell = "/bin/sh"
@@ -439,6 +447,7 @@ return {
   agent_socket_dir = agent_socket_dir,
   agent_socket = agent_socket,
   cleanup_agent_servers = cleanup_agent_servers,
+  load_agent_plugins = load_agent_plugins,
   temp_root = temp_root,
   project_scope_fixture_id = project_scope_fixture_id,
   agent_cli_commands = agent_cli_commands,
