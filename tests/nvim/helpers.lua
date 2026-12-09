@@ -5,14 +5,27 @@ local terminal_io = require("luanphan.view_container.terminal")
 
 local agent_socket_dir = assert(uv.fs_mkdtemp("/tmp/nvim-agent-tmux-XXXXXX"))
 vim.env.LUANPHAN_AGENT_TMUX_SOCKET = agent_socket_dir .. "/main"
+-- Any tmux call without its own socket (the floating terminal, `-L <name>` servers) would reach the
+-- user's real servers, adopt their first session and kill its panes. Point tmux's default socket
+-- folder at a temp one and drop the inherited client, so those calls get a throwaway server.
+local tmux_tmpdir = agent_socket_dir .. "/default"
+vim.fn.mkdir(tmux_tmpdir, "p")
+vim.env.TMUX_TMPDIR, vim.env.TMUX, vim.env.TMUX_PANE = tmux_tmpdir, nil, nil
 
 local function agent_socket(script)
   return agent_socket_dir .. "/" .. vim.fn.sha256(script):sub(1, 12)
 end
 
 local function cleanup_agent_servers()
-  for name in vim.fs.dir(agent_socket_dir) do
-    vim.system({ "tmux", "-S", agent_socket_dir .. "/" .. name, "kill-server" }):wait()
+  local sockets = {}
+  for name, kind in vim.fs.dir(agent_socket_dir) do
+    if kind == "socket" then sockets[#sockets + 1] = agent_socket_dir .. "/" .. name end
+  end
+  for name, kind in vim.fs.dir(tmux_tmpdir, { depth = 2 }) do
+    if kind == "socket" then sockets[#sockets + 1] = tmux_tmpdir .. "/" .. name end
+  end
+  for _, socket in ipairs(sockets) do
+    vim.system({ "tmux", "-S", socket, "kill-server" }):wait()
   end
   vim.fn.delete(agent_socket_dir, "rf")
 end
