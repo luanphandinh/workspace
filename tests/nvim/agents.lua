@@ -1720,6 +1720,8 @@ local function test_herdr_agents_panel(repo)
   local session = "smk" .. uv.os_getpid()
   local script = root .. "/session.lua"
   local setup = {
+    -- The test's own settings, not the user's: terminals open as tiles side by side.
+    "vim.g.luanphan_global_settings_path = " .. string.format("%q", root .. "/settings.toml"),
     "vim.o.shell = '/bin/sh'",
     "vim.o.columns, vim.o.lines = 120, 40",
     "vim.env.XDG_STATE_HOME = nil",
@@ -1744,6 +1746,7 @@ local function test_herdr_agents_panel(repo)
     return vim.v.shell_error == 0, table.concat(output, "\n")
   end
   vim.fn.mkdir(root, "p")
+  write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"', 'display_style = "tile"' })
   -- The setting: herdr unless the file says tmux; a file without it gets the line added.
   local settings = require("luanphan.global_settings")
   assert_true(settings.read(root .. "/new.toml").agent_float.backend == "herdr", "default backend")

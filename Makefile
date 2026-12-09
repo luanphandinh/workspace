@@ -1,5 +1,5 @@
 UNAME := $(shell uname)
-export PATH := $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:$(HOME)/bin:$(HOME)/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$(HOME)/go/bin:$(PATH)
+export PATH := $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:$(HOME)/bin:$(HOME)/.nix-profile/bin:$(HOME)/.local/state/nix/profile/bin:/nix/var/nix/profiles/default/bin:$(HOME)/go/bin:$(PATH):/opt/homebrew/bin:/usr/local/bin
 ifneq (,$(findstring Linux,$(UNAME)))
 	newsboat_config := ./newsboat/config.linux
 	default_shell_install := sh ./scripts/configure-default-zsh.sh
@@ -27,19 +27,23 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core codex-config claude-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test mclaude-test install-agent-clis-test install-herdr-core-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core codex-config claude-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test mclaude-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
 setup:  ## Install workspace tools, configs, and terminal agent CLIs.
 setup: setup-deps
 	$(MAKE) setup-runtime
+	@echo "setup: done. Open a new terminal (or run: exec \$$SHELL -l) so this shell picks up nix, mise and Homebrew on PATH."
 
 setup-runtime: ## Install workspace configs and terminal agent CLIs after deps are available
 setup-runtime: default-shell fonts-install workspace-bin codex-config claude-config nvim-config tmux-config alacritty-config kitty-config neovide-config newsboat-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
 
 nix-install: ## Install Nix if missing (single-user on Linux, daemon on macOS)
 	sh ./scripts/install-nix.sh
+
+homebrew-install: ## Install Homebrew on macOS if missing (desktop apps are casks); skipped elsewhere
+	sh ./scripts/install-homebrew.sh
 
 update: upgrade-deps ## Update Nix dependencies, workspace runtime, and Neovim plugin lockfile.
 	$(MAKE) lazy_command=sync setup-runtime
@@ -50,18 +54,23 @@ upgrade-deps: nix-install ## Update Nix dependency lockfile and install the upda
 	$(MAKE) setup-deps
 
 setup-deps: ## Setup deps
-setup-deps: nix-install
+setup-deps: nix-install homebrew-install
 	test -f flake.lock
 	. ./scripts/nix-profile.sh && \
 		if nix --extra-experimental-features 'nix-command flakes' profile list | awk '/^Name:.*workspace-deps/ { found = 1 } END { exit !found }'; then \
 			nix --extra-experimental-features 'nix-command flakes' profile upgrade --no-update-lock-file workspace-deps; \
 		else \
 			nix --extra-experimental-features 'nix-command flakes' profile add --no-update-lock-file "path:$(CURDIR)#workspace-deps"; \
-		fi
-	mise use --global node@22
+		fi && \
+		if ! command -v mise >/dev/null 2>&1; then \
+			echo "setup-deps: mise is not on PATH after installing the Nix profile ($$PATH)" >&2; \
+			exit 1; \
+		fi && \
+		mise use --global node@22 && \
+		mise reshim
 
 apps: ## Install macOS GUI apps via Homebrew cask
-apps: ardia hammerspoon
+apps: homebrew-install ardia hammerspoon
 ifeq ($(UNAME),Darwin)
 	@if ! command -v brew >/dev/null 2>&1; then \
 		echo "apps: Homebrew is required on macOS" >&2; \
@@ -77,7 +86,7 @@ else
 endif
 
 .PHONY: ardia hammerspoon hammerspoon-install hammerspoon-config
-ardia: ## Install the browser when absent; keep an existing installation
+ardia: homebrew-install ## Install the browser when absent; keep an existing installation
 ifeq ($(UNAME),Darwin)
 	@if [ -d /Applications/Ardia.app ] || [ -d "$(HOME)/Applications/Ardia.app" ]; then \
 		echo "Browser already installed; keeping its current version"; \
@@ -90,7 +99,7 @@ endif
 
 hammerspoon: hammerspoon-config ## Install desktop automation and its configuration
 
-hammerspoon-install: ## Install the desktop automation app
+hammerspoon-install: homebrew-install ## Install the desktop automation app
 ifeq ($(UNAME),Darwin)
 	brew install --cask hammerspoon
 else
@@ -226,7 +235,7 @@ kitty: ## Install kitty and config
 kitty: kitty-config
 
 .PHONY: kitty-install
-kitty-install: ## Install the terminal with the platform package manager
+kitty-install: homebrew-install ## Install the terminal with the platform package manager
 ifeq ($(UNAME),Darwin)
 	@if ! command -v brew >/dev/null 2>&1; then \
 		echo "Homebrew is required on macOS" >&2; \
@@ -269,7 +278,7 @@ workspace-bin: ## Install ./bin scripts and workspace shell setup
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc
 
-test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test cmds-hub-test codex-config-test claude-config-test mclaude-test workspace-shell-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
+test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test mclaude-test workspace-shell-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling
@@ -289,6 +298,9 @@ install-agent-clis-test: ## Verify terminal agent CLI installation behavior
 
 install-herdr-core-test: ## Verify herdr-core installation behavior
 	sh ./tests/install-herdr-core-smoke-test.sh
+
+install-homebrew-test: ## Verify Homebrew installation behavior
+	sh ./tests/install-homebrew-smoke-test.sh
 
 cmds-hub-test: ## Run cmds-hub smoke tests
 	sh ./tests/cmds-hub-smoke-test.sh
