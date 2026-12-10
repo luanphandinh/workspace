@@ -23,4 +23,9 @@ for pid in $pids; do
 	cat "$tmp/out-$i"
 	i=$((i + 1))
 done
+# Repeat the failures last, so the end of a long log names them.
+if [ "$status" -ne 0 ]; then
+	printf '\nFailed:\n'
+	grep -h -o 'FAIL .*' "$tmp"/out-* || echo "a Neovim exited with an error before reporting a test failure"
+fi
 exit "$status"

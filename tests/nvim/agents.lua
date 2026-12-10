@@ -1764,7 +1764,8 @@ assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
 local address = vim.b[buf].luanphan_hc_terminal
 assert(address and terminal.running(buf), "hc pane buffer")
-wait("shell prompt", function() return text(buf):find("sh%-[%d.]+%$") ~= nil end)
+-- A prompt is the screen ending in `$`: bash as sh prints `sh-5.2$`, dash (Ubuntu's sh) just `$`.
+wait("shell prompt", function() return text(buf):find("%$%s*$") ~= nil end)
 terminal.send(buf, "printf '\\033]0;hc-title\\007'; echo env=$FROM_NVIM; stty size; for i in $(seq 1 120); do echo row-$i; done\r")
 wait("output", function() return text(buf):find("row%-120") ~= nil end)
 wait("title", function() return vim.b[buf].term_title == "hc-title" end)
@@ -1907,7 +1908,7 @@ end)
 terminal.send(buf, "\27")
 vim.wait(200)
 terminal.send(buf, ":qa!\r")
-assert(vim.wait(10000, function() return text(buf):find("sh%-[%d.]+%$%s*$") ~= nil end, 50), "the shell is not back:\n" .. text(buf):sub(-600))
+assert(vim.wait(10000, function() return text(buf):find("%$%s*$") ~= nil end, 50), "the shell is not back:\n" .. text(buf):sub(-600))
 -- The terminal lives in hc, where any client reads the same output.
 local read = vim.system({ hc, "read", address, "--lines", "200" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
 assert(read.stdout:find("row%-120"), "hc does not have the output: " .. read.stdout)
@@ -1919,7 +1920,7 @@ wait("the long history", function() return text(buf):find("bulk%-2999") ~= nil e
 assert(herdr.new("terminal"))
 local second = vim.api.nvim_get_current_buf()
 assert(second ~= buf and vim.fn.bufwinid(buf) ~= -1, "the second terminal did not open as a tile next to the first")
-wait("the second tile's prompt", function() return text(second):find("sh%-[%d.]+%$") ~= nil end)
+wait("the second tile's prompt", function() return text(second):find("%$%s*$") ~= nil end)
 vim.wait(600)
 local panes = vim.luanphan_agent_hc.buffers
 local attached = { [buf] = panes[buf].job, [second] = panes[second].job }
