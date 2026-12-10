@@ -288,17 +288,27 @@ api.nvim_create_autocmd("BufWinEnter", {
     if api.nvim_win_get_buf(win) ~= buf or vim.bo[buf].buftype ~= "" then return end
     if tile and tile.win == win then return end
     local terminal = vim.fn.bufnr("#")
-    if terminal < 1 or vim.bo[terminal].buftype ~= "terminal" or not panel_for(win) then return end
+    local panel = panel_for(win)
+    if terminal < 1 or vim.bo[terminal].buftype ~= "terminal" or not panel then return end
+    -- Neovim keeps, per buffer, the options of the window it last left and gives them to the next
+    -- window that shows it: the file leaves with the editor's, not the terminal's (no line numbers).
+    -- The terminal gets back the ones it left this window with.
+    editors.apply_appearance(win, main_appearance(panel.anchor, M.source(panel.anchor)))
     vim.schedule(function()
-      if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf or not api.nvim_buf_is_valid(terminal) then return end
-      local view = api.nvim_win_call(win, vim.fn.winsaveview)
-      local panel = panel_for(win)
-      -- Neovim keeps, per buffer, the options of the window it last left and gives them to the next
-      -- window that shows it: the file leaves with the editor's, not the terminal's (no line numbers).
-      local own = editors.appearance(win)
-      if panel then editors.apply_appearance(win, main_appearance(panel.anchor, M.source(panel.anchor))) end
-      api.nvim_win_set_buf(win, terminal)
-      editors.apply_appearance(win, own)
+      if not api.nvim_win_is_valid(win) or not api.nvim_buf_is_valid(buf) then return end
+      local view
+      if api.nvim_win_get_buf(win) == buf then
+        if not api.nvim_buf_is_valid(terminal) then return end
+        view = api.nvim_win_call(win, vim.fn.winsaveview)
+        api.nvim_win_set_buf(win, terminal)
+      elseif #vim.fn.win_findbuf(buf) > 0 then
+        return
+      else
+        -- The panel already took its terminal back.
+        local mark = api.nvim_buf_get_mark(buf, '"')
+        view = { lnum = math.max(mark[1], 1), col = mark[2] }
+      end
+      panel = panel_for(win)
       if panel then show(panel, buf, view) end
     end)
   end,

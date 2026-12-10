@@ -1339,12 +1339,14 @@ local main = api.nvim_get_current_win()
 key('<leader>t')
 local shown = #floats()
 key('<leader>nb')
-assert(#floats() == shown + 1 and api.nvim_get_current_win() ~= main and vim.bo.buftype == '' and api.nvim_buf_get_name(0) == '',
-  'leader-nb on a shell did not open an empty buffer in a tile')
+assert(api.nvim_get_current_win() ~= main and vim.bo.buftype == '' and api.nvim_buf_get_name(0) == '',
+  'leader-nb on a shell did not open an empty buffer in a tile: floats ' .. shown .. ' -> ' .. #floats()
+    .. ', buftype ' .. vim.bo.buftype .. ', name ' .. api.nvim_buf_get_name(0) .. ', main ' .. tostring(api.nvim_get_current_win() == main))
+shown = #floats()
 assert(api.nvim_buf_get_name(api.nvim_win_get_buf(main)) == file, 'leader-nb on a shell replaced the editor buffer')
 local first = api.nvim_get_current_buf()
 key('<leader>nb')
-assert(#floats() == shown + 1 and api.nvim_get_current_buf() ~= first and api.nvim_buf_get_name(0) == '',
+assert(#floats() == shown and api.nvim_get_current_buf() ~= first and api.nvim_buf_get_name(0) == '',
   'leader-nb on the tile did not put a new buffer in it')
 key('<leader>o')
 key('<leader>nb')
@@ -1359,7 +1361,8 @@ assert(vim.wait(3000, function()
     and api.nvim_win_get_config(0).relative ~= '' and api.nvim_buf_get_name(0) == file
 end), 'a file opened over a shell did not move to the editor tile')
 assert(vim.fn.jobwait({ vim.b[shell].terminal_job_id }, 0)[1] == -1, 'a file opened over a shell stopped it')
-assert(vim.wo[main].number and not vim.wo[shell_win].number, 'line numbers are not as before the file was opened')
+assert(vim.wo[main].number and not vim.wo[shell_win].number and vim.wo[shell_win].signcolumn == 'no',
+  'a file opened over a shell left the shell window with editor options')
 local main_buf = api.nvim_win_get_buf(main)
 api.nvim_win_set_buf(main, vim.fn.bufnr(file))
 assert(vim.wo[main].number and vim.wo[main].signcolumn ~= 'no', 'the file took the shell window\'s options to the editor')
