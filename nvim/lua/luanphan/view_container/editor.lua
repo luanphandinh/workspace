@@ -279,6 +279,31 @@ function M.open_current()
   show(panel, api.nvim_win_get_buf(main), api.nvim_win_call(main, vim.fn.winsaveview))
 end
 
+-- A panel's terminals keep their windows: a file that anything opens over one (a picker, :edit, a
+-- jump to a definition) moves to the panel's editor tile, and the terminal comes back.
+api.nvim_create_autocmd("BufWinEnter", {
+  group = events,
+  callback = function(args)
+    local win, buf = api.nvim_get_current_win(), args.buf
+    if api.nvim_win_get_buf(win) ~= buf or vim.bo[buf].buftype ~= "" then return end
+    if tile and tile.win == win then return end
+    local terminal = vim.fn.bufnr("#")
+    if terminal < 1 or vim.bo[terminal].buftype ~= "terminal" or not panel_for(win) then return end
+    vim.schedule(function()
+      if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf or not api.nvim_buf_is_valid(terminal) then return end
+      local view = api.nvim_win_call(win, vim.fn.winsaveview)
+      local panel = panel_for(win)
+      -- Neovim keeps, per buffer, the options of the window it last left and gives them to the next
+      -- window that shows it: the file leaves with the editor's, not the terminal's (no line numbers).
+      local own = editors.appearance(win)
+      if panel then editors.apply_appearance(win, main_appearance(panel.anchor, M.source(panel.anchor))) end
+      api.nvim_win_set_buf(win, terminal)
+      editors.apply_appearance(win, own)
+      if panel then show(panel, buf, view) end
+    end)
+  end,
+})
+
 -- A new empty buffer in the editor tile of the panel the cursor is on. False outside a panel.
 function M.open_new()
   local win = api.nvim_get_current_win()
