@@ -159,7 +159,7 @@ local function test_agent_view_container(repo)
     assert_nonrecursive_map("<leader>na", "n", cursor_buf)
     assert_nonrecursive_map("<leader>nA", "n", cursor_buf)
     assert_nonrecursive_map("<leader>nt", "n", cursor_buf)
-    assert_true(vim.fn.maparg("<leader>fn", "n") == "<Nop>" and vim.fn.maparg("<leader>fN", "n") == "",
+    assert_true(vim.fn.maparg("<leader>fn", "n") == "" and vim.fn.maparg("<leader>fN", "n") == "",
       "old shortcuts are still active in the agent panel")
     assert_true(type(next_map) == "table" and type(next_map.callback) == "function", "agent view mode is missing tab cycling")
     assert_true(type(new_map) == "table" and type(new_map.callback) == "function" and new_map.desc == "New default terminal agent", "agent view mode is missing default-agent creation")
@@ -1335,6 +1335,21 @@ assert(#floats() == 0 and api.nvim_buf_get_name(0) == file, 'leader-o on a shell
 assert(vim.fn.jobwait({ vim.b[lower].terminal_job_id }, 0)[1] == -1, 'leader-o on a shell stopped it')
 key('<leader>o')
 assert(#floats() == 0 and api.nvim_buf_get_name(0) == file, 'leader-o in the editor moved away from it')
+local main = api.nvim_get_current_win()
+key('<leader>t')
+local shown = #floats()
+key('<leader>nb')
+assert(#floats() == shown + 1 and api.nvim_get_current_win() ~= main and vim.bo.buftype == '' and api.nvim_buf_get_name(0) == '',
+  'leader-nb on a shell did not open an empty buffer in a tile')
+assert(api.nvim_buf_get_name(api.nvim_win_get_buf(main)) == file, 'leader-nb on a shell replaced the editor buffer')
+local first = api.nvim_get_current_buf()
+key('<leader>nb')
+assert(#floats() == shown + 1 and api.nvim_get_current_buf() ~= first and api.nvim_buf_get_name(0) == '',
+  'leader-nb on the tile did not put a new buffer in it')
+key('<leader>o')
+key('<leader>nb')
+assert(#floats() == 0 and api.nvim_get_current_win() == main and api.nvim_buf_get_name(0) == '',
+  'leader-nb in the editor did not open an empty buffer there')
 ]=], "\n", { plain = true }))
   local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
   assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))

@@ -279,6 +279,15 @@ function M.open_current()
   show(panel, api.nvim_win_get_buf(main), api.nvim_win_call(main, vim.fn.winsaveview))
 end
 
+-- A new empty buffer in the editor tile of the panel the cursor is on. False outside a panel.
+function M.open_new()
+  local win = api.nvim_get_current_win()
+  local panel = tile and tile.win == win and tile.panel or panel_for(win)
+  if not panel then return false end
+  show(panel, api.nvim_create_buf(true, false), { lnum = 1, col = 0 })
+  return true
+end
+
 function M.bind(buf)
   vim.keymap.set("n", "<leader>ne", M.open_current,
     { buffer = buf, silent = true, nowait = true, desc = "Open editor tile" })

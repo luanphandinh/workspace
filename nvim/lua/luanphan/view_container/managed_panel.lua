@@ -103,8 +103,6 @@ function M.create(owner, opts)
 
   local function bind_actions(bufnr, sidebar)
     if sidebar and opts.toggle then vim.keymap.set("n", opts.hint_open, opts.toggle, { buffer = bufnr }) end
-    -- Keep the editor's New buffer mapping from replacing a panel buffer.
-    vim.keymap.set("n", "<leader>fn", "<Nop>", { buffer = bufnr, silent = true, nowait = true })
   end
 
   local container = views.create(vim.tbl_extend("force", {

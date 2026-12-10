@@ -249,7 +249,11 @@ local function new_buffer()
   vim.cmd("rightbelow vnew")
 end
 
-vim.keymap.set("n", "<leader>fn", new_buffer, { desc = "New buffer" })
+-- On a panel (agents, terminal): the new buffer opens in its editor tile.
+vim.keymap.set("n", "<leader>nb", function()
+  if require("luanphan.view_container.editor").open_new() then return end
+  new_buffer()
+end, { desc = "New buffer" })
 
 local function toggle_file_diff()
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
