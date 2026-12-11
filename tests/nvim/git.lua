@@ -868,6 +868,8 @@ local function test_git_diff_repository_bar_from_workspace_root()
     realpath(vim.api.nvim_buf_get_name(0)) == realpath(first_repo .. "/first-change.txt"),
     "original file did not open"
   )
+  assert_true(vim.wo.foldcolumn == "0" and vim.wo.winbar == "",
+    "original file kept the diff's fold column or title: " .. vim.wo.foldcolumn .. " / " .. vim.wo.winbar)
   assert_true(vim.api.nvim_get_current_tabpage() == source_tab, "original file did not open in the code tab")
   assert_true(not vim.wo.diff, "original file retained Diffview diff mode")
   assert_true(not vim.wo.scrollbind, "original file retained Diffview scroll binding")
