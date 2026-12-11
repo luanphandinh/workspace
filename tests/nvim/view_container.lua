@@ -1373,6 +1373,8 @@ local tile_win = api.nvim_get_current_win()
 vim.cmd.edit(vim.fn.fnameescape(other))
 vim.wait(200)
 assert(api.nvim_get_current_win() == tile_win and api.nvim_buf_get_name(0) == other, 'a file opened on the tile did not replace its file')
+assert(vim.wo[tile_win].number and vim.wo[tile_win].signcolumn == vim.wo[main].signcolumn,
+  'a file new to the tile did not get the editor options')
 -- Leaving Neovim from a shell, refused for an unsaved file, keeps the shell.
 vim.bo.modified = true
 api.nvim_set_current_win(shell_win)

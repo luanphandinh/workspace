@@ -286,7 +286,12 @@ api.nvim_create_autocmd("BufWinEnter", {
   callback = function(args)
     local win, buf = api.nvim_get_current_win(), args.buf
     if api.nvim_win_get_buf(win) ~= buf or vim.bo[buf].buftype ~= "" then return end
-    if tile and tile.win == win then return end
+    if tile and tile.win == win then
+      -- A file new to the tile (a jump to a definition) would take the window's defaults, which
+      -- are a terminal's: no line numbers.
+      editors.apply_appearance(win, tile_appearance(tile.anchor))
+      return
+    end
     local terminal = vim.fn.bufnr("#")
     local panel = panel_for(win)
     if terminal < 1 or vim.bo[terminal].buftype ~= "terminal" or not panel then return end
