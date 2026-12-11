@@ -11,16 +11,9 @@ local function enabled()
     and vim.g.luanphan_terminal_reference_links_enabled ~= 0
 end
 
-local function resolve_path(cwd, value)
-  value = value:gsub("^@", "")
-  local path
-  if value:sub(1, 1) == "~" then
-    path = vim.fn.expand(value)
-  elseif vim.fn.isabsolutepath(value) == 1 then
-    path = value
-  else
-    path = cwd .. "/" .. value
-  end
+local max_child_folders = 10
+
+local function readable(path)
   path = vim.fs.normalize(path)
   if vim.fn.filereadable(path) == 1 then
     return path
@@ -31,6 +24,37 @@ local function resolve_path(cwd, value)
     return trimmed
   end
   return nil
+end
+
+-- A relative path that is not under the working folder may be meant from inside one of its
+-- folders (a repository of the workspace): the first folders by name, one level down, are tried.
+local function in_child_folders(cwd, value)
+  local folders = {}
+  for name, kind in vim.fs.dir(cwd) do
+    if name:sub(1, 1) ~= "." and (kind == "directory" or (kind == "link" and vim.fn.isdirectory(cwd .. "/" .. name) == 1)) then
+      folders[#folders + 1] = name
+    end
+  end
+  table.sort(folders)
+  local found = {}
+  for index = 1, math.min(#folders, max_child_folders) do
+    found[#found + 1] = readable(cwd .. "/" .. folders[index] .. "/" .. value)
+  end
+  return found
+end
+
+-- The file a reference names, and every candidate when several folders hold it.
+local function resolve_path(cwd, value)
+  value = value:gsub("^@", "")
+  if value:sub(1, 1) == "~" then
+    return readable(vim.fn.expand(value))
+  elseif vim.fn.isabsolutepath(value) == 1 then
+    return readable(value)
+  end
+  local path = readable(cwd .. "/" .. value)
+  if path then return path end
+  local found = in_child_folders(cwd, value)
+  return found[1], #found > 1 and found or nil
 end
 
 local function is_web_url(value)
@@ -198,7 +222,7 @@ local function references_in_line(cwd, text)
 
     local raw_path = text:sub(first, last)
     local suffix, line, column = text:sub(last + 1):match(position_pattern)
-    local path = resolve_path(cwd, raw_path)
+    local path, choices = resolve_path(cwd, raw_path)
     local line_number = tonumber(line) or 1
     local column_number = tonumber(column) or 1
     if suffix then
@@ -209,6 +233,7 @@ local function references_in_line(cwd, text)
         first_col = first - 1,
         last_col = last,
         path = path,
+        choices = choices,
         line = line_number,
         column = column_number,
       }
@@ -241,8 +266,8 @@ local function wrapped_path_at(cwd, line_at, row, column, text_width)
         clicked = clicked or (row == next_row and column >= first - 1 and column < last)
         value = value .. fragment
         if clicked then
-          local path = resolve_path(cwd, value)
-          if path then return { path = path, line = tonumber(line) or 1, column = tonumber(col) or 1 } end
+          local path, choices = resolve_path(cwd, value)
+          if path then return { path = path, choices = choices, line = tonumber(line) or 1, column = tonumber(col) or 1 } end
         end
         if suffix or text:sub(last + 1):find("%S") then break end
         previous_text = text
@@ -278,6 +303,7 @@ local function target_at(bufnr, row, column, text_width)
   local function target(reference)
     return {
       path = reference.path,
+      choices = reference.choices,
       line = reference.line,
       column = reference.column,
     }
@@ -321,6 +347,8 @@ local function handle_mouse_click(key)
       vim.api.nvim_set_current_win(mouse.winid)
       if target.url then
         M.open_url(target.url)
+      elseif target.choices then
+        M.pick(target.choices, target.line, target.column)
       else
         M.open(target.path, target.line, target.column)
       end
@@ -396,6 +424,22 @@ function M.open_url(url)
     return false
   end
   return true
+end
+
+-- Several folders hold the file a reference names: the one to open is picked.
+function M.pick(paths, line, column)
+  local source = vim.api.nvim_get_current_win()
+  local cwd = vim.b[vim.api.nvim_win_get_buf(source)].luanphan_terminal_reference_cwd
+  local items = {}
+  for _, path in ipairs(paths) do
+    local label = cwd and path:sub(1, #cwd + 1) == cwd .. "/" and path:sub(#cwd + 2) or path
+    items[#items + 1] = { id = path, label = label, ordinal = label }
+  end
+  local views = require("luanphan.view_container")
+  views.select("Open file", items, function(choice)
+    if vim.api.nvim_win_is_valid(source) then vim.api.nvim_set_current_win(source) end
+    M.open(choice.id, line, column)
+  end, views.compact_picker_opts())
 end
 
 function M.open(path, line, column)

@@ -596,6 +596,42 @@ local function test_terminal_reference_links()
   assert_true(clicked_target and clicked_target.path == second_path, "a file reference that ends a sentence opened the wrong file")
   vim.api.nvim_buf_set_lines(buf, 1, -1, false, {})
 
+  -- A path given from inside one folder of the working folder opens; one that several folders
+  -- hold asks which. Folders past the first ten by name, and deeper ones, are not looked in.
+  write(root .. "/example-repo/internal/only.go", { "package internal" })
+  write(root .. "/example-repo/internal/both.go", { "package internal" })
+  write(root .. "/example-service/internal/both.go", { "package internal" })
+  write(root .. "/example-repo/nested/deep/far.go", { "package deep" })
+  for index = 1, 8 do write(root .. "/m-folder-" .. index .. "/keep.txt", { "" }) end
+  write(root .. "/z-folder/late.go", { "package late" })
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { "see internal/only.go:4 and internal/both.go:9 not deep/far.go or late.go" })
+  local function click_on(text)
+    clicked_target = nil
+    local column = assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1]:find(text, 1, true)) + 2
+    vim.fn.getmousepos = function() return { winid = vim.api.nvim_get_current_win(), line = 2, column = column } end
+    return click_map.callback()
+  end
+  local view_container = require("luanphan.view_container")
+  local original_select, offered = view_container.select, nil
+  view_container.select = function(_, items, choose)
+    offered = vim.tbl_map(function(item) return item.label end, items)
+    choose(items[2])
+  end
+  assert_true(click_on("internal/only.go") == "<Ignore>", "a path inside one folder was not consumed")
+  vim.wait(50, function() return clicked_target ~= nil end)
+  assert_true(clicked_target and clicked_target.path == root .. "/example-repo/internal/only.go" and clicked_target.line == 4
+    and offered == nil, "a path inside one folder did not open at its line")
+  assert_true(click_on("internal/both.go") == "<Ignore>", "a path inside two folders was not consumed")
+  vim.wait(50, function() return clicked_target ~= nil end)
+  assert_true(vim.deep_equal(offered, { "example-repo/internal/both.go", "example-service/internal/both.go" }),
+    "a path inside two folders did not offer both: " .. vim.inspect(offered))
+  assert_true(clicked_target and clicked_target.path == root .. "/example-service/internal/both.go" and clicked_target.line == 9,
+    "the picked file did not open at its line")
+  assert_true(click_on("deep/far.go") ~= "<Ignore>", "a path two folders down was opened")
+  assert_true(click_on("late.go") ~= "<Ignore>", "a folder past the first ten was looked in")
+  view_container.select = original_select
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, {})
+
   clicked_target = nil
   vim.fn.getmousepos = function()
     return {
