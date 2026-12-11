@@ -280,8 +280,13 @@ function M.bind_quit(buf, group, prepare)
       local close = prepare(not typed)
       if not close then return end
       if typed then vim.cmd("let v:event.abort = v:true") end
+      local win = api.nvim_get_current_win()
       vim.schedule(function()
-        if type(vim.v.exiting) ~= "number" then close() end
+        if type(vim.v.exiting) == "number" then return end
+        -- A quit that left the window open did not ask to close this terminal: leaving Neovim
+        -- (:qa, closing the app) that waits for an answer about unsaved files, or was refused.
+        if not typed and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then return end
+        close()
       end)
     end,
   })

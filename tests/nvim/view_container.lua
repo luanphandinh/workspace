@@ -1373,6 +1373,14 @@ local tile_win = api.nvim_get_current_win()
 vim.cmd.edit(vim.fn.fnameescape(other))
 vim.wait(200)
 assert(api.nvim_get_current_win() == tile_win and api.nvim_buf_get_name(0) == other, 'a file opened on the tile did not replace its file')
+-- Leaving Neovim from a shell, refused for an unsaved file, keeps the shell.
+vim.bo.modified = true
+api.nvim_set_current_win(shell_win)
+assert(not pcall(vim.cmd, 'qall'), 'Neovim left with an unsaved file')
+vim.wait(300)
+assert(api.nvim_buf_is_valid(shell) and api.nvim_win_get_buf(shell_win) == shell
+  and vim.fn.jobwait({ vim.b[shell].terminal_job_id }, 0)[1] == -1, 'a refused quit-all closed the shell it was asked from')
+vim.bo[vim.fn.bufnr(other)].modified = false
 ]=], "\n", { plain = true }))
   local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
   assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
