@@ -31,6 +31,8 @@ function M.float_geometry(frame, layout)
   if layout.window_bar_style ~= "vertical" or total < 6 then return centered end
 
   local terminal = math.min(total - 3, math.max(3, math.floor(total * layout.terminal_width_percent / 100)))
+  -- An even width, so that two tiles side by side are equally wide; the spare column goes to the sidebar.
+  if terminal % 2 == 1 and terminal > 3 then terminal = terminal - 1 end
   local remaining = total - terminal
   local sidebar = remaining
   if layout.terminal_width_percent + layout.sidebar_width_percent < 100 - 1e-9 then

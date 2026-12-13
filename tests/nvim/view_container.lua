@@ -460,12 +460,13 @@ local function test_agent_view_container(repo)
           and vim.trim(sidebar_lines[mark[2] + 1]):gsub("^-?%d+%s+", "") == session
       end), "sidebar omitted right-aligned provider icon for " .. session)
     end
-    assert_true(sidebar_config.width == 43, "sidebar did not use the remaining width at 160 columns")
+    -- One column more than its share: the panes take an even width.
+    assert_true(sidebar_config.width == 44, "sidebar did not use the remaining width at 160 columns")
     assert_true(sidebar_config.col + sidebar_config.width + 2 == main_config.col, "agent panes left a gap at 100% combined width")
     assert_true(sidebar_config.zindex == main_config.zindex, "agent panes are on different layers")
     local overlay_width = main_config.col + main_config.width + 2 - sidebar_config.col
     assert_true(overlay_width == 144 and sidebar_config.col == 8, "combined float did not center at 90% width")
-    assert_true(main_config.width == 97, "centering changed the terminal width")
+    assert_true(main_config.width == 96, "centering changed the terminal width")
     wait_until("sidebar renders an idle dot", function()
       return status_icon(main, other_buf) == "·"
     end, 3000)
@@ -1248,10 +1249,69 @@ key('<leader>nt')
 local upper = api.nvim_get_current_buf()
 assert(upper ~= left and #floats() == 3 and not window_bar():find('Window 2', 1, true),
   'new terminal tab did not stay in the current window')
+-- Swapping two tiles side by side moves them, and changes no tile's size or border.
+do
+  local set_config = vim.api.nvim_win_set_config
+  local moved = {}
+  vim.api.nvim_win_set_config = function(win, config)
+    local before = vim.api.nvim_win_get_config(win)
+    set_config(win, config)
+    for name, value in pairs(vim.api.nvim_win_get_config(win)) do
+      if not vim.deep_equal(value, before[name]) then
+        assert(name == 'col', 'swapping two tiles changed a tile\'s ' .. name)
+        moved[win] = true
+      end
+    end
+  end
+  local resized = 0
+  local watch = api.nvim_create_autocmd('WinResized', { callback = function() resized = resized + 1 end })
+  local swapped = api.nvim_get_current_win()
+  local from = config(api.nvim_get_current_buf()).col
+  local ok, err = pcall(key, '<C-S-h>')
+  vim.api.nvim_win_set_config = set_config
+  assert(ok, err)
+  vim.wait(100)
+  api.nvim_del_autocmd(watch)
+  assert(vim.tbl_count(moved) == 2 and config(api.nvim_get_current_buf()).col < from and api.nvim_get_current_win() == swapped,
+    'swapping two tiles did not move both')
+  assert(resized == 0, 'swapping two tiles resized a window')
+  key('<C-S-l>')
+  assert(config(api.nvim_get_current_buf()).col == from, 'swapping back did not return the tile')
+end
 key('<leader>fn')
 local lower = api.nvim_get_current_buf()
 assert(#floats() == 4 and config(left).width == config(upper).width and config(left).row == config(upper).row
   and config(upper).col == config(lower).col and config(upper).row < config(lower).row, 'three panes did not use the fixed split')
+-- Two tiles side by side are equally wide at any screen width: the spare column goes to the sidebar.
+for width = 60, 71 do
+  local body, bar = require('luanphan.view_container.geometry').float_geometry(
+    { relative = 'editor', row = 0, col = 0, width = width, height = 20, border = 'single' },
+    { total_width_percent = 100, window_bar_style = 'vertical', terminal_width_percent = 85, sidebar_width_percent = 15 })
+  assert((body.width + 2) % 2 == 0 and bar.width + 2 + body.width + 2 == width + 2 and body.col == bar.width + 2,
+    'the panel body is not an even width beside its sidebar at ' .. width)
+end
+-- Moving between tiles changes each tile's border once at most, and no tile's place or size.
+do
+  local changes = {}
+  local set_config = vim.api.nvim_win_set_config
+  vim.api.nvim_win_set_config = function(win, config)
+    local before = vim.api.nvim_win_get_config(win)
+    set_config(win, config)
+    local after = vim.api.nvim_win_get_config(win)
+    for name, value in pairs(after) do
+      if not vim.deep_equal(value, before[name]) then
+        assert(name == 'border', 'moving between tiles changed a tile\'s ' .. name)
+        changes[win] = (changes[win] or 0) + 1
+      end
+    end
+  end
+  local ok, err = pcall(key, '<C-k>')
+  vim.api.nvim_win_set_config = set_config
+  assert(ok, err)
+  assert(api.nvim_get_current_buf() == upper, 'Ctrl+K focused the wrong pane')
+  for win, count in pairs(changes) do assert(count == 1, 'a tile\'s border changed ' .. count .. ' times on one move') end
+  key('<C-j>')
+end
 for _, move in ipairs({ { '<C-k>', upper }, { '<C-h>', left }, { '<C-h>', api.nvim_win_get_buf(bar) },
   { '<C-l>', left }, { '<C-l>', upper }, { '<C-j>', lower } }) do
   key(move[1])

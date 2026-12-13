@@ -193,7 +193,14 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 				scratch = vim.api.nvim_create_buf(false, true)
 				vim.api.nvim_win_set_buf(win, scratch)
 			end
-			vim.api.nvim_win_set_config(win, frame)
+			-- A tile already in place is left alone: setting its frame again would also put back the
+			-- plain border, and the focused tile's border would blink on every move between tiles.
+			local now = vim.api.nvim_win_get_config(win)
+			if now.relative ~= frame.relative or now.row ~= frame.row or now.col ~= frame.col or now.width ~= frame.width
+				or now.height ~= frame.height or now.zindex ~= frame.zindex then
+				-- A tile that moves keeps its border: the focused one would blink plain otherwise.
+				vim.api.nvim_win_set_config(win, vim.tbl_extend("force", frame, { border = now.border }))
+			end
 		end
 		vim.w[win].luanphan_view_anchor = anchor
 		vim.w[win].luanphan_view_independent_tile = tab.separate_window or nil
