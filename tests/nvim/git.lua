@@ -783,6 +783,26 @@ local function test_git_diff_previews(worktree)
     "DiffviewFileHistory",
     "DiffviewFileHistory",
   }), "file history mappings dispatched unexpected commands")
+
+  -- A commit's line in the history starts with its title: no file or line counts, no commit id.
+  local log = vim.fn.systemlist({ "git", "-C", worktree, "log", "-1", "--format=%s%n%h" })
+  assert_true(vim.v.shell_error == 0 and #log == 2, "the fixture has no commit")
+  vim.cmd("DiffviewFileHistory")
+  local history_lines = {}
+  wait_until("the commit list", function()
+    local view = require("diffview.lib").get_current_view()
+    local panel = view and view.panel
+    if not panel or not panel.bufid or not vim.api.nvim_buf_is_valid(panel.bufid) then return false end
+    history_lines = vim.api.nvim_buf_get_lines(panel.bufid, 0, -1, false)
+    return vim.iter(history_lines):any(function(line) return line:find(log[1], 1, true) ~= nil end)
+  end, 10000)
+  local signs = require("diffview.config").get_config().signs
+  local commit_line = vim.iter(history_lines):find(function(line) return line:find(log[1], 1, true) ~= nil end)
+  assert_true(vim.startswith(commit_line, signs.fold_closed .. " " .. log[1]) or vim.startswith(commit_line, signs.fold_open .. " " .. log[1]),
+    "a commit's line does not start with its title: " .. commit_line)
+  assert_true(not commit_line:find(log[2], 1, true) and not commit_line:find("%d+ files?"),
+    "a commit's line still shows its id or file count: " .. commit_line)
+  close_diffview()
 end
 
 local function test_git_diff_repository_bar_from_workspace_root()
