@@ -57,6 +57,33 @@ api.nvim_create_autocmd("WinLeave", {
 })
 api.nvim_create_autocmd("DirChangedPre", { group = events, callback = detach })
 
+-- A file takes no panel mappings: it is also the editor's buffer. The tile lends it the panel's
+-- <leader>n keys (new agent, new terminal) only while the cursor is on the tile.
+local lent
+local function take_back_keys()
+  if not lent then return end
+  if api.nvim_buf_is_valid(lent.buf) then
+    for _, key in ipairs(lent.keys) do pcall(vim.keymap.del, "n", key, { buffer = lent.buf }) end
+  end
+  lent = nil
+end
+api.nvim_create_autocmd({ "WinLeave", "BufLeave" }, {
+  group = events,
+  callback = function(args)
+    if lent and lent.buf == args.buf then take_back_keys() end
+  end,
+})
+api.nvim_create_autocmd({ "WinEnter", "BufEnter" }, {
+  group = events,
+  callback = function()
+    take_back_keys()
+    local win = api.nvim_get_current_win()
+    if not tile or tile.win ~= win then return end
+    local buf = api.nvim_win_get_buf(win)
+    if vim.bo[buf].buftype == "" then lent = { buf = buf, keys = tile.panel.container:bind_new_keys(buf) } end
+  end,
+})
+
 function M.remember_source(win)
   if editors.is_editor(win) then
     source = win

@@ -1541,6 +1541,20 @@ assert(api.nvim_win_get_buf(reopened) == main_buf and reopened_view.lnum == save
   and reopened_view.col == saved_view.col and reopened_view.topline == saved_view.topline,
   'reopening agents lost the editor file, cursor, or scroll position')
 api.nvim_set_current_win(reopened)
+-- The panel's <leader>n keys work on the editor tile, and the file keeps none of them elsewhere.
+assert(vim.fn.maparg('<leader>na', 'n', false, true).buffer == 1 and vim.fn.maparg('<leader>nA', 'n', false, true).buffer == 1,
+  'the editor tile has no keys for a new agent')
+press('<leader>nt')
+local tile_shell = api.nvim_get_current_buf()
+assert(tile_shell ~= agent and vim.bo[tile_shell].buftype == 'terminal' and current_editor_tile() == reopened,
+  'leader-nt on the editor tile did not open a terminal tile beside it')
+for _, key in ipairs({ '<leader>nt', '<leader>na', '<leader>nA' }) do
+  assert(vim.tbl_isempty(api.nvim_buf_call(main_buf, function() return vim.fn.maparg(key, 'n', false, true) end)),
+    'the file kept the panel key ' .. key .. ' off the editor tile')
+end
+terminal.stop(tile_shell)
+assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(tile_shell) end), 'the terminal opened from the editor tile did not close')
+api.nvim_set_current_win((assert(current_editor_tile(), 'closing a terminal tile closed the editor tile')))
 vim.cmd.quit()
 vim.wait(30, function() return false end)
 assert(not current_editor_tile(), 'closing the editor tile immediately recreated it')

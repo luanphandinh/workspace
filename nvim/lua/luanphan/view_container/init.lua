@@ -442,6 +442,14 @@ local function bind_new_keys(buf, keys)
 	end
 end
 
+-- Binds the panel's <leader>n keys to a buffer that is not one of its terminals; returns them.
+function Container:bind_new_keys(buf)
+	local keys = vim.tbl_filter(function(key) return vim.startswith(key[1], "<leader>n") end,
+		self.opts.new_keys and self.opts.new_keys(false) or {})
+	bind_new_keys(buf, keys)
+	return vim.tbl_map(function(key) return key[1] end, keys)
+end
+
 function Container:bind_panel_buffer(buf, sidebar)
 	if self.opts.editor then editor.bind(buf) end
 	if self.opts.new_keys then bind_new_keys(buf, self.opts.new_keys(sidebar)) end
