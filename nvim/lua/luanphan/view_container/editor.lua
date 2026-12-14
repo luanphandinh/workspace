@@ -41,9 +41,48 @@ local function restorable_state(key)
   editors_by_context[key] = nil
 end
 
+-- Neovim keeps one jump list per window and has no setter. The tile starts with a copy of the
+-- editor's list (M.open_window); the jumps it adds are replayed in the editor when the cursor
+-- leaves it, so both hold the same list and a workspace switch saves the tile's jumps too.
+local function share_jumps()
+  if not tile or not api.nvim_win_is_valid(tile.win) or not api.nvim_win_is_valid(tile.anchor) then return end
+  local main = M.source(tile.anchor)
+  if not main then return end
+  local jumps, known = vim.fn.getjumplist(tile.win)[1], vim.fn.getjumplist(main)[1]
+  local first = 1
+  while jumps[first] and known[first] and jumps[first].bufnr == known[first].bufnr
+    and jumps[first].lnum == known[first].lnum do
+    first = first + 1
+  end
+  if not jumps[first] then return end
+  local options, ignored = editors.appearance(main), vim.o.eventignore
+  vim.o.eventignore = "all"
+  pcall(api.nvim_win_call, main, function()
+    local buf, view = api.nvim_get_current_buf(), vim.fn.winsaveview()
+    local function visit(target)
+      if not pcall(vim.cmd, "keepjumps keepalt hide buffer " .. target) then return false end
+      -- A buffer brings the options of the window it last left, the tile's, and would keep them
+      -- for this window.
+      editors.apply_appearance(main, options)
+      return true
+    end
+    for index = first, #jumps do
+      local jump = jumps[index]
+      if api.nvim_buf_is_loaded(jump.bufnr) and visit(jump.bufnr) then
+        pcall(api.nvim_win_set_cursor, main, { jump.lnum, jump.col })
+        vim.cmd("normal! m'")
+      end
+    end
+    visit(buf)
+    vim.fn.winrestview(view)
+  end)
+  vim.o.eventignore = ignored
+end
+
 local function detach()
   if not tile then return end
   remember()
+  share_jumps()
   local win = tile.win
   tile = nil
   if api.nvim_win_is_valid(win) then api.nvim_win_close(win, true) end
@@ -52,7 +91,10 @@ end
 api.nvim_create_autocmd("WinLeave", {
   group = events,
   callback = function()
-    if tile and api.nvim_get_current_win() == tile.win then remember() end
+    if tile and api.nvim_get_current_win() == tile.win then
+      remember()
+      share_jumps()
+    end
   end,
 })
 api.nvim_create_autocmd("DirChangedPre", { group = events, callback = detach })
@@ -126,8 +168,17 @@ end
 -- editor, so <C-o> and <C-i> in the tile go on from the editor's jumps.
 function M.open_window(anchor, open)
   local main = M.source(anchor)
-  if main then return api.nvim_win_call(main, open) end
-  local win = open()
+  local win
+  if main then
+    -- :keepjumps, or the new window adds the editor's cursor as one more jump of its own.
+    M.open_pending = function() win = open() end
+    api.nvim_win_call(main, function()
+      vim.cmd("keepjumps lua require('luanphan.view_container.editor').open_pending()")
+    end)
+    M.open_pending = nil
+    return win
+  end
+  win = open()
   api.nvim_win_call(win, vim.cmd.clearjumps)
   return win
 end
@@ -400,6 +451,7 @@ function M.open_in_main()
   local main = M.source(anchor)
   local options = main_appearance(anchor, main)
   remember()
+  share_jumps()
   local state = tile.state
   if main then
     api.nvim_win_set_buf(main, state.buf)

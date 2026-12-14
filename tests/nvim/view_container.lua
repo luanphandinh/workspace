@@ -948,6 +948,40 @@ local function test_agent_view_container(repo)
     assert_true(not vim.wo[tile_window(tile_buffers[1])].winhighlight:find("LuanphanInactiveTile", 1, true),
       "the remaining tile stayed dimmed")
 
+    -- The editor tile keeps its jumps across a workspace switch: they are the editor's jumps.
+    vim.cmd.cd({ args = { other_path } })
+    local away = assert(agents.new("codex", { view_mode = true }))
+    invoke_map("<C-o>")
+    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[1] and realpath(vim.fn.getcwd()) == realpath(repo),
+      "could not return to the first workspace")
+    local jump_file, jump_text = realpath(repo) .. "/jump-history.txt", {}
+    for line = 1, 60 do jump_text[line] = "line " .. line end
+    write(jump_file, jump_text)
+    vim.api.nvim_win_call(editor, function() vim.cmd.edit(vim.fn.fnameescape(jump_file)) end)
+    local editor_tiles = require("luanphan.view_container.editor")
+    assert_true(editor_tiles.open_reference(tile_window(tile_buffers[1]), jump_file, 5, 1), "could not open an editor tile")
+    vim.cmd("normal! 20G")
+    vim.cmd("normal! 40G")
+    vim.api.nvim_set_current_win(tile_window(tile_buffers[1]))
+    invoke_map("<C-i>")
+    assert_true(vim.api.nvim_get_current_buf() == away and realpath(vim.fn.getcwd()) == realpath(other_path),
+      "could not switch to the other workspace")
+    invoke_map("<C-o>")
+    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[1] and realpath(vim.fn.getcwd()) == realpath(repo),
+      "could not switch back to the first workspace")
+    local file_tile = editor_tiles.window(require("luanphan.view_container").group_anchor(tile_window(tile_buffers[1])))
+    assert_true(file_tile and realpath(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(file_tile))) == realpath(jump_file)
+      and vim.api.nvim_win_get_cursor(file_tile)[1] == 40, "the workspace switch lost the editor tile or its place")
+    vim.api.nvim_set_current_win(file_tile)
+    for _, line in ipairs({ 20, 5 }) do
+      vim.api.nvim_feedkeys(vim.keycode("<C-o>"), "xt", false)
+      assert_true(vim.api.nvim_get_current_win() == file_tile and vim.api.nvim_win_get_cursor(file_tile)[1] == line,
+        "the editor tile lost its jumps in a workspace switch: expected line " .. line)
+    end
+    vim.cmd.quit()
+    terminal_io.stop(away)
+    wait_until("the other workspace's session closes", function() return not vim.api.nvim_buf_is_valid(away) end, 3000)
+
 
   end, debug.traceback)
 
