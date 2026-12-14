@@ -141,6 +141,9 @@ for index = 1, 9 do
 end
 map_editor_tile_key("<Tab>", "cycle", 1)
 map_editor_tile_key("<S-Tab>", "cycle", -1)
+-- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
+-- would cycle the tiles instead of jumping forward.
+vim.keymap.set("n", "<C-i>", "<C-i>", { desc = "Jump forward" })
 
 -- |CTRL-W_o| like |:only| but keep nvim-tree / NERDTree sidebar if open
 local only_keep_tree = require("luanphan.win_only_tree").only_keep_tree

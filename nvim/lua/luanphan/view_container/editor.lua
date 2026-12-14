@@ -95,6 +95,16 @@ local function tile_appearance(anchor)
   return options
 end
 
+-- A new float takes the jump list of the window that opens it. The editor tile opens from the
+-- editor, so <C-o> and <C-i> in the tile go on from the editor's jumps.
+function M.open_window(anchor, open)
+  local main = M.source(anchor)
+  if main then return api.nvim_win_call(main, open) end
+  local win = open()
+  api.nvim_win_call(win, vim.cmd.clearjumps)
+  return win
+end
+
 function M.window(anchor)
   if tile and tile.anchor == anchor and tile.win and api.nvim_win_is_valid(tile.win) then return tile.win end
 end
@@ -193,11 +203,7 @@ function M.prepare(container, win, opened)
   end
   if opened or changed then editors.apply_appearance(win, tile_appearance(anchor)) end
   if not opened then return end
-  api.nvim_win_call(win, function()
-    -- New floats inherit the opening window's jump list.
-    vim.cmd.clearjumps()
-    vim.fn.winrestview(state.view)
-  end)
+  api.nvim_win_call(win, function() vim.fn.winrestview(state.view) end)
   api.nvim_create_autocmd("WinClosed", {
     group = events, pattern = tostring(win), once = true,
     callback = function()

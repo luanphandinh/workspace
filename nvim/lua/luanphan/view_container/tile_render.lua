@@ -186,7 +186,8 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 		local opened = not win or not vim.api.nvim_win_is_valid(win)
 		local frame = layout[index]
 		if opened then
-			win = require("luanphan.view_container.terminal").open_window(tab.bufnr, false, frame)
+			local function open() return require("luanphan.view_container.terminal").open_window(tab.bufnr, false, frame) end
+			win = tab.separate_window and require("luanphan.view_container.editor").open_window(anchor, open) or open()
 		else
 			if is_anchor and anchor_buf ~= old_anchor_buf and vim.bo[old_anchor_buf].buftype == "terminal"
 				and (vim.api.nvim_win_get_width(win) ~= frame.width or vim.api.nvim_win_get_height(win) ~= frame.height) then

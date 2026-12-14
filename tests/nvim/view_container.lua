@@ -788,6 +788,31 @@ local function test_agent_view_container(repo)
     local incremental = sidebar_lines()
     bar:redraw()
     assert_true(vim.deep_equal(sidebar_lines(), incremental), "tile focus left stale sidebar history numbers")
+    -- The jump history holds workspaces: only a workspace's last active tile carries its number.
+    local function jump_numbers()
+      local numbers = {}
+      for index, line in ipairs(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(bar.win), 0, -1, false)) do
+        local row = bar.rows[index]
+        local number = row and row.item and vim.trim(line:sub(1, row.prefix_width)) or ""
+        if number ~= "" then numbers[row.item.bufnr] = tonumber(number) end
+      end
+      return numbers
+    end
+    assert_true(vim.deep_equal(jump_numbers(), { [tile_buffers[2]] = 0 }),
+      "the tiles of one workspace each took a place in the jump history")
+    vim.cmd.cd({ args = { other_path } })
+    local elsewhere = assert(agents.new("codex", { view_mode = true }))
+    assert_true(vim.deep_equal(jump_numbers(), { [tile_buffers[2]] = -1, [elsewhere] = 0 }),
+      "the previous workspace's jump number is not on its last active tile")
+    invoke_map("<C-o>")
+    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2] and realpath(vim.fn.getcwd()) == realpath(repo),
+      "Ctrl+o did not return to the last active tile of the previous workspace")
+    assert_true(vim.deep_equal(jump_numbers(), { [tile_buffers[2]] = 0, [elsewhere] = 1 }),
+      "the jump numbers did not follow the jump")
+    invoke_map("<C-o>")
+    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], "Ctrl+o moved between the tiles of one workspace")
+    terminal_io.stop(elsewhere)
+    wait_until("the other workspace's session closes", function() return not vim.api.nvim_buf_is_valid(elsewhere) end, 3000)
     invoke_map("<C-h>")
     for _, move in ipairs({ { "l", 2 }, { "j", 3 }, { "l", 4 }, { "k", 2 }, { "h", 1 } }) do
       local key, index = "<C-" .. move[1] .. ">", move[2]

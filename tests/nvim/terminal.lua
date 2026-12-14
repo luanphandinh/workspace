@@ -340,7 +340,8 @@ wait(function() return active() == first end, "tile navigation")
 key("<leader>nw")
 wait(function() return active() and active() ~= first and active() ~= second end, "native window")
 local third = active()
-for _, jump in ipairs({ { "<C-o>", first }, { "<C-o>", second }, { "<C-i>", first }, { "<C-i>", third } }) do
+-- The history holds windows, not panes: the second <C-o> has no older window to go to.
+for _, jump in ipairs({ { "<C-o>", first }, { "<C-o>", first }, { "<C-i>", third } }) do
   vim.fn.maparg(jump[1], "n", false, true).callback()
   wait(function() return active() == jump[2] end, "tmux pane jump history")
 end

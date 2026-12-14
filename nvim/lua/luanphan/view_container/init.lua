@@ -394,7 +394,7 @@ function Container:focus_tile(context, tab, focus)
 	self:select_tab(context, tab)
 	if focus and vim.api.nvim_get_current_win() ~= win then vim.api.nvim_set_current_win(win) end
 	local bar = self.opts.bar()
-	bar.history.record(tab.bufnr)
+	bar:record(tab.bufnr)
 	bar:follow(tab.bufnr, true)
 	return win
 end
@@ -402,7 +402,7 @@ end
 function Container:present_tile(context, tab, win)
 	if self:visible_window(context, tab.bufnr) == win then return self:focus_tile(context, tab, false) end
 	self:select_tab(context, tab)
-	self.opts.bar().history.record(tab.bufnr)
+	self.opts.bar():record(tab.bufnr)
 	-- The tab may not be in the window yet: the layout sizes the window before the tab enters.
 	return self:relayout(win, context, tab)
 end
@@ -491,7 +491,7 @@ function Container:reflow(anchor, context, layout, active, opts)
 		local focus = opts.focus or (opts.restore_focus and M.group_anchor(vim.api.nvim_get_current_win()) ~= anchor)
 		local win = focus and self:visible_window(context, active.bufnr)
 		if win and vim.api.nvim_get_current_win() ~= win then vim.api.nvim_set_current_win(win) end
-		if opts.record then bar.history.record(active.bufnr) end
+		if opts.record then bar:record(active.bufnr) end
 	end
 	self:refresh_tile_highlights()
 	bar:redraw(vim.api.nvim_get_current_win() == bar.win)

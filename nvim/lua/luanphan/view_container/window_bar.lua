@@ -142,16 +142,42 @@ function Bar:select(row, view_mode)
   if item then return self.opts.activate(item, view_mode) end
 end
 
-function Bar:jump(direction, count, keep_focus)
-  local rows = {}
-  for _, group in ipairs(self.cached_groups or self:groups()) do
-    for _, item in ipairs(group.items) do
-      if item.bufnr then rows[item.bufnr] = { item = item } end
+-- The session a workspace comes back to: its last active one.
+local function live_item(group)
+  if group.active and group.active.bufnr then return group.active end
+  return vim.iter(group.items):find(function(item) return item.bufnr end)
+end
+
+-- The history holds workspaces, not sessions: moving between a workspace's tiles adds nothing.
+function Bar:record(buf)
+  local groups = self.cached_groups or self:groups()
+  self.cached_groups = groups
+  for _, group in ipairs(groups) do
+    if vim.iter(group.items):any(function(item) return item.bufnr == buf end) then
+      return self.history.record(group.id)
     end
   end
+end
+
+-- A workspace's place in the history, shown on its last active session.
+function Bar:history_offsets(groups, active)
+  local live = {}
+  for _, group in ipairs(groups) do
+    local focused = active and vim.iter(group.items):find(function(item) return item.bufnr == active end)
+    if focused then group.active = focused end
+    live[group.id] = live_item(group)
+  end
+  local offsets = {}
+  for id, offset in pairs(self.history.offsets(live)) do offsets[live[id].bufnr] = offset end
+  return offsets
+end
+
+function Bar:jump(direction, count, keep_focus)
+  local live = {}
+  for _, group in ipairs(self.cached_groups or self:groups()) do live[group.id] = live_item(group) end
   local win = keep_focus and self.win
-  return self.history.jump(direction, count, function(buf) return rows[buf] ~= nil end, function(buf)
-    local focused = self:select(rows[buf], true)
+  return self.history.jump(direction, count, function(id) return live[id] ~= nil end, function(id)
+    local focused = self:select({ item = live[id] }, true)
     if focused and valid(win) then api.nvim_set_current_win(win) end
     return focused
   end)
@@ -203,10 +229,10 @@ function Bar:refresh(keep_cursor, groups)
     self:animate()
     return
   end
+  local offsets = self:history_offsets(groups, active)
   active = self:sidebar_active(active)
-  local live = live_items(groups)
-  self.live_items = live
-  local selected = sidebar.render(self, groups, active, self.history.offsets(live))
+  self.live_items = live_items(groups)
+  local selected = sidebar.render(self, groups, active, offsets)
   if selected and (not keep_cursor or api.nvim_get_current_win() ~= self.win) then
     api.nvim_win_set_cursor(self.win, { selected, 0 })
   end
@@ -233,8 +259,11 @@ function Bar:follow(buf, refresh_history)
     if not row then return end
     local keep_cursor = api.nvim_get_current_win() == self.win
     if refresh_history then
-      if not sidebar.update_history(self, self.history.offsets(self.live_items)) then return self:redraw(keep_cursor) end
-      buf = self:sidebar_active(self:active())
+      local active = self:active()
+      if not sidebar.update_history(self, self:history_offsets(self.cached_groups, active)) then
+        return self:redraw(keep_cursor)
+      end
+      buf = self:sidebar_active(active)
       row = self.rows[self.rows_by_buffer[buf]]
       if not row then return self:redraw(keep_cursor) end
       local item = self.live_items[buf]
@@ -361,7 +390,7 @@ end
 
 function Bar:pick_window()
   local groups, active = self.cached_groups or self:groups(), self:active()
-  local recency = self.history.offsets(live_items(groups))
+  local recency = self:history_offsets(groups)
   local choices, current = {}, nil
   for index, group in ipairs(groups) do
     local rank, focused = -math.huge, false

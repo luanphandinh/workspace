@@ -1464,12 +1464,22 @@ assert(vim.wait(3000, function()
   return vim.tbl_contains(api.nvim_buf_get_lines(agent, 0, -1, false), 'CTRL_L_PROBE_KEPT')
 end), 'Ctrl+L reached the agent in terminal input mode')
 vim.cmd("normal! m'")
+api.nvim_win_call(main_win, function()
+  vim.cmd("normal! 4Gm'")
+  api.nvim_win_set_cursor(0, { 2, 1 })
+end)
 press('<leader>ne')
 local editor = api.nvim_get_current_win()
 assert(editor ~= main_win and api.nvim_get_current_buf() == main_buf, 'editor tile did not share the main buffer')
+-- The tile goes on from the editor's jump list, not from the agent terminal's.
 api.nvim_feedkeys(vim.keycode('<C-o>'), 'xt', false)
-assert(api.nvim_get_current_win() == editor and api.nvim_get_current_buf() == main_buf,
-  'Ctrl+O followed an inherited jump out of the editor buffer')
+assert(api.nvim_get_current_win() == editor and api.nvim_get_current_buf() == main_buf
+  and api.nvim_win_get_cursor(editor)[1] == 4, 'Ctrl+O in the editor tile did not follow the editor jump list')
+-- The key as a GUI sends it: Ctrl+I, apart from Tab, which cycles the tiles.
+api.nvim_feedkeys(api.nvim_eval([["\<*C-i>"]]), 'xt', false)
+assert(api.nvim_get_current_win() == editor and vim.deep_equal(api.nvim_win_get_cursor(editor), { 2, 1 }),
+  'Ctrl+I in the editor tile did not return from the editor jump')
+assert(vim.deep_equal(api.nvim_win_get_cursor(main_win), { 2, 1 }), 'a jump in the editor tile moved the editor')
 vim.cmd('normal! G')
 api.nvim_feedkeys(vim.keycode('<C-o>'), 'xt', false)
 assert(vim.wo[editor].number and vim.deep_equal(api.nvim_win_get_cursor(editor), { 2, 1 }), 'editor tile lost source options or position')
