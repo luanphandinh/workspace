@@ -361,31 +361,43 @@ local function goto_file_edit()
   restore_window_options(target_win, window_options)
 end
 
+-- Every key a buffer gets inside a diff; the same list takes them off again.
+local diffview_keys = {
+  { "<leader>e", "<cmd>DiffviewFocusFiles<cr>", desc = "Focus Diffview files" },
+  { "<leader>o", goto_file_edit, desc = "Jump to original file" },
+  { "<leader>gc", commit_diffview, desc = "Commit staged changes" },
+  { "<leader>gp", push_diffview, desc = "Push origin HEAD" },
+  { "[r", function() switch_workspace_diff(nil, -1, false, true) end, desc = "Previous diff repository" },
+  { "]r", function() switch_workspace_diff(nil, 1, false, true) end, desc = "Next diff repository" },
+  {
+    "<LeftMouse>",
+    function() return handle_workspace_diff_mouse and handle_workspace_diff_mouse(nil) or "<LeftMouse>" end,
+    expr = true,
+    desc = "Select diff repository",
+  },
+}
+
+-- A diff shows the real file buffer: its keys must not follow the file to a window outside the diff.
+local function clear_diffview_keymaps(buf)
+  if not vim.b[buf].luanphan_diffview_keys then return end
+  for _, key in ipairs(diffview_keys) do pcall(vim.keymap.del, "n", key[1], { buffer = buf }) end
+  vim.b[buf].luanphan_diffview_keys = nil
+end
+
 local function set_diffview_keymaps(buf)
-  vim.keymap.set("n", "<leader>e", "<cmd>DiffviewFocusFiles<cr>", {
-    buffer = buf,
-    desc = "Focus Diffview files",
-  })
-  vim.keymap.set("n", "<leader>o", goto_file_edit, { buffer = buf, desc = "Jump to original file" })
-  vim.keymap.set("n", "<leader>gc", commit_diffview, { buffer = buf, desc = "Commit staged changes" })
-  vim.keymap.set("n", "<leader>gp", push_diffview, { buffer = buf, desc = "Push origin HEAD" })
-  vim.keymap.set("n", "[r", function()
-    switch_workspace_diff(nil, -1, false, true)
-  end, { buffer = buf, desc = "Previous diff repository" })
-  vim.keymap.set("n", "]r", function()
-    switch_workspace_diff(nil, 1, false, true)
-  end, { buffer = buf, desc = "Next diff repository" })
-  vim.keymap.set("n", "<LeftMouse>", function()
-    if handle_workspace_diff_mouse then
-      return handle_workspace_diff_mouse(nil)
-    end
-    return "<LeftMouse>"
-  end, { buffer = buf, expr = true, desc = "Select diff repository" })
+  vim.b[buf].luanphan_diffview_keys = true
+  for _, key in ipairs(diffview_keys) do
+    vim.keymap.set("n", key[1], key[2], { buffer = buf, expr = key.expr, desc = key.desc })
+  end
 end
 
 local function set_diffview_window_keymaps(win)
   local buf = vim.api.nvim_win_get_buf(win)
-  if vim.bo[buf].buftype == "terminal" or vim.w[win].luanphan_view_companion_anchor then return end
+  if vim.bo[buf].buftype == "terminal" then return end
+  -- A panel over the diff is not part of it.
+  if vim.w[win].luanphan_view_anchor or vim.w[win].luanphan_view_companion_anchor then
+    return clear_diffview_keymaps(buf)
+  end
   set_diffview_keymaps(buf)
 end
 
@@ -1325,8 +1337,15 @@ return {
           if bufname:match("diffview://") then
             vim.keymap.set("n", "q", close_diffview_context, { buffer = true, silent = true })
           end
+        end,
+      })
+      -- WinEnter too: moving between two windows on the same file fires no BufEnter.
+      vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+        callback = function()
           if current_tab_has_diffview() then
             set_diffview_window_keymaps(vim.api.nvim_get_current_win())
+          else
+            clear_diffview_keymaps(vim.api.nvim_get_current_buf())
           end
         end,
       })

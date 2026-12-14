@@ -739,6 +739,25 @@ local function test_git_diff_previews(worktree)
   assert_true(ok, tostring(err))
 
   focus_file_window_inside_diffview_tab(worktree .. "/main.go")
+  local diff_tab, diff_file = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_buf()
+  local function own_key(lhs) return vim.fn.maparg(lhs, "n", false, true).buffer == 1 end
+  assert_true(own_key("<leader>o") and own_key("<leader>e"), "the diff's file has no diff keys")
+  for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+    if tab ~= diff_tab then vim.api.nvim_set_current_tabpage(tab) break end
+  end
+  assert_true(vim.api.nvim_get_current_tabpage() ~= diff_tab, "no tab outside the diff")
+  vim.cmd("buffer " .. diff_file)
+  for _, lhs in ipairs({ "<leader>o", "<leader>e", "<leader>gc", "<leader>gp", "[r", "]r" }) do
+    assert_true(not own_key(lhs), lhs .. " of the diff followed the file out of the diff")
+  end
+  vim.v.errmsg = ""
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>o", true, false, true), "mx", false)
+  assert_true(vim.v.errmsg == "", "<leader>o failed outside the diff: " .. vim.v.errmsg)
+  assert_true(vim.api.nvim_get_current_tabpage() ~= diff_tab, "<leader>o outside the diff went to the diff")
+  -- Same file on both sides: the tab switch fires no BufEnter.
+  vim.api.nvim_set_current_tabpage(diff_tab)
+  assert_true(vim.api.nvim_get_current_buf() == diff_file and own_key("<leader>o"),
+    "the diff's file lost its keys when the diff came back")
   invoke_map("<leader>gd")
   wait_until("diffview closes from file window", function()
     return not has_visible_diffview()
