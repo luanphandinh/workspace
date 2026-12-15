@@ -1025,11 +1025,17 @@ local function test_agent_keys_invoke_cli_commands()
   write(log, {})
 
   for _, item in ipairs(agent_cli_commands) do
-    write_executable(shim_dir .. "/" .. item.command, {
+    local picker = item.command ~= "cursor-agent" and {} or {
+      -- Draws the header of Cursor's chat picker, then records the first key it receives.
+      "printf 'All chats * This workspace\\n'",
+      "stty raw -echo",
+      "key=$(dd bs=3 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')",
+      "printf 'cursor-agent-key|%s\\n' \"$key\" >> \"$NVIM_AGENT_SMOKE_LOG\"",
+    }
+    write_executable(shim_dir .. "/" .. item.command, vim.list_extend({
       "#!/bin/sh",
       "printf '%s|%s|%s\\n' \"$(basename \"$0\")\" \"$PWD\" \"$*\" >> \"$NVIM_AGENT_SMOKE_LOG\"",
-      "sleep 30",
-    })
+    }, vim.list_extend(picker, { "sleep 30" })))
   end
 
   local old_path = vim.env.PATH
@@ -1070,6 +1076,11 @@ local function test_agent_keys_invoke_cli_commands()
         return log_has_prefix(log, item.command .. "|")
       end, 3000)
       assert_agent_float(vim.api.nvim_get_current_win(), item.command .. " terminal")
+      if item.command == "cursor-agent" then
+        wait_until("Cursor picker switched to this workspace", function()
+          return log_has_prefix(log, "cursor-agent-key|1b5b43")
+        end, 3000)
+      end
       close_agent_terminals()
     end
     assert_true(plugin_loaded("luanphan-codex-agent"), "shared agent mapping did not lazy-load")
@@ -1082,11 +1093,11 @@ local function test_agent_keys_invoke_cli_commands()
     local plugin_args = "--plugin-dir " .. vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/cursor"
     for _, line in ipairs(read_log(log)) do
       local command, _, args = line:match("^([^|]+)|([^|]*)|(.*)$")
-      if command == "cursor-agent" and args == plugin_args then
+      if command == "cursor-agent" and args == plugin_args .. " --resume" then
         cursor_regular = true
       end
     end
-    assert_true(cursor_regular, "Cursor agent did not start the regular native TUI")
+    assert_true(cursor_regular, "Cursor agent did not open its chat picker")
   end, debug.traceback)
 
   vim.env.PATH = old_path

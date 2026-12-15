@@ -86,6 +86,7 @@ function M.create(profile)
       return false
     end
     register_terminal(buf, cwd, true)
+    if profile.on_launch then profile.on_launch(buf, command) end
     return true
   end
 
