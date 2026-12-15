@@ -13,7 +13,7 @@ local M = vim.tbl_extend("force", window, {
 	select = picker.select, compact_picker_opts = picker.compact_opts, layout = geometry.layout,
 })
 local Container = { reserve = tabs.reserve, render = tabs.render,
-	refresh_tile_highlights = tiles.refresh_tile_highlights }
+	refresh_tile_highlights = tiles.refresh_tile_highlights, reset_tile_sizes = tiles.reset_tile_sizes }
 Container.__index = Container
 local watched_layouts = setmetatable({}, { __mode = "k" })
 local resize_timer
@@ -585,6 +585,8 @@ function Container:bind_tile_moves(bufnr, context)
 		vim.keymap.set("n", "<C-S-" .. direction .. ">", function() self:move_tile(direction, context) end,
 			{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
 	end
+	vim.keymap.set("n", "<leader>=", function() self:reset_tile_sizes() end,
+		{ buffer = bufnr, silent = true, desc = "Make tiles equal size" })
 end
 
 function Container:cycle(context, step)

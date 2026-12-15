@@ -239,6 +239,13 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	return panes
 end
 
+-- The tiles on screen go back to the even split.
+function M.reset_tile_sizes(self)
+	if not self.tile_anchor or not self.tile_shares or not self.tile_shares[self.tile_share_key] then return end
+	self.tile_shares[self.tile_share_key] = nil
+	self:relayout()
+end
+
 -- Dragging the line between two tiles with the mouse moves it. The line is the two border
 -- columns (or rows) where a tile meets the ones after it.
 local drag
