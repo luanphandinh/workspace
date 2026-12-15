@@ -134,6 +134,27 @@ assert(vim.deep_equal(full.border[1], { "┏", "DiagnosticOk" }), "single pane l
 local bar_win = vim.w[pane_window(first)].luanphan_window_bar
 local sidebar = api.nvim_win_get_config(bar_win)
 assert(sidebar.col == 16 and sidebar.width + 2 == 32, "tmux sidebar did not resize and center with the terminal")
+-- A shell's command marks show in the sidebar: a spinner while it runs, a cross when it failed.
+local status_ns = api.nvim_create_namespace("LuanphanWindowBarStatus")
+local function status_icon()
+  local buf = api.nvim_win_get_buf(pane_window(first))
+  local mark = api.nvim_buf_get_extmark_by_id(api.nvim_win_get_buf(bar_win), status_ns, buf, { details = true })
+  return mark[3] and mark[3].virt_text[1][1]
+end
+assert(status_icon() == nil, "a shell that ran no marked command has a status")
+assert(terminal.send(api.nvim_win_get_buf(first_win), "printf '\\033]133;C\\007'; sleep 2; printf '\\033]133;D;2\\007'\r"))
+local frame
+wait(function()
+  frame = status_icon()
+  return frame and vim.fn.char2nr(frame) >= 0x2800 and vim.fn.char2nr(frame) <= 0x28ff
+end, "a running command's spinner in the tmux sidebar")
+wait(function()
+  local next_frame = status_icon()
+  return next_frame and next_frame ~= frame and vim.fn.char2nr(next_frame) >= 0x2800 and vim.fn.char2nr(next_frame) <= 0x28ff
+end, "the spinner in the tmux sidebar turning")
+wait(function() return status_icon() == "✗" end, "a failed command's cross in the tmux sidebar")
+assert(terminal.send(api.nvim_win_get_buf(first_win), "printf '\\033]133;C\\007\\033]133;D;0\\007'\r"))
+wait(function() return status_icon() == "✓" end, "a finished command's checkmark in the tmux sidebar")
 local shell_pid = tmux("display-message", "-p", "-t", first, "#{pane_pid}")
 local first_buf = api.nvim_get_current_buf()
 local single_input_border
@@ -1328,6 +1349,15 @@ local function test_terminal_view_container(repo)
     assert_true(window_labels():find("[Window 1]", 1, true), "first integrated window is missing")
     assert_true(bar_frame.height == 1 and body_frame.row == bar_frame.row + 1,
       "integrated window bar leaves an empty row above its tabs")
+    -- A shell's command marks show beside the window's name: a cross when the command failed.
+    H.terminal_io.send(first_buf, "printf '\\033]133;C\\007\\033]133;D;2\\007'\r")
+    wait_until("a failed command's cross in the integrated window bar", function()
+      return window_labels():find("Window 1 ✗", 1, true) ~= nil
+    end, 3000)
+    H.terminal_io.send(first_buf, "printf '\\033]133;C\\007\\033]133;D;0\\007'\r")
+    wait_until("a finished command's checkmark in the integrated window bar", function()
+      return window_labels():find("Window 1 ✓", 1, true) ~= nil
+    end, 3000)
 
     H.load_agent_plugins()
     local agents = require("luanphan.agents.main")

@@ -5,6 +5,7 @@ local pty = require("luanphan.view_container.tmux.pane")
 local connection = require("luanphan.view_container.tmux.connection")
 local pane_order = require("luanphan.view_container.pane_order")
 local terminal_pane = require("luanphan.view_container.terminal")
+local pane_status = require("luanphan.view_container.pane_status")
 local model = require("luanphan.view_container.tmux.windows")
 local views = require("luanphan.view_container")
 local editor = require("luanphan.view_container.editor")
@@ -233,6 +234,9 @@ function M.create(opts)
     vim.b[buf].luanphan_floating_terminal = true
     vim.b[buf].luanphan_tmux_pane = pane.id
     pane.bufnr, pane.repaint, pane.process = buf, repaint, process
+    -- Output that arrives while a repaint is on its way is dropped, the repaint has it. Its
+    -- requests (a shell's command marks, a title) are not in a repaint, so they are passed on.
+    pane.replay_osc = true
     terminal_pane.set_reference_cwd(buf, pane.cwd)
     tiles:bind_terminal(buf)
     terminal_pane.bind_quit(buf, events, function() return prepare_quit(pane) end)
@@ -283,6 +287,7 @@ function M.create(opts)
 
   bar = tiles:create_bar({
     title = function() return session and ("Tmux · " .. session.title) or "Tmux Windows" end,
+    status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
     cycle_session = cycle_session,
     groups = function() return windows end,
     load_order = function() if session then return tmux:load_window_order(session.id) end end,
@@ -517,6 +522,10 @@ function M.create(opts)
         and tiles:is_tile(win)
     end,
   })
+  pane_status.watch_commands(events, function(buf)
+    local pane = panes[vim.b[buf].luanphan_tmux_pane]
+    return pane ~= nil and pane.bufnr == buf
+  end, function() bar:status_changed() end)
   api.nvim_create_autocmd("DirChangedPre", { group = events, callback = function() panel.hide() end })
   api.nvim_create_autocmd("User", {
     group = events, pattern = "LuanphanWorktreeSwitchPre", callback = function() panel.hide() end,

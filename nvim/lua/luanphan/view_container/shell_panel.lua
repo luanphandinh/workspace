@@ -2,6 +2,7 @@ local M = {}
 local api = vim.api
 local views = require("luanphan.view_container")
 local terminal_pane = require("luanphan.view_container.terminal")
+local pane_status = require("luanphan.view_container.pane_status")
 local settings = require("luanphan.global_settings")
 
 function M.create(opts)
@@ -278,6 +279,7 @@ function M.create(opts)
   function create_bar(owner)
     return inner:create_bar({
       title = "Windows",
+      status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
       groups = function()
         local groups = {}
         for _, group in ipairs(owner.windows) do
@@ -334,6 +336,15 @@ function M.create(opts)
       end, 30)
     end,
   })
+  pane_status.watch_commands(events, function(buf)
+    for _, owner in pairs(scopes) do
+      for _, group in ipairs(owner.windows) do
+        for _, pane in ipairs(group.panes) do
+          if pane.bufnr == buf then return true end
+        end
+      end
+    end
+  end, function() if bar then bar:status_changed() end end)
   api.nvim_create_autocmd("TermRequest", {
     group = events,
     callback = function(ev)

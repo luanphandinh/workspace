@@ -37,6 +37,22 @@ function M.from_shell(sequence)
   if mark == "D" then return (code == "" or code == "0") and "done" or "error" end
 end
 
+-- For a panel whose panes are plain shells: keeps each pane's status to its shell's word on its
+-- commands. owns(buf) says whether a terminal is one of the panel's panes; changed() runs when
+-- one of them has a new status.
+function M.watch_commands(group, owns, changed)
+  vim.api.nvim_create_autocmd("TermRequest", {
+    group = group,
+    callback = function(ev)
+      local status = M.from_shell(ev.data and ev.data.sequence or "")
+      if not status or not owns(ev.buf) then return end
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(ev.buf) and M.update(ev.buf, status) then changed() end
+      end)
+    end,
+  })
+end
+
 -- Window bar status callback: glyph, highlight, and whether the glyph is animated.
 function M.glyph(bufnr, frame)
   local current = M.current(bufnr)
