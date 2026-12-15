@@ -3,6 +3,7 @@
 -- handles titles, modes, mouse and scrollback itself, as with tmux control mode. Other hc clients
 -- (the herdr app) can attach to the same terminals. Pane metadata lives in an hc label.
 local api, uv = vim.api, vim.uv
+local drawn_cursor = require("luanphan.view_container.drawn_cursor")
 
 local M = {}
 
@@ -240,6 +241,7 @@ function M.create(opts)
   end
 
   local connect, refresh
+  local paints_cursor
 
   -- The attach ended on its own: the program exited (the terminal is gone with --rm), or this
   -- client was detached. A detached pane is dropped here; the next restore adopts it again.
@@ -264,9 +266,10 @@ function M.create(opts)
     return alt
   end
 
-  -- Feeds attach output to the terminal.
+  -- Feeds attach output to the terminal. A program that paints its own cursor gets the
+  -- terminal's real one put on it (see drawn_cursor.lua).
   local function show_output(pane, job, chunk)
-    pcall(api.nvim_chan_send, pane.term, chunk)
+    drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
     local alt = ends_on_alt_screen(chunk)
     if alt ~= nil then
       -- The attach's first screen is whole; a later return to the main screen after an
@@ -323,6 +326,8 @@ function M.create(opts)
       held.timer:close()
       return false
     end
+    -- The attach writes the whole screen and the cursor's place again.
+    pane.drawn = drawn_cursor.new(pane.drawn)
     pane.job, pane.width, pane.height = job, width, height
     return true
   end
@@ -585,6 +590,11 @@ function M.create(opts)
     watch_status()
   end
 
+  -- test(kind) tells whether that kind of program hides the cursor and paints its own.
+  function backend.paints_cursor(test)
+    paints_cursor = test
+  end
+
   -- Whether hc has a status for the pane, so nothing else should guess one.
   function backend.reports_status(buf)
     local pane = state.buffers[buf]
@@ -602,7 +612,8 @@ function M.create(opts)
     record.term = api.nvim_open_term(buf, {
       force_crlf = false,
       on_input = function(_, _, _, data)
-        if record.job then pcall(vim.fn.chansend, record.job, data) end
+        if record.drawn then data = drawn_cursor.take_answers(record.drawn, data) end
+        if record.job and data ~= "" then pcall(vim.fn.chansend, record.job, data) end
       end,
     })
     pcall(api.nvim_chan_send, record.term, "\0277")

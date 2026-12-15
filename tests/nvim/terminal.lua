@@ -983,6 +983,60 @@ local function test_tmux_frame_restores_scroll_region()
   assert_true(ok, tostring(err))
 end
 
+-- A program that hides the terminal's cursor and paints one cell in reverse video as its own gets
+-- the terminal's real cursor on that cell, in a real Neovim terminal. Finding the cell takes
+-- asking the terminal where its cursor is: those answers never reach the program, not even
+-- joined to an answer that is the program's (which is how they come after a colour query).
+local function test_drawn_cursor_follows_painted_cell()
+  local drawn = require("luanphan.view_container.drawn_cursor")
+  local api = vim.api
+  local buf = api.nvim_create_buf(false, true)
+  local state, to_program = drawn.new(), {}
+  local term = api.nvim_open_term(buf, {
+    on_input = function(_, _, _, data)
+      data = drawn.take_answers(state, data)
+      if data ~= "" then to_program[#to_program + 1] = data end
+    end,
+  })
+  -- Where the terminal's cursor is: asked as a program would, so the answer comes back to it.
+  local function cursor()
+    vim.wait(60)
+    to_program = {}
+    api.nvim_chan_send(term, "\27[6n")
+    vim.wait(1000, function() return #to_program > 0 end, 5)
+    return (table.concat(to_program):gsub("\27", "ESC"))
+  end
+  -- One screen update: three lines erased going up, written again, the cursor left below them.
+  local function update(text, painted)
+    return "\27[2K\27[1A\27[2K\27[1A\27[2K\27[1A\27[2K\27[G top\r\n > " .. text .. painted .. " rest\r\n bottom\r\n"
+  end
+  local cell = "\27[7m \27[27m"
+  drawn.write(state, term, "intro\r\n\27[?25l\r\n\r\n\r\n" .. update("", "\27[7mP\27[27m"), true)
+  assert_true(cursor() == "ESC[3;4R", "the cursor is not on the painted cell: " .. cursor())
+  drawn.write(state, term, update("he", cell), true)
+  assert_true(cursor() == "ESC[3;6R", "the cursor did not follow the painted cell: " .. cursor())
+  drawn.write(state, term, "\27]0;a title\7", true)
+  assert_true(cursor() == "ESC[3;6R", "a title moved the cursor: " .. cursor())
+  -- A colour query and a device query ahead of the update, as at the start of an attach: the
+  -- terminal answers them and the position request in one piece.
+  to_program = {}
+  drawn.write(state, term, "\27]11;?\27\\\27[c" .. update("hey", "\27[0m\27[7m\27[48;2;47;50;57m \27[0m"), true)
+  vim.wait(1000, function() return table.concat(to_program):find("c", 1, true) ~= nil end, 5)
+  local passed_on = table.concat(to_program)
+  assert_true(passed_on:find("^\27%[%?[%d;]+c$") ~= nil, "the program did not get exactly its own answer: " .. vim.inspect(passed_on))
+  assert_true(cursor() == "ESC[3;7R", "the cursor is not on the painted cell after a joined answer: " .. cursor())
+  drawn.write(state, term, update("heya", cell), true)
+  assert_true(cursor() == "ESC[3;8R", "the cursor did not follow after a joined answer: " .. cursor())
+  drawn.write(state, term, update("heya", ""), true)
+  assert_true(cursor() == "ESC[5;1R", "an update without a painted cell kept the cursor: " .. cursor())
+  drawn.write(state, term, update("heya!", cell), false)
+  assert_true(cursor() == "ESC[5;1R", "the cursor moved for a program that was not asked for: " .. cursor())
+  vim.wait(100)
+  local lines = table.concat(api.nvim_buf_get_lines(buf, 0, 4, false), "|")
+  assert_true(lines == "intro| top| > heya!  rest| bottom", "the program's lines are broken: " .. lines)
+  api.nvim_buf_delete(buf, { force = true })
+end
+
 local function test_terminal_record_dump()
   if vim.fn.executable("tmux") == 0 then return end
   local root = uv.fs_mkdtemp("/tmp/nvim-tmux-record-XXXXXX")
@@ -1571,6 +1625,7 @@ return {
   test_tmux_floating_terminal = test_tmux_floating_terminal,
   test_tmux_resize_rebuilds_inline_output = test_tmux_resize_rebuilds_inline_output,
   test_tmux_paint_keeps_split_escape_sequence = test_tmux_paint_keeps_split_escape_sequence,
+  test_drawn_cursor_follows_painted_cell = test_drawn_cursor_follows_painted_cell,
   test_tmux_split_window_keeps_cursor = test_tmux_split_window_keeps_cursor,
   test_tmux_repaint_recovers_under_output = test_tmux_repaint_recovers_under_output,
   test_tmux_frame_restores_scroll_region = test_tmux_frame_restores_scroll_region,

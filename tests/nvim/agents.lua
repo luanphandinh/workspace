@@ -1917,6 +1917,99 @@ wait("the panel's labels on the app's terminal", function()
   local ok, data = pcall(vim.json.decode, labels.luanphan or "")
   return labels["luanphan-panel"] == "agents" and ok and data.kind == "codex" and data.external == true
 end)
+-- A program that hides the terminal's cursor and paints its own, one cell in reverse video (the
+-- cursor agent does): the terminal's real cursor sits on that cell, follows it, and leaves when
+-- an update paints none. The program draws from where it left the cursor, so its lines stay whole.
+local painter = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--label", "herdr.space=sp1", "--label", "herdr.tab=tb1", "--", "/bin/sh", "-c", [[stty -echo
+printf '\033]7501;app=cursor-agent:state=idle\007\033[?25l'
+printf 'intro\r\n> ab\033[7m \033[27m\r\n'
+while read line; do
+  case "$line" in
+    type) printf '\033[1A\033[2K> abc\033[7m \033[27m\r\n' ;;
+    plain) printf '\033[1A\033[2K> abc\r\n' ;;
+    end) printf 'END\r\n' ;;
+    ?*) printf 'STRAY\r\n' ;;
+  esac
+done]] }, { text = true, env = app_env }):wait().stdout)
+local function painter_pane()
+  for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[candidate].luanphan_hc_terminal == painter.address then return candidate end
+  end
+end
+wait("the painting program as a pane", function() return painter_pane() ~= nil end)
+local paint_buf = painter_pane()
+wait("the painting program's kind", function() return vim.b[paint_buf].luanphan_view_kind == "cursor" end)
+wait("the painting program's window", function() return vim.fn.win_findbuf(paint_buf)[1] ~= nil end)
+local paint_win, back = vim.fn.win_findbuf(paint_buf)[1], vim.api.nvim_get_current_win()
+vim.api.nvim_set_current_win(paint_win)
+-- In terminal mode the window's cursor is the terminal's: the row it is on, and the cell.
+local function terminal_cursor()
+  if vim.api.nvim_get_mode().mode ~= "t" then return "" end
+  local row, column = unpack(vim.api.nvim_win_get_cursor(paint_win))
+  return (vim.api.nvim_buf_get_lines(paint_buf, row - 1, row, false)[1] or "") .. "|" .. column
+end
+-- Neovim stays in terminal mode only while it waits for keys, so the steps run from a timer and
+-- the last one leaves the mode. Each step: a check, and a line for the program (or none), sent
+-- again every half second until the check holds (one sent while the attach starts is lost; not
+-- more often, as each line makes output).
+local function in_terminal_mode(steps)
+  local step, failed, since, asked = 1, nil, vim.uv.now(), 0
+  local watcher = assert(vim.uv.new_timer())
+  watcher:start(50, 50, vim.schedule_wrap(function()
+    if watcher:is_closing() then return end
+    if steps[step] and steps[step][3]() then step, since, asked = step + 1, vim.uv.now(), 0 end
+    local current = steps[step]
+    if current and vim.uv.now() - since > 10000 then
+      failed = "timeout waiting for " .. current[1] .. ": the cursor is at " .. vim.inspect(terminal_cursor())
+    end
+    if not current or failed then
+      watcher:stop()
+      watcher:close()
+      return vim.api.nvim_input("<C-\\><C-n>")
+    end
+    if current[2] and vim.uv.now() - asked >= 500 then
+      asked = vim.uv.now()
+      terminal.send(paint_buf, current[2] .. "\r")
+    end
+  end))
+  vim.api.nvim_feedkeys("i", "xt!", false)
+  assert(not failed, failed)
+  assert(step > #steps, "left terminal mode at step " .. step)
+end
+in_terminal_mode({
+  { "the real cursor on the painted cell", "type", function() return terminal_cursor() == "> abc |5" end },
+  { "the real cursor back at the program's own place", "plain", function()
+    return terminal_cursor() == "|0" and text(paint_buf):find("\n> abc%s*\n") ~= nil
+  end },
+  { "the real cursor on the painted cell again", "type", function() return terminal_cursor() == "> abc |5" end },
+})
+assert(text(paint_buf):find("intro%s*\n> abc %s*\n%s*$"), "the painting program's lines are broken: " .. vim.inspect(text(paint_buf)))
+-- A workspace switch (the window shrinks, shows another buffer, and comes back) attaches the
+-- pane again: its screen is written afresh, and the real cursor is on the painted cell again
+-- though the program wrote nothing.
+for round = 1, 3 do
+  local paint_job, paint_width = vim.luanphan_agent_hc.buffers[paint_buf].job, vim.api.nvim_win_get_width(paint_win)
+  local blank = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_win_set_width(paint_win, 20); vim.api.nvim_win_set_buf(paint_win, blank)
+  vim.wait(300)
+  vim.api.nvim_win_set_width(paint_win, paint_width); vim.api.nvim_win_set_buf(paint_win, paint_buf)
+  wait("the painting program's pane attached again", function()
+    local pane = vim.luanphan_agent_hc.buffers[paint_buf]
+    return pane.job ~= nil and pane.job ~= paint_job and pane.whole == pane.job
+  end)
+  vim.wait(300)
+  in_terminal_mode({
+    { "the real cursor on the painted cell after switch " .. round, nil, function() return terminal_cursor() == "> abc |5" end },
+  })
+end
+-- Putting the cursor there takes asking the terminal where it is. The answers are not input for
+-- the program: its next line arrives clean.
+in_terminal_mode({ { "the program's answer to a line", "end", function() return text(paint_buf):find("END") ~= nil end } })
+assert(not text(paint_buf):find("STRAY"), "the program was sent something it did not ask for: " .. vim.inspect(text(paint_buf)))
+vim.api.nvim_set_current_win(back)
+vim.system({ hc, "kill", painter.address }, { env = app_env }):wait()
+wait("the painting program's pane closing", function() return painter_pane() == nil or not terminal.running(paint_buf) end)
 vim.system({ hc, "kill", started.address }, { env = app_env }):wait()
 wait("the pane closing with the app's terminal", function() return app_pane() == nil or not terminal.running(app_buf) end)
 -- Its tile is gone: the first pane has the panel to itself again, at its window's size.

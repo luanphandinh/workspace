@@ -210,6 +210,10 @@ function M.create(owner, opts)
     end
   end
 
+  if backend.paints_cursor then
+    backend.paints_cursor(function(kind) return providers[kind] ~= nil and providers[kind].paints_cursor == true end)
+  end
+
   if backend.on_status then
     backend.on_status(function(bufnr, status)
       if not vim.api.nvim_buf_is_valid(bufnr) then return end

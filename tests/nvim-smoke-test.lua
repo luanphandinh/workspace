@@ -56,6 +56,7 @@ local agent_tests = {
   tmux_terminal = T.test_tmux_floating_terminal,
   tmux_resize = T.test_tmux_resize_rebuilds_inline_output,
   tmux_split_sequence = T.test_tmux_paint_keeps_split_escape_sequence,
+  drawn_cursor = T.test_drawn_cursor_follows_painted_cell,
   tmux_split_window = T.test_tmux_split_window_keeps_cursor,
   tmux_steady_output = T.test_tmux_repaint_recovers_under_output,
   tmux_scroll_region = T.test_tmux_frame_restores_scroll_region,
@@ -334,6 +335,7 @@ local setup_ok, setup_err = xpcall(function()
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
   test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)
   test("tmux terminal keeps escape sequences split across a repaint", agent_tests.tmux_split_sequence)
+  test("a program's painted cursor gets the terminal's real cursor", agent_tests.drawn_cursor)
   test("tmux terminal stays in sync after showing in split windows", agent_tests.tmux_split_window)
   test("tmux terminal recovers from steady output and failed captures", agent_tests.tmux_steady_output)
   test("tmux terminal repaint keeps the scroll region", agent_tests.tmux_scroll_region)

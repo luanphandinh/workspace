@@ -3,6 +3,8 @@ local M = {
   plugin = "luanphan-cursor-agent",
   programs = { "agent", "cursor-agent" },
   status = { initial = "idle" },
+  -- It hides the terminal's cursor and paints one cell in reverse video as its own.
+  paints_cursor = true,
   defaults = {
     cmd = {
       "sh", "-c", [[export NVIM_CURSOR_AGENT_TTY="$(tty)"; exec cursor-agent --plugin-dir "$0" "$@"]],
