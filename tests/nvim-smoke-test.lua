@@ -153,6 +153,10 @@ local setup_ok, setup_err = xpcall(function()
     safe_cleanup_tests.tree_width(repo)
   end)
 
+  test("a picked file opens to the right of a file tree that is the only window", function()
+    T.test_picked_file_opens_beside_lone_tree()
+  end)
+
   test("file tree stops a left root's folder watches after the switch", function()
     T.test_tree_stops_old_watches_after_the_switch()
   end)

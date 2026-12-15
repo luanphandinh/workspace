@@ -21,7 +21,7 @@ function M.get_selection_window(picker)
   if editor.is_editor(source) then return source end
   local target = editor.find(source)
   if target then return target end
-  vim.cmd("botright new")
+  vim.cmd("botright vnew")
   return vim.api.nvim_get_current_win()
 end
 

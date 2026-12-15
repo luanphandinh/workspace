@@ -1588,7 +1588,56 @@ local function test_tree_stops_old_watches_after_the_switch()
   assert_true(ok, tostring(err))
 end
 
+-- With the file tree as the only window, a picked file opens in a new window to the tree's
+-- right, and the tree goes back to its own width. (It opened below the tree, across the screen.)
+local function test_picked_file_opens_beside_lone_tree()
+  local tree_api = require("nvim-tree.api")
+  local original_cwd, original_tab = vim.fn.getcwd(), vim.api.nvim_get_current_tabpage()
+  local root = vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/")) .. "/lone-tree-" .. vim.fn.getpid()
+  vim.fn.mkdir(root, "p")
+  vim.fn.writefile({ "picked" }, root .. "/picked.txt")
+  local test_tab
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew")
+    test_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd("cd " .. vim.fn.fnameescape(root))
+    tree_api.tree.open({ path = root, focus = true })
+    tree_api.tree.change_root(root)
+    local tree_win = tree_api.tree.winid()
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if win ~= tree_win then vim.api.nvim_win_close(win, true) end
+    end
+    vim.api.nvim_set_current_win(tree_win)
+
+    local target = require("luanphan.telescope_find_opts").get_selection_window({ original_win_id = tree_win })
+    vim.api.nvim_win_call(target, function() vim.cmd("edit " .. vim.fn.fnameescape(root .. "/picked.txt")) end)
+    assert_true(target ~= tree_win and vim.api.nvim_win_is_valid(tree_win), "the picked file took the tree's window")
+    local tree_at, target_at = vim.api.nvim_win_get_position(tree_win), vim.api.nvim_win_get_position(target)
+    assert_true(target_at[1] == tree_at[1] and target_at[2] > tree_at[2],
+      ("the picked file is not to the tree's right: tree at %s, file at %s"):format(vim.inspect(tree_at), vim.inspect(target_at)))
+    assert_true(vim.api.nvim_win_get_height(target) == vim.api.nvim_win_get_height(tree_win), "the picked file's window is not the tree's height")
+    wait_until("the tree back at its own width", function() return vim.api.nvim_win_get_width(tree_win) == 40 end, 3000)
+  end, debug.traceback)
+
+  if test_tab and vim.api.nvim_tabpage_is_valid(test_tab) then
+    vim.api.nvim_set_current_tabpage(test_tab)
+    tree_api.tree.close()
+    vim.cmd("tabclose!")
+  end
+  if vim.api.nvim_tabpage_is_valid(original_tab) then vim.api.nvim_set_current_tabpage(original_tab) end
+  if vim.fn.isdirectory(original_cwd) == 1 then
+    vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
+    pcall(tree_api.tree.change_root, original_cwd)
+  end
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(buf) == root .. "/picked.txt" then pcall(vim.api.nvim_buf_delete, buf, { force = true }) end
+  end
+  vim.fn.delete(root, "rf")
+  assert_true(ok, tostring(err))
+end
+
 return {
+  test_picked_file_opens_beside_lone_tree = test_picked_file_opens_beside_lone_tree,
   test_tree_stops_old_watches_after_the_switch = test_tree_stops_old_watches_after_the_switch,
   test_json_format_keymap = test_json_format_keymap,
   test_temporary_json_buffer_folds = test_temporary_json_buffer_folds,
