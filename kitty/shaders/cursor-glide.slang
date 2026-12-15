@@ -21,9 +21,11 @@ static const float SHORT_SECONDS = 0.04;
 static const float LONG_SECONDS = 0.15;
 // 1 sends the leading corner at once, 0 moves all corners together.
 static const float TRAIL = 1.0;
-// A bar or underline cursor is drawn this many times thicker than the place kitty reports for it
-// (screen pixels per point).
+// kitty reports a bar or underline cursor thinner than it draws it, and how much thicker it is
+// drawn changes with the screen and the font size: its thickness is counted on screen, up to
+// MAX_THICK pixels. Where it cannot be counted it is taken as BAR_SCALE times the reported one.
 static const float BAR_SCALE = 2.0;
+static const int MAX_THICK = 8;
 // cursor_text_color of the theme in use (sRGB, 0..1): the colour of the letter inside a block cursor.
 static const float3 CURSOR_TEXT = float3(0.4, 0.361, 0.329);
 // Above 1 the glide plays that many times slower, to look at it.
@@ -40,13 +42,14 @@ to_linear(float3 c) {
     return lerp(c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)), step(float3(0.04045), c));
 }
 
-// left, right, top, bottom in pixels (y up), with a thin cursor made as thick as it is drawn.
+// left, right, top, bottom in pixels (y up), with a thin cursor made as thick as it is drawn:
+// thick pixels, or a guess when thick is 0.
 float4
-place(float4 edge, float2 size) {
+place(float4 edge, float2 size, float thick) {
     float4 e = float4(edge.x * size.x, edge.y * size.x, edge.z * size.y, edge.w * size.y);
     float w = e.y - e.x, h = e.z - e.w;
-    if (w < 0.3 * h) e.y = e.x + w * BAR_SCALE;
-    else if (h < 0.3 * w) e.z = e.w + h * BAR_SCALE;
+    if (w < 0.3 * h) e.y = e.x + (thick > 0.0 ? thick : w * BAR_SCALE);
+    else if (h < 0.3 * w) e.z = e.w + (thick > 0.0 ? thick : h * BAR_SCALE);
     return e;
 }
 
@@ -106,16 +109,27 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 p = t.pos * size;
     float3 cursor = d.cursor_color.rgb;
 
-    // The place the record has the cursor at, and what is drawn there: a filled cursor, the
-    // outline of a window without focus, or neither.
-    float4 now = place(d.cursor_trail_history_to[0], size);
-    float2 inset = min(float2(3.5), 0.5 * float2(now.y - now.x, now.z - now.w));
-    float3 inside = t.backbuffer.Sample(float2(now.x + inset.x, now.z - inset.y) / size).rgb;
-    float3 rim = t.backbuffer.Sample(float2(now.x + 0.5, now.z - 0.5) / size).rgb;
+    // The place the record has the cursor at (a thin cursor with a guessed thickness for now), and
+    // what is drawn there: a filled cursor, the outline of a window without focus, or neither.
+    float4 guess = place(d.cursor_trail_history_to[0], size, 0.0);
+    float2 inset = min(float2(3.5), 0.5 * float2(guess.y - guess.x, guess.z - guess.w));
+    float3 inside = t.backbuffer.Sample(float2(guess.x + inset.x, guess.z - inset.y) / size).rgb;
+    float3 rim = t.backbuffer.Sample(float2(guess.x + 0.5, guess.z - 0.5) / size).rgb;
     bool filled = d.cursor_color.a >= 0.99 && distance(inside, cursor) <= 0.06;
     bool outline = !filled && distance(rim, cursor) <= 0.06;
-    bool at_place = p.x >= now.x && p.x <= now.y && p.y <= now.z && p.y >= now.w;
-    bool thin = now.y - now.x < 0.3 * (now.z - now.w) || now.z - now.w < 0.3 * (now.y - now.x);
+    bool bar = guess.y - guess.x < 0.3 * (guess.z - guess.w);
+    bool thin = bar || guess.z - guess.w < 0.3 * (guess.y - guess.x);
+
+    // How thick a thin cursor is drawn there: its pixels counted from the edge that stays put.
+    float thick = 0.0;
+    if (thin && filled) {
+        float2 first = bar ? float2(guess.x + 0.5, guess.z - inset.y) : float2(guess.x + inset.x, guess.w + 0.5);
+        float2 next = bar ? float2(1.0, 0.0) : float2(0.0, 1.0);
+        for (int i = 0; i < MAX_THICK; i++) {
+            if (distance(t.backbuffer.Sample((first + float(i) * next) / size).rgb, cursor) > 0.06) break;
+            thick += 1.0;
+        }
+    }
 
     // The recorded moves that are still under way, oldest first.
     int oldest = -1;
@@ -124,10 +138,30 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float age = d.cursor_trail_history_age[i / 4][i % 4];
         if (age < 0.0 || age > SETTLED * SLOW) break;
         oldest = i;
-        float4 from = place(d.cursor_trail_history_from[i], size), to = place(d.cursor_trail_history_to[i], size);
+        float4 from = place(d.cursor_trail_history_from[i], size, 0.0), to = place(d.cursor_trail_history_to[i], size, 0.0);
         box = float4(min(box.x, min(from.x, to.x)), max(box.y, max(from.y, to.y)), max(box.z, max(from.z, to.z)), min(box.w, min(from.w, to.w)));
     }
-    bool near = oldest >= 0 && p.x >= box.x - 4.0 && p.x <= box.y + 4.0 && p.y <= box.z + 4.0 && p.y >= box.w - 4.0;
+    float pad = 4.0 + float(MAX_THICK);
+    bool near = oldest >= 0 && p.x >= box.x - pad && p.x <= box.y + pad && p.y <= box.z + pad && p.y >= box.w - pad;
+
+    // A bar that is not at the recorded place is looked for along its line, up to 2.5 cells either
+    // side (typing): finding it tells that it has moved on, and how thick it is drawn.
+    bool found = false;
+    bool around = p.x >= guess.x - 1.0 && p.x <= guess.x + float(MAX_THICK) && p.y <= guess.z && p.y >= guess.w;
+    if (bar && !filled && !outline && (near || around)) {
+        float reach = 2.5 * cell_of(guess).x;
+        float run = 0.0, longest = 0.0;
+        int count = min(int(2.0 * reach) + MAX_THICK, 256);
+        for (int i = 0; i < count; i++) {
+            float2 at_x = float2(guess.x - reach + 0.5 + float(i), guess.z - inset.y);
+            run = distance(t.backbuffer.Sample(at_x / size).rgb, cursor) <= 0.06 ? run + 1.0 : 0.0;
+            longest = max(longest, run);
+        }
+        found = longest > 0.0;
+        if (longest <= float(MAX_THICK)) thick = longest;
+    }
+    float4 now = place(d.cursor_trail_history_to[0], size, thick);
+    bool at_place = p.x >= now.x && p.x <= now.y && p.y <= now.z && p.y >= now.w;
 
     // Each corner starts at rest where the oldest of those moves began, and every later move pulls
     // it towards a new place from wherever it has got to, keeping its speed.
@@ -137,10 +171,10 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         // A corner whose time is no longer than one frame is simply there.
         float instant = max(d.time_since_last_render / SLOW, 1e-3);
         float2 at[4], speed[4];
-        float4 start = place(d.cursor_trail_history_from[oldest], size);
+        float4 start = place(d.cursor_trail_history_from[oldest], size, thick);
         for (int c = 0; c < 4; c++) { at[c] = corner(start, c); speed[c] = float2(0.0); }
         for (int i = oldest; i >= 0; i--) {
-            float4 from = place(d.cursor_trail_history_from[i], size), to = place(d.cursor_trail_history_to[i], size);
+            float4 from = place(d.cursor_trail_history_from[i], size, thick), to = place(d.cursor_trail_history_to[i], size, thick);
             float age = d.cursor_trail_history_age[i / 4][i % 4];
             float until = i > 0 ? d.cursor_trail_history_age[(i - 1) / 4][(i - 1) % 4] : 0.0;
             float time = (age - until) / SLOW;
@@ -194,7 +228,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         // read from the cell's top row a little to the side.
         if (distance(color.rgb, cursor) <= 0.03) {
             float top = now.w + (floor((p.y - now.w) / cell.y) + 1.0) * cell.y;
-            float3 side = t.backbuffer.Sample(float2(p.x + 4.5, top - 0.5) / size).rgb;
+            float3 side = t.backbuffer.Sample(float2(p.x + float(MAX_THICK) + 0.5, top - 0.5) / size).rgb;
             under = distance(side, cursor) <= 0.06 ? d.active_window_background.rgb : side;
         }
     } else {
@@ -215,7 +249,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
 
     // At rest, the recorded place shows the cursor if it has most likely just moved on: soon after
     // a recorded move, or when it is found drawn a few cells away. Otherwise it is hidden.
-    bool moved = newest <= RECENT * SLOW;
+    bool moved = found || newest <= RECENT * SLOW;
     float2 probe = float2(now.x + inset.x, now.z - inset.y);
     for (int i = 1; i <= (thin ? 2 : 10) && !moved; i++) {
         for (int sign = -1; sign <= 1 && !moved; sign += 2) {
