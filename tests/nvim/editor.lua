@@ -1525,7 +1525,71 @@ local function test_nvim_tree_keeps_width_with_terminal(repo)
   assert_true(ok, tostring(err))
 end
 
+-- Leaving a root stops its folder watches, and each stop blocks: they are stopped after the
+-- call that changes the root, not inside it, and the new root is watched as before.
+local function test_tree_stops_old_watches_after_the_switch()
+  local tree_api = require("nvim-tree.api")
+  local uv = vim.uv
+  local original_cwd, original_tab = vim.fn.getcwd(), vim.api.nvim_get_current_tabpage()
+  local base = uv.fs_realpath(vim.fn.tempname():match("^(.*)/")) .. "/tree-watches-" .. vim.fn.getpid()
+  local old_root, new_root = base .. "/old", base .. "/new"
+  for index = 1, 30 do vim.fn.mkdir(old_root .. "/folder" .. index, "p") end
+  vim.fn.mkdir(new_root .. "/kept", "p")
+  local function watched(root)
+    local count = 0
+    uv.walk(function(handle)
+      if handle:get_type() ~= "fs_event" or not handle:is_active() then return end
+      local path = handle:getpath()
+      if path and (path == root or vim.startswith(path, root .. "/")) then count = count + 1 end
+    end)
+    return count
+  end
+  local function shown(name)
+    local explorer = require("nvim-tree.core").get_explorer()
+    return explorer ~= nil and vim.iter(explorer.nodes):any(function(node) return node.name == name end)
+  end
+  local test_tab
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew")
+    test_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd("cd " .. vim.fn.fnameescape(old_root))
+    tree_api.tree.open({ path = old_root, focus = false })
+    tree_api.tree.change_root(old_root)
+    wait_until("the old root's folders being watched", function() return watched(old_root) >= 30 end, 3000)
+
+    -- Counted as nvim-tree finishes letting go of the old root, before the event loop turns.
+    local old_tree, left = require("nvim-tree.core").get_explorer(), nil
+    local destroy = old_tree.destroy
+    old_tree.destroy = function(self)
+      destroy(self)
+      left = watched(old_root)
+    end
+    vim.cmd("cd " .. vim.fn.fnameescape(new_root))
+    tree_api.tree.change_root(new_root)
+    assert_true(left ~= nil and left >= 30, "leaving the old root stopped its watches at once: " .. tostring(left) .. " left of 30 or more")
+    wait_until("the old root's watches stopping", function() return watched(old_root) == 0 end, 3000)
+
+    wait_until("the new root in the tree", function() return shown("kept") end, 3000)
+    vim.fn.mkdir(new_root .. "/added")
+    wait_until("a folder made in the new root showing in the tree", function() return shown("added") end, 3000)
+  end, debug.traceback)
+
+  if test_tab and vim.api.nvim_tabpage_is_valid(test_tab) then
+    vim.api.nvim_set_current_tabpage(test_tab)
+    tree_api.tree.close()
+    vim.cmd("tabclose!")
+  end
+  if vim.api.nvim_tabpage_is_valid(original_tab) then vim.api.nvim_set_current_tabpage(original_tab) end
+  if vim.fn.isdirectory(original_cwd) == 1 then
+    vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
+    pcall(tree_api.tree.change_root, original_cwd)
+  end
+  vim.fn.delete(base, "rf")
+  assert_true(ok, tostring(err))
+end
+
 return {
+  test_tree_stops_old_watches_after_the_switch = test_tree_stops_old_watches_after_the_switch,
   test_json_format_keymap = test_json_format_keymap,
   test_temporary_json_buffer_folds = test_temporary_json_buffer_folds,
   test_filetype_editor_options = test_filetype_editor_options,

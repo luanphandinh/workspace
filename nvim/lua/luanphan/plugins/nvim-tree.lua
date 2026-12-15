@@ -46,6 +46,7 @@ return {
           },
         },
       })
+      require("luanphan.tree_watchers").setup()
 
       local function restore_tree_width()
         local tree_win = tree_api.tree.winid()

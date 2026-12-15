@@ -438,27 +438,11 @@ local function setup()
     return false
   end
 
+  -- Without going into the windows: entering the file tree's window makes it read its whole
+  -- root again, the one being left.
   local function clear_all_jumplists()
-    local original_tab = vim.api.nvim_get_current_tabpage()
-    local original_win = vim.api.nvim_get_current_win()
-
-    for _, tabid in ipairs(vim.api.nvim_list_tabpages()) do
-      if vim.api.nvim_tabpage_is_valid(tabid) then
-        pcall(vim.api.nvim_set_current_tabpage, tabid)
-        for _, winid in ipairs(vim.api.nvim_tabpage_list_wins(tabid)) do
-          if vim.api.nvim_win_is_valid(winid) then
-            pcall(vim.api.nvim_set_current_win, winid)
-            pcall(vim.cmd, "clearjumps")
-          end
-        end
-      end
-    end
-
-    if vim.api.nvim_tabpage_is_valid(original_tab) then
-      pcall(vim.api.nvim_set_current_tabpage, original_tab)
-    end
-    if vim.api.nvim_win_is_valid(original_win) then
-      pcall(vim.api.nvim_set_current_win, original_win)
+    for _, winid in ipairs(vim.api.nvim_list_wins()) do
+      pcall(vim.api.nvim_win_call, winid, function() vim.cmd("clearjumps") end)
     end
   end
 
@@ -1372,8 +1356,12 @@ local function setup()
     --    it would re-open rooted at the previous worktree (the "stuck at
     --    one repo" bug). `change_root` covers the case where a nvim-tree
     --    version ignores the `path` arg.
+    --    A tree that is still up (it cannot close as the last window) is not
+    --    opened again: going into it before it has the new root makes it
+    --    read its whole old root once more.
     if ok_tree then
-      if tree_was_open then
+      local ok_vis, still_open = pcall(tree_api.tree.is_visible)
+      if tree_was_open and not (ok_vis and still_open) then
         pcall(tree_api.tree.open, { path = cwd, focus = false })
       end
       pcall(tree_api.tree.change_root, cwd)

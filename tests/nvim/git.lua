@@ -413,6 +413,61 @@ local function test_worktree_switch_restores_repository_jumplist(repo, worktree)
   jump_back(repo_paths[1], 2)
 end
 
+-- A switch does not make the file tree read the folder being left again (it did, by going into
+-- the tree's window while clearing jump lists), and the tree shows the new folder after it.
+local function test_worktree_switch_leaves_old_tree_alone()
+  local api = worktree_test_api()
+  local tree_api = require("nvim-tree.api")
+  local core = require("nvim-tree.core")
+  local original_cwd, original_tab = vim.fn.getcwd(), vim.api.nvim_get_current_tabpage()
+  local base = realpath(vim.fn.tempname():match("^(.*)/")) .. "/tree-switch-" .. vim.fn.getpid()
+  local left, entered = base .. "/left", base .. "/entered"
+  for index = 1, 5 do vim.fn.mkdir(left .. "/folder" .. index, "p") end
+  vim.fn.mkdir(entered .. "/inside", "p")
+  local test_tab, float, close
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew")
+    test_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd("cd " .. vim.fn.fnameescape(left))
+    -- The tree alone in its tab under a floating window that has the focus, as when no file is
+    -- open under the agents panel: the tree cannot close for the switch.
+    tree_api.tree.open({ path = left, focus = true })
+    tree_api.tree.change_root(left)
+    local tree_win = tree_api.tree.winid()
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if win ~= tree_win then vim.api.nvim_win_close(win, true) end
+    end
+    float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, { relative = "editor", row = 1, col = 1, width = 20, height = 5 })
+    local old_tree, reloads = core.get_explorer(), 0
+    assert_true(old_tree ~= nil and realpath(old_tree.absolute_path) == left, "the tree does not show the folder to leave")
+    local reload = old_tree.reload_explorer
+    old_tree.reload_explorer = function(self, ...)
+      reloads = reloads + 1
+      return reload(self, ...)
+    end
+    -- In a Neovim with one tab the tree, as the last window, cannot close; with the test's
+    -- second tab it could, so closing is held off for the switch.
+    close = tree_api.tree.close
+    tree_api.tree.close = function() end
+    api.switch_to(entered, "folder")
+    tree_api.tree.close, close = close, nil
+    assert_true(reloads == 0, "the switch read the left folder's tree again " .. reloads .. " times")
+    local tree = core.get_explorer()
+    assert_true(tree ~= nil and realpath(tree.absolute_path) == entered, "the tree does not show the new folder")
+  end, debug.traceback)
+  if close then tree_api.tree.close = close end
+  if float and vim.api.nvim_win_is_valid(float) then pcall(vim.api.nvim_win_close, float, true) end
+  if vim.fn.isdirectory(original_cwd) == 1 then pcall(api.switch_to, original_cwd, "folder") end
+  if test_tab and vim.api.nvim_tabpage_is_valid(test_tab) and #vim.api.nvim_list_tabpages() > 1 then
+    vim.api.nvim_set_current_tabpage(test_tab)
+    pcall(tree_api.tree.close)
+    pcall(vim.cmd, "tabclose!")
+  end
+  if vim.api.nvim_tabpage_is_valid(original_tab) then vim.api.nvim_set_current_tabpage(original_tab) end
+  vim.fn.delete(base, "rf")
+  assert_true(ok, tostring(err))
+end
+
 local function test_agent_terminal_lifecycle(repo)
   vim.cmd("cd " .. vim.fn.fnameescape(repo))
   local agents = require("luanphan.agents.main")
@@ -1548,6 +1603,7 @@ return {
   test_worktree_switch_hides_foreign_file = test_worktree_switch_hides_foreign_file,
   test_worktree_switch_notification_is_compact = test_worktree_switch_notification_is_compact,
   test_worktree_switch_restores_repository_jumplist = test_worktree_switch_restores_repository_jumplist,
+  test_worktree_switch_leaves_old_tree_alone = test_worktree_switch_leaves_old_tree_alone,
   test_agent_terminal_lifecycle = test_agent_terminal_lifecycle,
   test_worktree_switch_hides_agent_terminal = test_worktree_switch_hides_agent_terminal,
   test_deleted_workspace_falls_back_to_master_worktree_from_lazy_key = test_deleted_workspace_falls_back_to_master_worktree_from_lazy_key,

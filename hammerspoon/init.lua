@@ -2,7 +2,7 @@ require("hs.ipc")
 hs.autoLaunch(true)
 
 local previousTerminalApp
-hs.hotkey.bind({ "cmd", "shift" }, "j", function()
+local function toggleTerminal()
     local app = hs.application.frontmostApplication()
     if app and app:bundleID() == "net.kovidgoyal.kitty" then
         app:hide()
@@ -14,60 +14,10 @@ hs.hotkey.bind({ "cmd", "shift" }, "j", function()
         previousTerminalApp = app
         hs.application.launchOrFocus("kitty")
     end
-end)
-
-hs.hotkey.bind({ "cmd", "shift" }, "e", function()
-    local app = hs.application.frontmostApplication()
-    -- Command-line launches of the editor have no bundle ID.
-    if app and (app:bundleID() == "com.neovide.neovide" or app:name():lower() == "neovide") then
-        app:hide()
-    else
-        hs.application.launchOrFocus(os.getenv("HOME") .. "/.nix-profile/Applications/Neovide.app")
-    end
-end)
-
--- Cmd+Shift+digit shows that tab of the editor's window, counted left to right on its tab bar
--- (its windows merge into native tabs, one per Neovim: this machine's and each remote host's).
--- The keys are taken only while the editor is in front, so other apps keep them. The app has no
--- call to pick a tab, so the tab's button on the bar is pressed.
-local function isEditor(app)
-    return app ~= nil and (app:bundleID() == "com.neovide.neovide" or (app:name() or ""):lower() == "neovide")
 end
-
-local function showEditorTab(index)
-    local app = hs.application.frontmostApplication()
-    if not isEditor(app) then return end
-    local window = hs.axuielement.applicationElement(app):attributeValue("AXFocusedWindow")
-    for _, child in ipairs(window and window:attributeValue("AXChildren") or {}) do
-        if child:attributeValue("AXRole") == "AXTabGroup" then
-            local tabs = {}
-            for _, tab in ipairs(child:attributeValue("AXChildren") or {}) do
-                if tab:attributeValue("AXRole") == "AXRadioButton" then tabs[#tabs + 1] = tab end
-            end
-            table.sort(tabs, function(a, b) return a:attributeValue("AXPosition").x < b:attributeValue("AXPosition").x end)
-            if tabs[index] then tabs[index]:performAction("AXPress") end
-            return
-        end
-    end
-end
-
--- A key tap, not hotkeys turned on and off as the front app changes: a hotkey whose turning on
--- fails once stays dead until the next reload. Kept reachable so Lua's garbage collector does
--- not stop it.
-local editorTabOfKey = {}
-for index = 1, 9 do
-    editorTabOfKey[hs.keycodes.map[tostring(index)]] = index
-end
-
-editorTabTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(event)
-    local index = editorTabOfKey[event:getKeyCode()]
-    if not index or not event:getFlags():containExactly({ "cmd", "shift" }) then return false end
-    if not isEditor(hs.application.frontmostApplication()) then return false end
-    -- After the tap returns: the system turns off a tap that answers slowly.
-    hs.timer.doAfter(0, function() showEditorTab(index) end)
-    return true
-end)
-editorTabTap:start()
+-- The editor runs inside the terminal, so its key shows the terminal too.
+hs.hotkey.bind({ "cmd", "shift" }, "j", toggleTerminal)
+hs.hotkey.bind({ "cmd", "shift" }, "e", toggleTerminal)
 
 local browserBundleID = "com.ardia.browser"
 hs.hotkey.bind({ "cmd", "shift" }, "x", function()

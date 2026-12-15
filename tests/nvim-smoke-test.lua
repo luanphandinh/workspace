@@ -153,6 +153,10 @@ local setup_ok, setup_err = xpcall(function()
     safe_cleanup_tests.tree_width(repo)
   end)
 
+  test("file tree stops a left root's folder watches after the switch", function()
+    T.test_tree_stops_old_watches_after_the_switch()
+  end)
+
   test("external files use a temporary dependency tree", function()
     T.test_dependency_tree_keeps_workspace_tree(repo)
   end)
@@ -481,6 +485,10 @@ local setup_ok, setup_err = xpcall(function()
 
   test("worktree switch restores repository jump history", function()
     T.test_worktree_switch_restores_repository_jumplist(repo, worktree)
+  end)
+
+  test("worktree switch does not read the left folder's file tree again", function()
+    T.test_worktree_switch_leaves_old_tree_alone()
   end)
 
   test("shell terminal tabs and worktree hiding", function()
