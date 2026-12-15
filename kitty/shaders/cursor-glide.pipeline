@@ -1,0 +1,8 @@
+# The cursor glides to its new place instead of jumping there. Needs cursor_trail in kitty.conf,
+# with cursor_trail_start_threshold 0 so that every move counts. It also runs for a moment after
+# each key press, to cover the time before kitty records the move that the key causes.
+startgroup
+    animation_start user-activity|cursor-trail-move
+    animation_stop 450
+    shaders cursor-glide
+endgroup
