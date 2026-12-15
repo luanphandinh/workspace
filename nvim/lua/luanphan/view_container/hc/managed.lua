@@ -293,9 +293,17 @@ function M.create(opts)
   -- hc sends an attach's first screen as a clear and then the rows, in several reads, and
   -- Neovim can redraw between them: a blank pane for a frame. So until that screen is in, output
   -- is held and sent when it pauses for a few milliseconds (at least every 50ms).
+  -- `replaced` is the attach this one takes over from. It stops once this one's screen is in (hc
+  -- knows the new client by then): a terminal left without a client goes to hc's own size and
+  -- comes back with the next attach, two size changes for the program, and one that draws all
+  -- its output again on each (the cursor agent) floods the pane twice.
   local screen_start = "\27[!p"
-  connect = function(pane, width, height, history)
+  connect = function(pane, width, height, history, replaced)
     local job
+    local function stop_replaced()
+      if replaced then pcall(vim.fn.jobstop, replaced) end
+      replaced = nil
+    end
     local held = { data = {}, since = vim.uv.now(), flushed = vim.uv.now(), timer = vim.uv.new_timer() }
     local function flush()
       if not held then return end
@@ -306,6 +314,7 @@ function M.create(opts)
         held.timer:stop()
         held.timer:close()
         held = nil
+        stop_replaced()
       end
       if pane.job == job and data ~= "" then show_output(pane, job, data) end
     end
@@ -320,10 +329,14 @@ function M.create(opts)
         held.timer:stop()
         held.timer:start(5, 0, vim.schedule_wrap(flush))
       end,
-      on_exit = function() attach_ended(pane, job) end,
+      on_exit = function()
+        stop_replaced()
+        attach_ended(pane, job)
+      end,
     })
     if job <= 0 then
       held.timer:close()
+      stop_replaced()
       return false
     end
     -- The attach writes the whole screen and the cursor's place again.
@@ -342,12 +355,13 @@ function M.create(opts)
     pane.dirty = nil
     if pane.alt then pane.stale_main = true end
     local old = pane.job
-    pane.job = nil
-    pcall(vim.fn.jobstop, old)
     -- hc's first screen leaves the alternate screen, which restores the saved cursor: save a
     -- visible one first, or Neovim hides the cursor.
     pcall(api.nvim_chan_send, pane.term, "\27[?25h\0277")
-    if not connect(pane, width, height, 0) then attach_ended(pane, nil) end
+    if not connect(pane, width, height, 0, old) then
+      pane.job = nil
+      attach_ended(pane, nil)
+    end
   end
   backend.refresh = refresh
 

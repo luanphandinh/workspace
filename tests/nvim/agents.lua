@@ -1920,14 +1920,21 @@ end)
 -- A program that hides the terminal's cursor and paints its own, one cell in reverse video (the
 -- cursor agent does): the terminal's real cursor sits on that cell, follows it, and leaves when
 -- an update paints none. The program draws from where it left the cursor, so its lines stay whole.
+-- It also counts the times its terminal changed size (the cursor agent draws its whole chat again
+-- on each one).
 local painter = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
   "--label", "herdr.space=sp1", "--label", "herdr.tab=tb1", "--", "/bin/sh", "-c", [[stty -echo
+resized=0 failed=0
+trap 'resized=$((resized + 1))' WINCH
 printf '\033]7501;app=cursor-agent:state=idle\007\033[?25l'
 printf 'intro\r\n> ab\033[7m \033[27m\r\n'
-while read line; do
+while [ "$failed" -lt 100 ]; do
+  if ! read line; then failed=$((failed + 1)); continue; fi
   case "$line" in
     type) printf '\033[1A\033[2K> abc\033[7m \033[27m\r\n' ;;
     plain) printf '\033[1A\033[2K> abc\r\n' ;;
+    before) printf 'BEFORE %s.\r\n' "$resized" ;;
+    after) printf 'AFTER %s.\r\n' "$resized" ;;
     end) printf 'END\r\n' ;;
     ?*) printf 'STRAY\r\n' ;;
   esac
@@ -1987,7 +1994,9 @@ in_terminal_mode({
 assert(text(paint_buf):find("intro%s*\n> abc %s*\n%s*$"), "the painting program's lines are broken: " .. vim.inspect(text(paint_buf)))
 -- A workspace switch (the window shrinks, shows another buffer, and comes back) attaches the
 -- pane again: its screen is written afresh, and the real cursor is on the painted cell again
--- though the program wrote nothing.
+-- though the program wrote nothing. The program's terminal keeps its size through it all: a
+-- terminal left without a client for a moment would go to hc's own size and back.
+in_terminal_mode({ { "the program's count of size changes", "before", function() return text(paint_buf):find("BEFORE %d+%.") ~= nil end } })
 for round = 1, 3 do
   local paint_job, paint_width = vim.luanphan_agent_hc.buffers[paint_buf].job, vim.api.nvim_win_get_width(paint_win)
   local blank = vim.api.nvim_create_buf(false, true)
@@ -2005,6 +2014,9 @@ for round = 1, 3 do
 end
 -- Putting the cursor there takes asking the terminal where it is. The answers are not input for
 -- the program: its next line arrives clean.
+in_terminal_mode({ { "the program's count of size changes", "after", function() return text(paint_buf):find("AFTER %d+%.") ~= nil end } })
+local sizes_before, sizes_after = text(paint_buf):match("BEFORE (%d+)%."), text(paint_buf):match("AFTER (%d+)%.")
+assert(sizes_before == sizes_after, ("attaching again changed the program's terminal size %d times"):format(sizes_after - sizes_before))
 in_terminal_mode({ { "the program's answer to a line", "end", function() return text(paint_buf):find("END") ~= nil end } })
 assert(not text(paint_buf):find("STRAY"), "the program was sent something it did not ask for: " .. vim.inspect(text(paint_buf)))
 vim.api.nvim_set_current_win(back)
