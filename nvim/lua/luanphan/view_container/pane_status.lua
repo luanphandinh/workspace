@@ -20,8 +20,9 @@ function M.update(bufnr, status)
   return true
 end
 
+-- A pane that has no buffer yet has no status.
 function M.current(bufnr)
-  return vim.b[bufnr].luanphan_view_status
+  return bufnr and vim.b[bufnr].luanphan_view_status
 end
 
 -- Programs report their state with `OSC 7501 ; state=<status>:app=<name>...`.
@@ -53,12 +54,16 @@ function M.watch_commands(group, owns, changed)
   })
 end
 
--- Window bar status callback: glyph, highlight, and whether the glyph is animated.
-function M.glyph(bufnr, frame)
-  local current = M.current(bufnr)
-  if current == "working" then return spinner[(frame - 1) % #spinner + 1], "DiagnosticInfo", true end
-  local icon = icons[current]
+-- What the window bar shows for a status: glyph, highlight, and whether the glyph is animated.
+function M.icon(status, frame)
+  if status == "working" then return spinner[(frame - 1) % #spinner + 1], "DiagnosticInfo", true end
+  local icon = icons[status]
   if icon then return icon[1], icon[2] end
+end
+
+-- Window bar status callback for panes that keep their status on their buffer.
+function M.glyph(bufnr, frame)
+  return M.icon(M.current(bufnr), frame)
 end
 
 return M

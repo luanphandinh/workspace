@@ -181,7 +181,10 @@ local function replay_osc(pane, bytes)
       pane.pending_osc = #pending - start_at < 65536 and pending:sub(start_at) or nil
       return
     end
-    M.output(pane, pending:sub(start_at, last))
+    local sequence = pending:sub(start_at, last)
+    M.output(pane, sequence)
+    -- A pane that was never shown has no terminal to pass the request on to.
+    if not pane.term and pane.request then pane.request(sequence) end
     pending = pending:sub(last + 1)
   end
 end

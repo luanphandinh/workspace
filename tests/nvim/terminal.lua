@@ -436,6 +436,19 @@ tmux("send-keys", "-t", first, "Enter")
 wait(function()
   return tmux("capture-pane", "-p", "-t", first, "-S", "-80"):find("資料 Guide and Guide end", 1, true)
 end, "hyperlink fixture appeared in tmux")
+-- Statuses for the next Neovim. The shown pane's failed command is kept in tmux as its marks
+-- arrive. One pane runs a command no Neovim saw start. In the last, an earlier Neovim saw one
+-- start, and its shell is back at its prompt (it ended with no Neovim to see how).
+local function stored(id) return tmux("display-message", "-p", "-t", id, "#{@luanphan-status}") end
+tmux("send-keys", "-l", "-t", third, "printf '\\033]133;C\\007\\033]133;D;3\\007'")
+tmux("send-keys", "-t", third, "Enter")
+wait(function() return stored(third) == "error" end, "a pane's status kept in tmux")
+tmux("send-keys", "-t", second, "Enter") -- ends a fixture that still waits for a key there
+tmux("send-keys", "-l", "-t", second, "sleep 300")
+tmux("send-keys", "-t", second, "Enter")
+wait(function() return tmux("display-message", "-p", "-t", second, "#{pane_current_command}") == "sleep" end,
+  "a long command running in the second pane")
+tmux("set-option", "-p", "-t", first, "@luanphan-status", "working")
 vim.fn.writefile({ first, shell_pid, third, second }, root .. "/panes")
 ]=])
     run_child([=[
@@ -444,6 +457,28 @@ local saved = vim.fn.readfile(root .. "/panes")
 local panel = require("luanphan.view_container.floating")
 panel.toggle()
 assert(vim.wait(4000, function() return vim.b.luanphan_tmux_pane == saved[3] end), "reopen lost selected pane")
+-- Statuses of all panes are back, also in the window that was not shown yet: the command that
+-- still runs and the one that failed. The one that ended while no Neovim watched shows nothing.
+local status_ns = api.nvim_create_namespace("LuanphanWindowBarStatus")
+local function statuses()
+  local shown = {}
+  local marks = api.nvim_buf_get_extmarks(api.nvim_win_get_buf(vim.w.luanphan_window_bar), status_ns, 0, -1, { details = true })
+  for _, mark in ipairs(marks) do
+    local glyph = mark[4].virt_text[1][1]
+    local code = vim.fn.char2nr(glyph)
+    shown[#shown + 1] = code >= 0x2800 and code <= 0x28ff and "running" or glyph
+  end
+  table.sort(shown)
+  return table.concat(shown, " ")
+end
+assert(vim.wait(4000, function() return statuses() == "running ✗" end),
+  "pane statuses after a restart are '" .. statuses() .. "', not a running and a failed command")
+assert(vim.b.luanphan_tmux_pane == saved[3], "the other window was shown before its statuses were read")
+-- A command in a pane that was not shown yet reports how it ended.
+vim.system({ "tmux", "-S", vim.g.luanphan_floating_tmux_socket, "send-keys", "-t", saved[1],
+  "printf '\\033]133;C\\007\\033]133;D;0\\007'", "Enter" }):wait()
+assert(vim.wait(4000, function() return statuses() == "running ✓ ✗" end),
+  "a command that finished in a pane not shown yet left the statuses at '" .. statuses() .. "'")
 vim.fn.maparg("<leader>e", "n", false, true).callback()
 vim.api.nvim_win_set_cursor(0, { 1, 0 })
 vim.fn.maparg("o", "n", false, true).callback()
@@ -458,6 +493,8 @@ local peer = assert(vim.iter(api.nvim_list_wins()):find(function(win)
 end))
 assert(api.nvim_win_get_config(peer).col < api.nvim_win_get_config(0).col,
   "reattach lost the reordered tmux pane position")
+assert(statuses() == "running ✓ ✗", "showing the other window changed the pane statuses to '" .. statuses() .. "'")
+vim.system({ "tmux", "-S", vim.g.luanphan_floating_tmux_socket, "send-keys", "-t", saved[4], "C-c" }):wait()
 local references = require("luanphan.terminal_references")
 local open_url, getmousepos = references.open_url, vim.fn.getmousepos
 local clicked

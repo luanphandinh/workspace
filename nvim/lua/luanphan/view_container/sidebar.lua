@@ -30,6 +30,8 @@ local function fit(text, width)
   return prefix .. "…"
 end
 
+local bufferless = 2 ^ 30
+
 function M.statuses(bar)
   if not bar:visible() then return end
   local buf = api.nvim_win_get_buf(bar.win)
@@ -39,13 +41,15 @@ function M.statuses(bar)
       local glyph, highlight, animated = bar.opts.status(row.item, bar.frame)
       if animated then bar.animating = true end
       if glyph ~= row.glyph or highlight ~= row.highlight then
+        -- The mark of a pane that has no buffer yet is numbered by its row, past any buffer.
+        local id = row.item.bufnr or bufferless + index
         if glyph then
           api.nvim_buf_set_extmark(buf, status_ns, index - 1, 0, {
-            id = row.item.bufnr, virt_text = { { glyph, highlight } },
+            id = id, virt_text = { { glyph, highlight } },
             virt_text_win_col = row.status_col, hl_mode = "combine",
           })
         else
-          api.nvim_buf_del_extmark(buf, status_ns, row.item.bufnr)
+          api.nvim_buf_del_extmark(buf, status_ns, id)
         end
         row.glyph, row.highlight = glyph, highlight
       end
@@ -132,7 +136,7 @@ function M.render(bar, groups, active, offsets)
           group = group, item = item, index = not item.separate_window and item_index or nil,
           offset = offsets[item.bufnr], prefix_width = #offset, icon_col = icon_col, label_width = label_width,
         }
-        if bar.opts.status and label_width >= 0 and item.bufnr and not item.separate_window then
+        if bar.opts.status and label_width >= 0 and not item.separate_window then
           row.status_col = status_col
         end
         rows[#rows + 1] = row

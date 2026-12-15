@@ -227,6 +227,51 @@ function M.create(opts)
     end,
   }
 
+  -- A pane's status is on the pane, not on its buffer: a pane has no buffer until its window is
+  -- shown. It is also kept in tmux (a pane option), for the next Neovim.
+  local status_option, restored = "@luanphan-status", nil
+  local function set_status(pane, status, kept)
+    if not status or pane.status == status then return end
+    pane.status = status
+    bar:status_changed()
+    if client and not kept then
+      client:request({ "set-option", "-p", "-t", pane.id, status_option, status }, function() end)
+    end
+  end
+
+  -- What a pane's shell said about its commands, in a terminal request.
+  local function command_mark(pane, sequence)
+    local status = pane_status.from_shell(sequence)
+    if status then vim.schedule(function() set_status(pane, status) end) end
+  end
+
+  -- For panes that said nothing yet to this Neovim: the marks of a command that started before
+  -- it connected are gone. How the last command ended is what tmux kept. Whether one runs right
+  -- now is not taken from there, it may have ended since with no Neovim to see how: one runs
+  -- while the pane's shell is not in its terminal's foreground (ps marks the foreground "+").
+  local function restore_statuses()
+    local connection = client
+    local format = "#{pane_id}\t#{pane_pid}\t#{" .. status_option .. "}"
+    connection:request({ "list-panes", "-s", "-t", session.id, "-F", format }, function(ok, lines)
+      if not ok or client ~= connection then return end
+      local shells, pids, kept = {}, {}, {}
+      for _, line in ipairs(lines) do
+        local id, pid, status = line:match("^(%%%d+)\t(%d+)\t(%a*)$")
+        if id then shells[pid], pids[#pids + 1], kept[id] = id, pid, status end
+      end
+      if #pids == 0 then return end
+      vim.system({ "ps", "-o", "pid=,stat=", "-p", table.concat(pids, ",") }, { text = true }, vim.schedule_wrap(function(result)
+        if client ~= connection then return end
+        for pid, stat in (result.stdout or ""):gmatch("(%d+)%s+(%S+)") do
+          local id = shells[pid]
+          local pane, status = panes[id], "working"
+          if stat:find("+", 1, true) then status = (kept[id] == "done" or kept[id] == "error") and kept[id] or nil end
+          if pane and pane.status == nil then set_status(pane, status, true) end
+        end
+      end))
+    end)
+  end
+
   local function prepare_buffer(pane)
     local buf = api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "hide"
@@ -234,9 +279,6 @@ function M.create(opts)
     vim.b[buf].luanphan_floating_terminal = true
     vim.b[buf].luanphan_tmux_pane = pane.id
     pane.bufnr, pane.repaint, pane.process = buf, repaint, process
-    -- Output that arrives while a repaint is on its way is dropped, the repaint has it. Its
-    -- requests (a shell's command marks, a title) are not in a repaint, so they are passed on.
-    pane.replay_osc = true
     terminal_pane.set_reference_cwd(buf, pane.cwd)
     tiles:bind_terminal(buf)
     terminal_pane.bind_quit(buf, events, function() return prepare_quit(pane) end)
@@ -287,7 +329,7 @@ function M.create(opts)
 
   bar = tiles:create_bar({
     title = function() return session and ("Tmux · " .. session.title) or "Tmux Windows" end,
-    status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
+    status = function(item, frame) return pane_status.icon(item.status, frame) end,
     cycle_session = cycle_session,
     groups = function() return windows end,
     load_order = function() if session then return tmux:load_window_order(session.id) end end,
@@ -350,7 +392,14 @@ function M.create(opts)
         by_window[group.id] = group
         next_windows[#next_windows + 1] = group
       end
-      local pane = panes[record.id] or { id = record.id }
+      local pane = panes[record.id]
+      if not pane then
+        -- Output that arrives while no repaint has it (the pane is not shown, or a repaint is on
+        -- its way) is dropped. Its requests (a shell's command marks, a title) are in no
+        -- repaint, so they are passed on: to the pane's terminal, or here while it has none.
+        pane = { id = record.id, replay_osc = true }
+        pane.request = function(sequence) command_mark(pane, sequence) end
+      end
       local old_cwd = pane.cwd
       for key, value in pairs(record) do pane[key] = value end
       pane.group = group
@@ -385,6 +434,10 @@ function M.create(opts)
       render()
     elseif tiles:anchor() then
       panel.teardown()
+    end
+    if client and restored ~= client then
+      restored = client
+      restore_statuses()
     end
     for id, pane in pairs(old) do
       if not listed[id] then
@@ -522,10 +575,13 @@ function M.create(opts)
         and tiles:is_tile(win)
     end,
   })
-  pane_status.watch_commands(events, function(buf)
-    local pane = panes[vim.b[buf].luanphan_tmux_pane]
-    return pane ~= nil and pane.bufnr == buf
-  end, function() bar:status_changed() end)
+  api.nvim_create_autocmd("TermRequest", {
+    group = events,
+    callback = function(ev)
+      local pane = panes[vim.b[ev.buf].luanphan_tmux_pane]
+      if pane and pane.bufnr == ev.buf then command_mark(pane, ev.data and ev.data.sequence or "") end
+    end,
+  })
   api.nvim_create_autocmd("DirChangedPre", { group = events, callback = function() panel.hide() end })
   api.nvim_create_autocmd("User", {
     group = events, pattern = "LuanphanWorktreeSwitchPre", callback = function() panel.hide() end,

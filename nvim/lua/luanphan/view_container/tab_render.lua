@@ -69,7 +69,7 @@ function M.render_windows(bar)
 	for index, row in ipairs(bar.rows) do
 		local label = row.group.title
 		local item = row.active or row.group.active
-		if item and item.bufnr and bar.opts.status then
+		if item and bar.opts.status then
 			local glyph, _, animated = bar.opts.status(item, bar.frame)
 			if animated then bar.animating = true end
 			if glyph then label = label .. " " .. glyph end
