@@ -105,6 +105,19 @@ function M.watch_panel(group, opts)
 			or (opts.hide_on_terminal and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "terminal"))
 	end
 
+	-- The command-line window opens behind a floating panel, and Neovim refuses to close the window
+	-- it was opened from: hiding the panel for it would leave that tile on screen with no panel.
+	vim.api.nvim_create_autocmd("CmdwinEnter", {
+		group = group,
+		callback = function()
+			local anchor = opts.anchor()
+			if opts.docked or not anchor or M.group_anchor(vim.fn.win_getid(vim.fn.winnr("#"))) ~= anchor then return end
+			vim.schedule(function()
+				if vim.fn.getcmdwintype() ~= "" then vim.cmd.quit() end
+			end)
+		end,
+	})
+
 	vim.api.nvim_create_autocmd({ "WinEnter", "WinClosed" }, {
 		group = group,
 		callback = function(event)
@@ -126,7 +139,7 @@ function M.watch_panel(group, opts)
 			elseif not opts.docked and not suspended() and outside(win, anchor) then
 				vim.schedule(function()
 					if opts.anchor() == anchor and vim.api.nvim_win_is_valid(anchor) and not suspended()
-						and outside(vim.api.nvim_get_current_win(), anchor) then opts.hide() end
+						and vim.fn.getcmdwintype() == "" and outside(vim.api.nvim_get_current_win(), anchor) then opts.hide() end
 				end)
 			end
 		end,

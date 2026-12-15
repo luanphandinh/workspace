@@ -978,6 +978,15 @@ local function test_agent_view_container(repo)
       assert_true(vim.api.nvim_get_current_win() == file_tile and vim.api.nvim_win_get_cursor(file_tile)[1] == line,
         "the editor tile lost its jumps in a workspace switch: expected line " .. line)
     end
+    -- The command-line window, opened from a tile: Neovim cannot close the window it came from, so
+    -- a panel that hides for it leaves that tile behind. The wait lets the scheduled work run
+    -- while the command-line window is still open.
+    vim.api.nvim_feedkeys(vim.keycode("q::lua vim.wait(200)<CR>"), "nx", false)
+    local host = tile_window(tile_buffers[1])
+    assert_true(host and vim.api.nvim_win_is_valid(host) and vim.api.nvim_win_is_valid(file_tile),
+      "the command-line window closed the panel around the editor tile")
+    assert_true(vim.fn.getcmdwintype() == "" and vim.api.nvim_get_current_win() == file_tile,
+      "the command-line window stayed open behind the panel")
     vim.cmd.quit()
     terminal_io.stop(away)
     wait_until("the other workspace's session closes", function() return not vim.api.nvim_buf_is_valid(away) end, 3000)

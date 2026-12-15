@@ -189,7 +189,7 @@ nvim-lock: ## Refresh nvim/lazy-lock.json from the installed Neovim config.
 	cp ~/.config/nvim/lazy-lock.json ./nvim/lazy-lock.json
 
 nvim-test: verify-agent-clis ## Run headless Neovim smoke tests in JOBS parallel Neovims (default 4; ONLY="<part of a test name>" runs a subset)
-	nvim --headless -u NONE "+luafile tests/nvim-agent-send-test.lua"
+	nvim --headless -u NONE -i NONE "+luafile tests/nvim-agent-send-test.lua"
 	ONLY="$(ONLY)" JOBS="$(JOBS)" sh ./tests/run-nvim-smoke-tests.sh
 
 agent-clis: ## Install terminal agent CLIs used by Neovim

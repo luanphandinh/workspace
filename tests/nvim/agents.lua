@@ -1344,7 +1344,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     write(reference, { '{"fixture": true}' })
     local socket = vim.fn.tempname() .. ".sock"
     local child = vim.fn.jobstart({
-      "nvim", "--headless", "--embed", "--listen", socket, "-c", "luafile " .. vim.fn.fnameescape(script),
+      "nvim", "--headless", "--embed", "-i", "NONE", "--listen", socket, "-c", "luafile " .. vim.fn.fnameescape(script),
     }, {
       cwd = repo,
       env = { LUANPHAN_AGENT_TMUX_SOCKET = agent_socket(script) },

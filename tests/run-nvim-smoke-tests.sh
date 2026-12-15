@@ -10,9 +10,10 @@ i=1
 while [ "$i" -le "$jobs" ]; do
 	# Its own cache folder too: Neovims sharing one compile Lua into the same cache files at once and
 	# read each other's half-written ones, so a cold cache makes require() return `true`.
+	# -i NONE: no ShaDa, or every test Neovim writes its marks and history into the user's own file.
 	XDG_CACHE_HOME="$tmp/cache-$i" NVIM_RECENT_PATHS_FILE="$tmp/recent-paths-$i.json" GOWORK=off \
 		LUANPHAN_AGENT_BACKEND=tmux SHARD="$i/$jobs" \
-		nvim --headless "+luafile tests/nvim-smoke-test.lua" +qa >"$tmp/out-$i" 2>&1 &
+		nvim --headless -i NONE "+luafile tests/nvim-smoke-test.lua" +qa >"$tmp/out-$i" 2>&1 &
 	pids="$pids $!"
 	i=$((i + 1))
 done

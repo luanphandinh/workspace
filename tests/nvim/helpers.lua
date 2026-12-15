@@ -110,7 +110,7 @@ local function child_nvim_luafile_command(cwd, script)
     "if not ok then io.stderr:write(tostring(err) .. '\\n'); vim.cmd('cquit') end",
   }, "; ")
 
-  return "cd " .. vim.fn.shellescape(cwd) .. " && " .. env .. "GOWORK=off nvim --headless " .. vim.fn.shellescape("+lua " .. lua) .. " +qa 2>&1"
+  return "cd " .. vim.fn.shellescape(cwd) .. " && " .. env .. "GOWORK=off nvim --headless -i NONE " .. vim.fn.shellescape("+lua " .. lua) .. " +qa 2>&1"
 end
 
 local function write_executable(path, lines)
