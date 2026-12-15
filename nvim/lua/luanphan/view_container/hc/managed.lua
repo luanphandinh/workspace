@@ -298,7 +298,8 @@ function M.create(opts)
       if not held then return end
       local data = table.concat(held.data)
       held.data, held.flushed = {}, vim.uv.now()
-      if data:find(screen_start, 1, true) or vim.uv.now() - held.since > 1000 or pane.job ~= job then
+      if data:find(screen_start, 1, true) then pane.whole = job end
+      if pane.whole == job or vim.uv.now() - held.since > 1000 or pane.job ~= job then
         held.timer:stop()
         held.timer:close()
         held = nil
@@ -361,7 +362,18 @@ function M.create(opts)
     local width, height = window_size(pane)
     if not width then return end
     if width ~= pane.width or height ~= pane.height then pane.dirty = true end
-    if pane.dirty and pane.job and not pane.settle then vim.schedule(function() settle_then_refresh(pane) end) end
+    local first = not pane.seen
+    pane.seen = true
+    if not (pane.dirty and pane.job) or pane.settle then return end
+    -- A pane adopted at a start has hc's size until its first window, so its first show always
+    -- attaches again. Nothing is settling then: the screen made for the other size is cleared, and
+    -- the attach starts as soon as the code that opened the window returns. (Not before the first
+    -- attach's screen is in: its history comes ahead of that screen and is not sent again.)
+    if first and pane.whole == pane.job then
+      pcall(api.nvim_chan_send, pane.term, "\27[H\27[2J")
+      return vim.schedule(function() refresh(pane) end)
+    end
+    vim.schedule(function() settle_then_refresh(pane) end)
   end
 
   local function check_sizes()
@@ -596,10 +608,11 @@ function M.create(opts)
     pcall(api.nvim_chan_send, record.term, "\0277")
     -- Output only changes or appends lines, and scrollback is trimmed at the top. Lines removed
     -- further down mean Neovim resized the terminal and back, with no size left to notice.
+    -- Before an attach's first screen they do not matter: that screen replaces what was resized.
     api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, _, first, last, new_last)
         if state.buffers[buf] ~= record then return true end
-        if new_last < last and first > 0 and not record.dirty then
+        if new_last < last and first > 0 and not record.dirty and record.painted == record.job then
           record.dirty = true
           record.rewraps = (record.rewraps or 0) + 1
           vim.schedule(function() check_size(record) end)

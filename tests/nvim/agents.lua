@@ -2067,9 +2067,21 @@ beat:start(50, 50, function()
   longest_stall = math.max(longest_stall, (now - last_beat) / 1e6)
   last_beat = now
 end)
-assert(herdr.open("terminal"))
-local buf = vim.api.nvim_get_current_buf()
+-- A start adopts the running terminals before any is shown.
+local adopted = herdr.instances()[1]
+assert(adopted and adopted.bufnr and vim.fn.bufwinid(adopted.bufnr) == -1, "the running terminal was not adopted out of view")
+local buf = adopted.bufnr
 local address = vim.b[buf].luanphan_hc_terminal
+wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
+-- It has hc's size until its first window, so its first show attaches again at the window's
+-- size: at once, not after the wait for a layout to settle, and only once.
+local pane = vim.luanphan_agent_hc.buffers[buf]
+local adopted_with = pane.job
+assert(herdr.open("terminal") and vim.api.nvim_get_current_buf() == buf, "the adopted terminal did not open")
+assert(vim.wait(40, function() return pane.job ~= adopted_with end, 1), "the first show of an adopted terminal waited before it attached at the window's size")
+local shown_with = pane.job
+vim.wait(400)
+assert(pane.job == shown_with, "the first show of an adopted terminal attached twice")
 wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
 vim.wait(500)
 beat:stop()
