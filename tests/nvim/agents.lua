@@ -1875,6 +1875,18 @@ terminal.send(buf, "sh -c 'printf \"\\033]7501;app=demo:state=blocked:kind=quest
 wait("the status hc reports", function() return vim.b[buf].luanphan_view_status == "blocked" end)
 terminal.send(buf, "\3")
 wait("the status cleared when the program ended", function() return vim.b[buf].luanphan_view_status == "clear" end)
+-- A shell says when a command starts and how it ended (prompt marks): hc keeps no status for a
+-- shell at its prompt, so the pane reads the marks itself.
+terminal.send(buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;3\\007'\r")
+wait("a running command's status", function() return vim.b[buf].luanphan_view_status == "working" end)
+wait("a failed command's status", function() return vim.b[buf].luanphan_view_status == "error" end)
+-- A program in that command reports its own status through hc. When it ends, hc's status ends
+-- too, before or after the shell's word arrives: the pane is left with how the command went.
+terminal.send(buf, "printf '\\033]133;C\\007'; sh -c 'printf \"\\033]7501;app=demo:state=blocked\\007\"; sleep 1'; printf '\\033]133;D;0\\007'\r")
+wait("the status of a program in the command", function() return vim.b[buf].luanphan_view_status == "blocked" end)
+wait("the command's result after its program ended", function() return vim.b[buf].luanphan_view_status == "done" end)
+vim.wait(700)
+assert(vim.b[buf].luanphan_view_status == "done", "the command's result was lost: " .. tostring(vim.b[buf].luanphan_view_status))
 -- A terminal the herdr app starts in a space joins the panel while Neovim runs. Its kind (and so
 -- its icon) is the program hc sees in it: a shell first, then the agent that reports itself.
 local app_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }

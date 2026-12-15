@@ -294,6 +294,13 @@ if [ -n "$zsh_bin" ]; then
   grep -Fq 'forward-word' "$tmp/zsh-option-arrow-bindings"
   grep -qx 'init zsh --cmd z' "$log"
   grep -qx -- '--zsh' "$fzf_log"
+	test_stage='zsh command start and end marks'
+  # Each command is marked as started, then as ended with its exit code; an empty line is not a command.
+  printf '%s\n' '. "$WORKSPACE_SHELL"' 'true' '' 'sh -c "exit 7"' 'echo hi' |
+    WORKSPACE_SHELL="$repo_root/bin/shell/workspace.sh" PATH="$fakebin:/usr/bin:/bin" HOME="$tmp/home" "$zsh_bin" -fis \
+    2>/dev/null | od -An -c | tr -d ' \n' > "$tmp/zsh-command-marks"
+  mark_start='033]133;C\a'
+  test "$(cat "$tmp/zsh-command-marks")" = "${mark_start}033]133;D;0\a${mark_start}033]133;D;7\a${mark_start}hi\n033]133;D;0\a"
 fi
 
 : > "$log"

@@ -502,6 +502,20 @@ local function test_agent_view_container(repo)
     wait_until("spinner turns into a checkmark", function()
       return status_icon(main, other_buf) == "✓"
     end, 3000)
+    -- A shell's prompt marks: a command started, failed, then one ended well.
+    terminal_io.send(other_buf, "\27]133;C\7")
+    wait_until("a running command shows the spinner", function()
+      local icon = status_icon(main, other_buf)
+      return icon and vim.fn.char2nr(icon) >= 0x2800 and vim.fn.char2nr(icon) <= 0x28ff
+    end, 3000)
+    terminal_io.send(other_buf, "\27]133;D;2\7")
+    wait_until("a failed command shows a cross", function()
+      return status_icon(main, other_buf) == "✗"
+    end, 3000)
+    terminal_io.send(other_buf, "\27]133;C\7\27]133;D;0\7")
+    wait_until("a command that ended well shows a checkmark", function()
+      return status_icon(main, other_buf) == "✓"
+    end, 3000)
     assert_true(vim.api.nvim_get_current_win() == sidebar, "status update moved focus")
 
     local function read_sidebar()

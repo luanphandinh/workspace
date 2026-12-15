@@ -22,6 +22,18 @@ case $- in
     if [ -n "${ZSH_VERSION:-}" ]; then
       bindkey "$(printf '\033[1;3D')" backward-word
       bindkey "$(printf '\033[1;3C')" forward-word
+      # Tells the terminal when a command starts and how it ended (prompt marks, OSC 133), so a
+      # pane showing this shell can show a running command and whether the last one failed.
+      _workspace_command_start() { _workspace_command=1; printf '\033]133;C\007'; }
+      _workspace_command_end() {
+        local code=$?
+        [ -n "${_workspace_command:-}" ] || return 0
+        _workspace_command=
+        printf '\033]133;D;%s\007' "$code"
+      }
+      autoload -Uz add-zsh-hook
+      add-zsh-hook preexec _workspace_command_start
+      add-zsh-hook precmd _workspace_command_end
     elif [ -n "${BASH_VERSION:-}" ]; then
       bind '"\e[1;3D": backward-word'
       bind '"\e[1;3C": forward-word'

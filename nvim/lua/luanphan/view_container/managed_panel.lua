@@ -133,7 +133,9 @@ function M.create(owner, opts)
   local function adopt(buf, data)
     local vars = vim.b[buf]
     vars.luanphan_view_thread_id = data.thread_id
-    vars.luanphan_view_status = data.status
+    -- A shell's command that was running when the pane was saved may have ended unseen since.
+    local stale = data.status == "working" and providers[data.kind] and providers[data.kind].shell
+    vars.luanphan_view_status = not stale and data.status or nil
     vars.luanphan_view_last_used = data.used
     vars.luanphan_view_used_at = data.used_at
     vars.luanphan_view_saved_label = data.label
@@ -175,6 +177,17 @@ function M.create(owner, opts)
     local kind = vim.b[bufnr].luanphan_view_kind
     local provider = providers[kind]
     if not provider or not sequence then return end
+    -- A shell's word on its command. It is kept beside the pane's status, which a program
+    -- running in the shell may hold for a while: see backend.on_status below.
+    local command = pane_status.from_shell(sequence)
+    if command then
+      return vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(bufnr) then return end
+        vim.b[bufnr].luanphan_view_command_status = command
+        if backend.reports_status and backend.reports_status(bufnr) then return end
+        apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = command })
+      end)
+    end
     local decode = provider.status and provider.status.decode or pane_status.from_osc
     local status = decode(sequence)
     local title = terminal.request_title(sequence)
@@ -199,7 +212,12 @@ function M.create(owner, opts)
 
   if backend.on_status then
     backend.on_status(function(bufnr, status)
-      if vim.api.nvim_buf_is_valid(bufnr) then apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = status }) end
+      if not vim.api.nvim_buf_is_valid(bufnr) then return end
+      -- The program that held the status ended. When the shell has said since how its command
+      -- went, the pane shows that; a command still running leaves the pane without a status.
+      local command = vim.b[bufnr].luanphan_view_command_status
+      if status == "clear" and (command == "done" or command == "error") then status = command end
+      apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = status })
     end)
   end
 

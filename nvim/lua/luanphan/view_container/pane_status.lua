@@ -10,7 +10,7 @@ local icons = {
   idle = { "·", "Comment" },
   done = { "✓", "DiagnosticOk" },
   blocked = { "!", "DiagnosticWarn" },
-  error = { "!", "DiagnosticError" },
+  error = { "✗", "DiagnosticError" },
 }
 
 -- Returns true when the status changed, so callers redraw only then.
@@ -27,6 +27,14 @@ end
 -- Programs report their state with `OSC 7501 ; state=<status>:app=<name>...`.
 function M.from_osc(sequence)
   return sequence:match("^\27%]7501;state=(%a+)")
+end
+
+-- Shells report a command's start and end with the prompt marks `OSC 133 ; C` and
+-- `OSC 133 ; D ; <exit code>`: working while it runs, then done, or error when it failed.
+function M.from_shell(sequence)
+  local mark, code = sequence:match("^\27%]133;([CD]);?(%d*)")
+  if mark == "C" then return "working" end
+  if mark == "D" then return (code == "" or code == "0") and "done" or "error" end
 end
 
 -- Window bar status callback: glyph, highlight, and whether the glyph is animated.
