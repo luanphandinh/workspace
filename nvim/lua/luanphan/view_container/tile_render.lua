@@ -48,15 +48,26 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 
 -- Each new tile takes the second half of the last one. The splits alternate, starting with left
 -- and right for the "vertical" layout, or with top and bottom for "horizontal".
-local function tile_geometry(geometry, count, tile_layout)
+-- Containers that have shown tiles: the ones a drag can be for.
+local tiled = setmetatable({}, { __mode = "k" })
+
+-- Each tile takes a share of the room the tiles before it left, the tiles after it get the rest:
+-- half, or what a drag of the line between them set (`shares`, by tile). Also returns those
+-- lines: where each one's room starts along and across the split, its size, and the tile's part.
+local function tile_geometry(geometry, count, tile_layout, shares)
 	local inset = geometry.border == "none" and 0 or 2
 	local last = { row = geometry.row, col = geometry.col, width = geometry.width + inset, height = geometry.height + inset }
-	local tiles = { last }
+	local tiles, dividers = { last }, {}
 	for index = 2, count do
 		local next_tile = vim.tbl_extend("force", {}, last)
 		local vertical = (index % 2 == 0) == (tile_layout ~= "horizontal")
 		local axis, offset = vertical and "width" or "height", vertical and "col" or "row"
-		last[axis] = math.floor(next_tile[axis] / 2)
+		local share = shares and shares[index - 1]
+		last[axis] = share and math.floor(next_tile[axis] * share + 0.5) or math.floor(next_tile[axis] / 2)
+		dividers[index - 1] = {
+			axis = axis, from = next_tile[offset], size = next_tile[axis], first = last[axis],
+			cross_from = vertical and last.row or last.col, cross_size = vertical and last.height or last.width,
+		}
 		next_tile[axis] = next_tile[axis] - last[axis]
 		next_tile[offset] = next_tile[offset] + last[axis]
 		tiles[index], last = next_tile, next_tile
@@ -69,7 +80,7 @@ local function tile_geometry(geometry, count, tile_layout)
 		tile.border = "single"
 		tile.zindex = geometry.zindex
 	end
-	return tiles
+	return tiles, dividers
 end
 
 function M.can_tile(geometry, count, tile_layout)
@@ -90,7 +101,7 @@ end
 local function reset_tiles(self, closing)
 	local anchor = self.tile_anchor
 	if anchor ~= closing then set_tile_highlights(anchor, nil, false) end
-	self.tile_anchor, self.tile_windows, self.tile_highlight_key = nil, nil, nil
+	self.tile_anchor, self.tile_windows, self.tile_highlight_key, self.tile_dividers = nil, nil, nil, nil
 	if self.tile_autocmd then
 		pcall(vim.api.nvim_del_autocmd, self.tile_autocmd)
 		self.tile_autocmd = nil
@@ -150,7 +161,11 @@ end
 
 local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	if #tabs == 0 then return end
-	local layout = tile_geometry(geometry, #tabs, tile_layout)
+	-- Dragged sizes are kept for each context, in memory only.
+	local key = type(context) == "table" and context.id or context
+	local layout, dividers = tile_geometry(geometry, #tabs, tile_layout, self.tile_shares and self.tile_shares[key])
+	-- Sizes that no longer fit (the screen got smaller) give way to the even split.
+	if not layout then layout, dividers = tile_geometry(geometry, #tabs, tile_layout) end
 	if not layout then return end
 	if self.tile_anchor ~= anchor then
 		clear_tiles(self)
@@ -218,9 +233,80 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	end
 	if scratch then vim.api.nvim_buf_delete(scratch, { force = true }) end
 	self.tile_windows = windows
+	self.tile_dividers, self.tile_share_key, self.tile_frame = dividers, key, { geometry, #tabs, tile_layout }
+	tiled[self] = true
 	close_unused_tiles(anchor, windows)
 	return panes
 end
+
+-- Dragging the line between two tiles with the mouse moves it. The line is the two border
+-- columns (or rows) where a tile meets the ones after it.
+local drag
+
+local function divider_at(row, col)
+	local found, front
+	for self in pairs(tiled) do
+		local anchor = self.tile_anchor
+		local config = anchor and vim.api.nvim_win_is_valid(anchor) and vim.api.nvim_win_get_config(anchor)
+		-- Of two panels on screen, the one in front gets the drag.
+		if config and not config.hide and (not front or config.zindex > front) then
+			for index, divider in ipairs(self.tile_dividers or {}) do
+				local along, across = col, row
+				if divider.axis == "height" then along, across = row, col end
+				local grab = along - divider.from - divider.first
+				if (grab == -1 or grab == 0) and across >= divider.cross_from
+					and across < divider.cross_from + divider.cross_size then
+					found, front = { self = self, index = index, divider = divider, grab = grab }, config.zindex
+					break
+				end
+			end
+		end
+	end
+	return found
+end
+
+local function drag_to(row, col)
+	local self, divider = drag.self, drag.divider
+	local least = divider.axis == "width" and 8 or 4
+	if divider.size < 2 * least then return end
+	local along = divider.axis == "width" and col or row
+	local first = math.max(least, math.min(divider.size - least, along - drag.grab - divider.from))
+	if first == (drag.first or divider.first) then return end
+	local geometry, count, tile_layout = unpack(self.tile_frame)
+	self.tile_shares = self.tile_shares or {}
+	local shares = vim.tbl_extend("force", {}, self.tile_shares[self.tile_share_key] or {})
+	shares[drag.index] = first / divider.size
+	if not tile_geometry(geometry, count, tile_layout, shares) then return end
+	drag.first, self.tile_shares[self.tile_share_key] = first, shares
+	if drag.pending then return end
+	drag.pending = true
+	local moving = drag
+	vim.schedule(function()
+		moving.pending = nil
+		if self.tile_anchor then self:relayout() end
+	end)
+end
+
+local mouse_keys = {
+	[vim.keycode("<LeftMouse>")] = "press", [vim.keycode("<LeftDrag>")] = "drag", [vim.keycode("<LeftRelease>")] = "release",
+}
+-- Seen before the key reaches its window: an empty string takes the key away from it.
+vim.on_key(function(key)
+	local event = mouse_keys[key]
+	if not event or (event ~= "press" and not drag) then return end
+	local ok, taken = pcall(function()
+		local mouse = vim.fn.getmousepos()
+		local row, col = mouse.screenrow - 1, mouse.screencol - 1
+		if event == "press" then
+			drag = divider_at(row, col)
+			return drag ~= nil
+		end
+		if event == "drag" then drag_to(row, col) else drag = nil end
+		return true
+	end)
+	if not ok then drag = nil end
+	if ok and taken then return "" end
+end, vim.api.nvim_create_namespace("LuanphanTileResize"))
 
 function M.display(self, anchor, context, geometry, style, visible_tabs, tile_layout)
 	self.display_style = style

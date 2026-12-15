@@ -190,6 +190,27 @@ assert(left.col == full.col and left.col + left.width + 2 == right.col
   "split panes did not fill the Neovim tile area")
 assert(vim.deep_equal(right.border[1], { "┏", "DiagnosticOk" }) and left.border[1] == "┌",
   "view mode should show a heavy green border only on the focused tile")
+-- Dragging the line between the two tiles with the mouse moves it, and the tmux panes follow.
+-- The line is both borders: the right tile's left one, then the left tile's right one.
+local function drag_line(from_col, to_col)
+  for index, step in ipairs({ { "press", from_col }, { "drag", to_col }, { "release", to_col } }) do
+    vim.defer_fn(function() api.nvim_input_mouse("left", step[1], "", 0, left.row + 5, step[2]) end, 40 * index)
+  end
+  vim.defer_fn(function() api.nvim_input("<Esc>") end, 160)
+  api.nvim_feedkeys("i", "xt!", false)
+end
+drag_line(right.col, right.col - 10)
+wait(function()
+  local narrow, wide = config(first), config(second)
+  return narrow.width == left.width - 10 and wide.col == right.col - 10 and wide.width == right.width + 10
+    and same_grid(first) and same_grid(second)
+end, "dragging the line between two tiles resized them")
+assert(active() == second, "dragging the line between two tiles moved the focus")
+drag_line(right.col - 11, right.col - 1)
+wait(function()
+  return vim.deep_equal(config(first), left) and vim.deep_equal(config(second), right)
+    and same_grid(first) and same_grid(second)
+end, "dragging the line back gave the tiles their sizes back")
 local pane = require("luanphan.view_container.tmux.pane").for_buffer(api.nvim_get_current_buf())
 local client = pane.client
 vim.wait(50, function() return false end)
