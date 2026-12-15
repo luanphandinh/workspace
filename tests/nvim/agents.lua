@@ -2018,6 +2018,31 @@ end
 assert(terminal.stop(second), "could not stop the second tile")
 wait("the second tile closed", function() return vim.fn.bufwinid(second) == -1 end)
 vim.wait(300)
+-- A switch to a workspace with more tiles opens windows while this terminal is the current
+-- buffer. A new window shows the current buffer until its own is set: a larger one resized this
+-- terminal for a moment, so coming back attached it again, and its program saw two resizes.
+local here, there = vim.fn.getcwd(), vim.fn.getcwd() .. "/tiles"
+vim.fn.mkdir(there, "p")
+local function jump(lhs, shown, cwd)
+  vim.fn.maparg(lhs, "n", false, true).callback()
+  wait(lhs .. " to " .. cwd, function() return vim.fn.bufwinid(shown) ~= -1 and vim.fn.getcwd() == cwd end)
+  vim.wait(400)
+end
+vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
+vim.cmd.stopinsert()
+local attach = panes[buf].job
+vim.cmd.cd(there)
+assert(herdr.new("terminal", { view_mode = true }))
+local third = vim.api.nvim_get_current_buf()
+assert(herdr.new("terminal", { view_mode = true }))
+local fourth = vim.api.nvim_get_current_buf()
+assert(vim.fn.bufwinid(third) ~= -1 and vim.fn.bufwinid(fourth) ~= -1, "the other workspace does not show two tiles")
+jump("<C-o>", buf, here)
+jump("<C-i>", fourth, there)
+jump("<C-o>", buf, here)
+assert(panes[buf].job == attach, "a switch to a workspace with more tiles and back attached the terminal again")
+for _, pane_buf in ipairs({ third, fourth }) do assert(terminal.stop(pane_buf), "could not stop a tile of the other workspace") end
+wait("the other workspace's tiles closed", function() return not panes[third] and not panes[fourth] end)
 -- The herdr app shows it: a tab in the space for its folder.
 local layout = app_layout()
 assert(layout:find('"terminal":"' .. address .. '"', 1, true), "terminal is not in the app layout: " .. layout)

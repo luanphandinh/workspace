@@ -765,7 +765,8 @@ function M.create(opts)
 
   local events = api.nvim_create_augroup(opts.augroup, { clear = true })
   -- Not WinNew: a window being opened lists the current buffer for a moment, at the new window's
-  -- size, but Neovim does not resize the terminal for it.
+  -- size. Only a larger one resizes the terminal; the panel's own windows avoid that
+  -- (terminal.new_window), and the line watch in `attach` notices any other.
   api.nvim_create_autocmd({ "WinResized", "WinClosed", "VimResized", "BufWinEnter" }, { group = events, callback = check_sizes })
   -- A window is often resized for the next layout just before it shows another buffer, and this
   -- is the last moment that size can be seen.

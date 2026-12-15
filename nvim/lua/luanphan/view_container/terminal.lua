@@ -115,6 +115,21 @@ function M.configure_window(win, highlights)
   api.nvim_set_option_value("winhighlight", highlights, { win = win, scope = "local" })
 end
 
+-- A new window shows the current buffer until its own is set, and Neovim sizes a terminal to the
+-- largest window showing it. Opened from a terminal, a taller or wider window resizes that
+-- terminal and back within one call: its screen is rewrapped, and a backend has to send it whole
+-- again, which the program sees as two resizes. So the window opens from one with no terminal.
+function M.new_window(buf, enter, config)
+  if vim.bo.buftype ~= "terminal" then return api.nvim_open_win(buf, enter, config) end
+  local from = vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
+    return vim.bo[api.nvim_win_get_buf(win)].buftype ~= "terminal" and not vim.wo[win].winfixbuf
+  end)
+  if not from then return api.nvim_open_win(buf, enter, config) end
+  local win = api.nvim_win_call(from, function() return api.nvim_open_win(buf, false, config) end)
+  if enter then api.nvim_set_current_win(win) end
+  return win
+end
+
 -- Panel floats are plain windows, not style "minimal": Neovim saves a buffer's window options when
 -- it leaves a plain window and restores them when it comes back, but never for a minimal one. A
 -- terminal that comes back without its winbar gets one more row for a moment, and Neovim pulls a
@@ -123,7 +138,7 @@ end
 function M.open_window(buf, enter, config)
   local placeholder = api.nvim_create_buf(false, true)
   vim.bo[placeholder].bufhidden = "wipe"
-  local win = api.nvim_open_win(placeholder, enter, config)
+  local win = M.new_window(placeholder, enter, config)
   apply_window_options(win)
   if buf then api.nvim_win_set_buf(win, buf) end
   return win

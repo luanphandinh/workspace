@@ -536,7 +536,8 @@ function Bar:layout(anchor, layout)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = self.opts.filetype or "window-bar"
-  self.win = api.nvim_open_win(buf, false, vim.tbl_extend("force", frame, { style = "minimal" }))
+  self.win = require("luanphan.view_container.terminal").new_window(buf, false,
+    vim.tbl_extend("force", frame, { style = "minimal" }))
   vim.w[self.win].luanphan_view_companion_anchor = anchor
   vim.w[anchor].luanphan_window_bar = self.win
   vim.wo[self.win].wrap = false
