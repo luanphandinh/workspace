@@ -20,32 +20,8 @@ local title_status = {
   ["❓"] = "blocked", ["🔐"] = "blocked", ["✅"] = "idle",
 }
 
--- Without an id, `--resume` opens Cursor's chat picker.
 function M.resume(id)
   return { "--resume", id }
-end
-
-M.defaults.args = M.resume()
-
--- Cursor's chat picker always opens on "All chats"; the right arrow switches it to "This workspace".
-function M.on_launch(bufnr, command)
-  if command[#command] ~= "--resume" then return end
-  local timer, ticks = vim.uv.new_timer(), 0
-  timer:start(100, 100, vim.schedule_wrap(function()
-    if timer:is_closing() then return end
-    ticks = ticks + 1
-    local done = ticks > 150 or not vim.api.nvim_buf_is_valid(bufnr)
-    if not done then
-      for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
-        if line:find("All chats", 1, true) and line:find("This workspace", 1, true) then
-          require("luanphan.view_container.terminal").send(bufnr, "\27[C")
-          done = true
-          break
-        end
-      end
-    end
-    if done then timer:stop(); timer:close() end
-  end))
 end
 
 function M.display_title(title)
