@@ -1076,6 +1076,9 @@ local function test_drawn_cursor_follows_painted_cell()
     return "\27[2K\27[1A\27[2K\27[1A\27[2K\27[1A\27[2K\27[G top\r\n > " .. text .. painted .. " rest\r\n bottom\r\n"
   end
   local cell = "\27[7m \27[27m"
+  api.nvim_chan_send(term, "\27[999;1H")
+  local rows = tonumber(cursor():match("%[(%d+);"))
+  api.nvim_chan_send(term, "\27[H")
   drawn.write(state, term, "intro\r\n\27[?25l\r\n\r\n\r\n" .. update("", "\27[7mP\27[27m"), true)
   assert_true(cursor() == "ESC[3;4R", "the cursor is not on the painted cell: " .. cursor())
   drawn.write(state, term, update("he", cell), true)
@@ -1099,6 +1102,24 @@ local function test_drawn_cursor_follows_painted_cell()
   vim.wait(100)
   local lines = table.concat(api.nvim_buf_get_lines(buf, 0, 4, false), "|")
   assert_true(lines == "intro| top| > heya!  rest| bottom", "the program's lines are broken: " .. lines)
+  -- A menu under the input line: only the lines under the painted cell are erased and written
+  -- again, when it opens and when its selection moves. The cursor stays on the cell.
+  local function menu(erased, first, more)
+    return ("\27[2K\27[1A"):rep(erased) .. "\27[2K\27[G " .. first .. "\r\n /two\r\n /three\r\n" .. (" /more\r\n"):rep(more or 0)
+  end
+  drawn.write(state, term, update("heya!", cell), true)
+  assert_true(cursor() == "ESC[3;9R", "the cursor is not on the painted cell: " .. cursor())
+  drawn.write(state, term, menu(1, ">/one"), true)
+  assert_true(cursor() == "ESC[3;9R", "a menu opening under the input line took the cursor: " .. cursor())
+  drawn.write(state, term, menu(3, " /one"), true)
+  assert_true(cursor() == "ESC[3;9R", "a move in the menu under the input line took the cursor: " .. cursor())
+  -- A longer menu than the screen has rows for scrolls the screen by two rows, and the painted
+  -- cell with it.
+  drawn.write(state, term, menu(3, " /one", rows - 5), true)
+  assert_true(cursor() == "ESC[1;9R", "the cursor did not follow the painted cell as the screen scrolled: " .. cursor())
+  -- The menu closes: everything from the input line down is written again, with no cursor now.
+  drawn.write(state, term, ("\27[2K\27[1A"):rep(rows - 1) .. "\27[2K\27[G > heya! rest\r\n bottom\r\n", true)
+  assert_true(cursor() == "ESC[3;1R", "an update that erased the painted cell's line kept the cursor: " .. cursor())
   api.nvim_buf_delete(buf, { force = true })
 end
 

@@ -45,6 +45,37 @@ local function painted_cell(chunk)
   return found
 end
 
+-- Follows a program's output from index `from` on. `below` is how many rows under the painted
+-- cell the cursor is: these programs erase their lines going up a row at a time and write them
+-- again with line feeds, and often only the lines under the cell (a menu under an input box).
+-- Returns the new count; false when a line erase hits the cell's own row, so the cell is gone;
+-- nil when the output puts the cursor somewhere outright and the count is lost.
+local function follow(chunk, from, below)
+  if #chunk - from > 65536 then return nil end
+  local at = chunk:find("[\n\27]", from)
+  while at do
+    if chunk:byte(at) == 10 then
+      below = below + 1
+    else
+      local count, final = chunk:match("^%[([%d;?]*)(%a)", at + 1)
+      if final == "A" then
+        below = below - math.max(1, tonumber(count) or 1)
+      elseif final == "B" then
+        below = below + math.max(1, tonumber(count) or 1)
+      elseif final == "K" then
+        if below == 0 then return false end
+      elseif final == "J" then
+        return false
+      elseif final == "H" or final == "f" or final == "d" or final == "E" or final == "F"
+        or (not final and chunk:find("^[78M]", at + 1)) then
+        return nil
+      end
+    end
+    at = chunk:find("[\n\27]", at + 1)
+  end
+  return below
+end
+
 -- One per terminal, and a new one whenever the terminal's screen is written afresh (`previous`
 -- is the one it replaces: answers still on their way to it are not the program's to see).
 function M.new(previous)
@@ -73,12 +104,25 @@ function M.write(self, term, chunk, enabled)
   if at then
     chunk = chunk:sub(1, at - 1) .. position_request .. chunk:sub(at)
     self.turn = (self.turn or 0) + 1
-    self.asked[#self.asked + 1] = self.turn
+    self.asked[#self.asked + 1] = { turn = self.turn }
     self.wanted, self.cell = self.turn, nil
-  elseif not watching or chunk:find("\27%[[0-3]?[JK]") then
-    -- An update that erases lines and paints no cursor has taken the cursor away. Any other
-    -- output (a title, a status report) leaves the painted cell where it was.
-    self.wanted, self.cell = nil, nil
+    self.below = follow(chunk, at, 0)
+  elseif not watching then
+    self.below = false
+  elseif self.below then
+    -- An update that paints no cursor has taken it away when it erases the cell's row. Output
+    -- that leaves that row alone (the lines under it, a title, a status report) has not.
+    self.below = follow(chunk, 1, self.below)
+  end
+  -- With the count lost, any erase may have been the cell's row.
+  if not at and self.below == nil and chunk:find("\27%[[0-3]?[JK]") then self.below = false end
+  if self.below == false then self.wanted, self.cell, self.below = nil, nil, nil end
+  -- Lines written under the cell can scroll the screen, and the cell with it. So after a whole
+  -- update (it ends with its last line's end, not inside a sequence) the terminal is asked where
+  -- the cursor is now: the cell is `below` rows above that.
+  if self.wanted and self.below and chunk:sub(-1) == "\n" then
+    chunk = chunk .. position_request
+    self.asked[#self.asked + 1] = { turn = self.wanted, below = self.below }
   end
   self.writing = true
   pcall(api.nvim_chan_send, term, restore .. chunk)
@@ -96,11 +140,18 @@ function M.take_answers(self, data)
       self.stray = self.stray - 1
       return ""
     end
-    local turn = table.remove(self.asked, 1)
-    if not turn then return nil end
+    local asked = table.remove(self.asked, 1)
+    if not asked then return nil end
+    local turn = asked.turn
     if turn == self.wanted then
-      self.cell = { tonumber(row), tonumber(column) }
-      if not self.writing then
+      if not asked.below then
+        self.cell = { tonumber(row), tonumber(column) }
+      elseif self.cell then
+        self.cell[1] = tonumber(row) - asked.below
+        -- Scrolled off the top of the screen.
+        if self.cell[1] < 1 then self.wanted, self.cell, self.below = nil, nil, nil end
+      end
+      if self.cell and not self.writing then
         vim.schedule(function()
           if self.wanted == turn and self.cell then place(self) end
         end)
