@@ -6,7 +6,6 @@ local close_workspace_diff
 local handle_workspace_diff_mouse
 local last_workspace_diff_repository = {}
 local code_window_state = {}
-local editor_option_template
 
 local editor_window_options = {
   "colorcolumn",
@@ -306,13 +305,10 @@ local function create_editor_window(tab)
     vim.api.nvim_set_current_tabpage(tab)
   end
 
-  vim.cmd("botright vnew")
-  local win = vim.api.nvim_get_current_win()
+  local win = require("luanphan.editor_window").open("botright vnew")
   local buf = vim.api.nvim_get_current_buf()
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].buflisted = false
-  local remembered = code_window_state[tab]
-  restore_window_options(win, remembered and remembered.options or editor_option_template)
 
   if previous_tab ~= tab and vim.api.nvim_tabpage_is_valid(previous_tab) then
     vim.api.nvim_set_current_tabpage(previous_tab)
@@ -332,7 +328,6 @@ local function remember_code_window(tab)
       win = win,
       options = options,
     }
-    editor_option_template = vim.deepcopy(options)
   end
 end
 
@@ -1139,15 +1134,6 @@ local function with_diffview(fn)
 end
 
 local function setup_diffview_keymaps()
-  vim.api.nvim_create_autocmd("VimEnter", {
-    once = true,
-    callback = function()
-      local startup_win = find_editor_window(vim.api.nvim_get_current_tabpage())
-      if startup_win then
-        editor_option_template = snapshot_window_options(startup_win)
-      end
-    end,
-  })
   -- Closes the diff when its tab is current, otherwise focuses or opens it.
   local toggle_diff = with_diffview(with_diff_repository(function(repo)
     open_diffview(repo)

@@ -15,6 +15,35 @@ function M.appearance(win)
   return options
 end
 
+-- What a window showing a file looks like: the configured options, taken once at startup. They
+-- cannot be read later: every window keeps its own copy of the "global" values, and a panel
+-- tile's or the file tree's copy holds that window's looks.
+local defaults
+
+function M.remember_defaults()
+  defaults = M.appearance()
+end
+
+function M.defaults()
+  return defaults or M.appearance()
+end
+
+function M.set_default(name, value)
+  if defaults then defaults[name] = value end
+end
+
+-- Opens a window for files with a split command. A new window copies the options of the window
+-- it is split from; split from a panel tile or the file tree, it and every file opened in it
+-- would look like that one (no line numbers, the tile's colors).
+function M.open(command)
+  vim.cmd(command)
+  local win = vim.api.nvim_get_current_win()
+  for name, value in pairs(M.defaults()) do
+    vim.api.nvim_set_option_value(name, value, { win = win })
+  end
+  return win
+end
+
 function M.apply_appearance(win, options)
   local scope = { win = win, scope = "local" }
   for _, name in ipairs(appearance_options) do

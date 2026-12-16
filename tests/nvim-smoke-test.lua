@@ -507,6 +507,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_git_diff_previews(worktree)
   end)
 
+  test("a file window made from a panel tile looks like an editor", function()
+    T.test_file_window_made_from_panel_tile_looks_like_editor()
+  end)
+
   test("git diff repository bar from workspace root", function()
     T.test_git_diff_repository_bar_from_workspace_root()
   end)

@@ -15,6 +15,7 @@ vim.o.scrolloff = 8
 vim.o.signcolumn = "yes" -- always show the signcolumn on the left side
 vim.o.wrap = false       -- no soft-wrap by default; toggle with <leader>-w or <leader>-W
 vim.o.linebreak = true   -- when wrap is on, break at word boundaries, not mid-word
+require("luanphan.editor_window").remember_defaults()
 vim.o.cmdheight = 1
 
 -- Statusline with LSP progress
@@ -249,7 +250,7 @@ local function new_buffer()
     end
   end
 
-  vim.cmd("rightbelow vnew")
+  require("luanphan.editor_window").open("rightbelow vnew")
 end
 
 -- On a panel (agents, terminal): the new buffer opens in its editor tile.
@@ -422,6 +423,7 @@ end, { desc = "Word wrap (current window)" })
 vim.keymap.set("n", "<leader>-W", function()
   local enabled = not vim.wo.wrap
   vim.o.wrap = enabled
+  require("luanphan.editor_window").set_default("wrap", enabled)
 
   for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
     for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do

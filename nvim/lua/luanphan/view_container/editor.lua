@@ -147,7 +147,7 @@ end
 local function main_appearance(anchor, main)
   local tabpage = api.nvim_win_get_tabpage(anchor)
   if main then editor_appearance[tabpage] = editors.appearance(main) end
-  return editor_appearance[tabpage] or editors.appearance()
+  return editor_appearance[tabpage] or editors.defaults()
 end
 
 local function tile_appearance(anchor)

@@ -468,8 +468,7 @@ function M.open(path, line, column)
     target = editor_window.find()
   end
   if not target then
-    vim.cmd("new")
-    target = vim.api.nvim_get_current_win()
+    target = editor_window.open("new")
   else
     vim.api.nvim_set_current_win(target)
   end

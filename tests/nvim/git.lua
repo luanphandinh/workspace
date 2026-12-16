@@ -879,6 +879,83 @@ local function test_git_diff_previews(worktree)
   close_diffview()
 end
 
+-- A tab with only the file tree, and a panel tile in front (a float with a terminal tile's
+-- window options). A file opened from there gets a new window, which must look like an editor
+-- and not like the tile it was split from: also for the next file in it, and after the diff
+-- has remembered the window and jumped back to it.
+local function test_file_window_made_from_panel_tile_looks_like_editor()
+  local tree_api = require("nvim-tree.api")
+  local original_cwd, original_tab = vim.fn.getcwd(), vim.api.nvim_get_current_tabpage()
+  local repo = vim.fn.tempname()
+  vim.fn.mkdir(repo, "p")
+  repo = realpath(repo)
+  run({ "git", "init", "-b", "main" }, repo)
+  run({ "git", "config", "user.name", "Example User" }, repo)
+  run({ "git", "config", "user.email", "example@example.invalid" }, repo)
+  write(repo .. "/tracked.txt", { "first" })
+  write(repo .. "/other.txt", { "other" })
+  run({ "git", "add", "." }, repo)
+  run({ "git", "commit", "-m", "fixture" }, repo)
+  write(repo .. "/tracked.txt", { "first", "changed" })
+
+  local function assert_editor_looks(win, when)
+    local looks = ("number=%s relativenumber=%s cursorline=%s signcolumn=%s winhighlight=%s"):format(
+      tostring(vim.wo[win].number), tostring(vim.wo[win].relativenumber), tostring(vim.wo[win].cursorline),
+      vim.wo[win].signcolumn, vim.wo[win].winhighlight)
+    assert_true(looks == "number=true relativenumber=true cursorline=true signcolumn=yes winhighlight=",
+      when .. " looks like the tile it was opened from: " .. looks)
+  end
+
+  local test_tab, tile
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew")
+    test_tab = vim.api.nvim_get_current_tabpage()
+    vim.cmd("cd " .. vim.fn.fnameescape(repo))
+    tree_api.tree.open({ path = repo, focus = true })
+    local tree_win = tree_api.tree.winid()
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if win ~= tree_win then vim.api.nvim_win_close(win, true) end
+    end
+    tile = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+      { relative = "editor", row = 2, col = 50, width = 60, height = 12, border = "single" })
+    require("luanphan.view_container.terminal").configure_window(tile, "NormalFloat:LuanphanInactiveTile,EndOfBuffer:")
+
+    local target = require("luanphan.telescope_find_opts").get_selection_window({ original_win_id = tile })
+    vim.api.nvim_set_current_win(target)
+    vim.cmd("edit " .. vim.fn.fnameescape(repo .. "/other.txt"))
+    assert_editor_looks(target, "a file opened from a panel tile")
+    vim.cmd("edit " .. vim.fn.fnameescape(repo .. "/tracked.txt"))
+    assert_editor_looks(target, "the next file in that window")
+
+    vim.api.nvim_set_current_win(tile)
+    invoke_map("<leader>gd")
+    wait_for_diffview()
+    wait_for_diffview_repository(repo)
+    local view = require("diffview.lib").get_current_view()
+    vim.api.nvim_set_current_win(view.cur_layout:get_main_win().id)
+    invoke_map("<leader>o")
+    assert_true(realpath(vim.api.nvim_buf_get_name(0)) == repo .. "/tracked.txt", "the diff's file did not open")
+    assert_true(vim.api.nvim_get_current_win() == target, "the diff's file did not open in the file window")
+    assert_editor_looks(target, "the file jumped to from the diff")
+  end, debug.traceback)
+
+  close_diffview()
+  if tile and vim.api.nvim_win_is_valid(tile) then vim.api.nvim_win_close(tile, true) end
+  if test_tab and vim.api.nvim_tabpage_is_valid(test_tab) then
+    vim.api.nvim_set_current_tabpage(test_tab)
+    tree_api.tree.close()
+    vim.cmd("tabclose!")
+  end
+  if vim.api.nvim_tabpage_is_valid(original_tab) then vim.api.nvim_set_current_tabpage(original_tab) end
+  vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
+  pcall(tree_api.tree.change_root, original_cwd)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(buf):find(repo, 1, true) then pcall(vim.api.nvim_buf_delete, buf, { force = true }) end
+  end
+  vim.fn.delete(repo, "rf")
+  assert_true(ok, tostring(err))
+end
+
 local function test_git_diff_repository_bar_from_workspace_root()
   local original_cwd = vim.fn.getcwd()
   local _, workspaces, station, workspace_name = make_project_scope_fixture()
@@ -1609,6 +1686,7 @@ return {
   test_deleted_workspace_falls_back_to_master_worktree_from_lazy_key = test_deleted_workspace_falls_back_to_master_worktree_from_lazy_key,
   test_deleted_workspace_started_at_workspace_falls_back_to_master_worktree = test_deleted_workspace_started_at_workspace_falls_back_to_master_worktree,
   test_git_diff_previews = test_git_diff_previews,
+  test_file_window_made_from_panel_tile_looks_like_editor = test_file_window_made_from_panel_tile_looks_like_editor,
   test_git_diff_repository_bar_from_workspace_root = test_git_diff_repository_bar_from_workspace_root,
   test_git_diff_repository_bar_spans_conflict_layout = test_git_diff_repository_bar_spans_conflict_layout,
   test_git_diff_separate_commit_and_push_from_workspace_root = test_git_diff_separate_commit_and_push_from_workspace_root,
