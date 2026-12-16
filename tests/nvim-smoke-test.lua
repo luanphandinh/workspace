@@ -40,6 +40,7 @@ local search_and_navigation_tests = {
 local agent_tests = {
   cli_commands = T.test_agent_cli_commands_available,
   sidebar_restore = T.test_agent_sidebar_restore,
+  cursor_setup = T.test_cursor_setup_registers_prompt_hook,
   default_setting = T.test_default_agent_setting,
   keys = T.test_agent_keys_invoke_cli_commands,
   lifecycle = T.test_agent_terminal_lifecycle,
@@ -366,6 +367,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("Cursor sidebar restores exact threads across editor restarts", function()
     agent_tests.sidebar_restore(repo, "cursor")
+  end)
+  test("Cursor setup registers its prompt hook in the user's hooks file", function()
+    agent_tests.cursor_setup()
   end)
   test("Codex threads resume on herdr-core after the core and the editor restart", function()
     agent_tests.sidebar_restore(repo, "codex", "herdr")

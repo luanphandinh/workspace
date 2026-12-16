@@ -20,6 +20,21 @@ local title_status = {
   ["❓"] = "blocked", ["🔐"] = "blocked", ["✅"] = "idle",
 }
 
+-- Cursor runs other makers' models: the maker of a pane's model is shown beside Cursor's own
+-- icon. Its own models have no second icon.
+local makers = {
+  { "claude", "\u{ec82}" }, { "opus", "\u{ec82}" }, { "sonnet", "\u{ec82}" }, { "haiku", "\u{ec82}" },
+  { "gemini", "\u{f1a0}" }, { "grok", "\u{e61b}" }, { "gpt", "\u{ec81}" }, { "codex", "\u{ec81}" },
+}
+
+function M.item_icon(model)
+  model = type(model) == "string" and model:lower() or ""
+  for _, maker in ipairs(makers) do
+    if model:find(maker[1], 1, true) then return maker[2] .. " " .. M.icon end
+  end
+  return M.icon
+end
+
 function M.resume(id)
   return { "--resume", id }
 end
@@ -43,6 +58,11 @@ function M.decode_event(bufnr, event, emit)
       if not vim.api.nvim_buf_is_valid(bufnr) then return end
       emit({ thread_id = id })
     end)
+    return
+  end
+  local model = event.sequence:match("^\27%]39001;cursor%-model=([%w%._ %-]+)$")
+  if model then
+    emit({ model = model })
   elseif event.title then
     local buf = vim.b[bufnr]
     local name, status = M.display_title(event.title)

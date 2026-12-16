@@ -127,6 +127,7 @@ function M.create(owner, opts)
       thread_id = vars.luanphan_view_thread_id, status = vars.luanphan_view_status,
       used = vars.luanphan_view_last_used, used_at = vars.luanphan_view_used_at,
       title = vars.term_title, label = views.tab_label(buf, vars.luanphan_view_kind),
+      model = vars.luanphan_view_model,
     })
   end
 
@@ -139,6 +140,7 @@ function M.create(owner, opts)
     vars.luanphan_view_last_used = data.used
     vars.luanphan_view_used_at = data.used_at
     vars.luanphan_view_saved_label = data.label
+    vars.luanphan_view_model = data.model
   end
 
   function panel.visible()
@@ -159,10 +161,13 @@ function M.create(owner, opts)
   local function apply_event(bufnr, kind, event)
     if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= kind then return end
     local status_changed = event.status and pane_status.update(bufnr, event.status)
+    -- The model a pane runs, for a provider that shows it (`item_icon`).
+    local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
+    if changed_model then vim.b[bufnr].luanphan_view_model = event.model end
     local changed_id = sessions.update(bufnr, event)
     panel.remember(bufnr)
     local bar = container.opts.bar()
-    if changed_id then
+    if changed_id or changed_model then
       bar:refresh(true)
     else
       if event.refresh_title then bar:update_title(bufnr, views.tab_label(bufnr)) end
@@ -490,9 +495,13 @@ function M.create(owner, opts)
     bar = container:create_bar(vim.tbl_extend("force", {
       groups = function()
         return views.workspace_groups(panel.instances(true), function(instance)
+          local provider = providers[instance.kind]
+          local model = instance.model
+          if instance.bufnr then model = vim.b[instance.bufnr].luanphan_view_model end
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
-            label = instance.label, icon = providers[instance.kind].icon, thread = instance,
+            label = instance.label, thread = instance,
+            icon = provider.item_icon and provider.item_icon(model) or provider.icon,
             icon_hl = providers[instance.kind].icon_color and icon_highlight(instance.kind) or nil,
             pane_order = instance.pane_order,
           }

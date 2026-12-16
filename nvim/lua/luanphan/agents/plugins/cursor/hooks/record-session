@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pass the current Cursor conversation ID to its Neovim terminal."""
+"""Pass the current Cursor conversation ID and model to its Neovim terminal."""
 
 import json
 import os
@@ -14,14 +14,23 @@ def record_session():
     event = json.load(sys.stdin)
     if not isinstance(event, dict) or event.get("is_background_agent"):
         return
+    reports = []
     conversation = event.get("conversation_id") or event.get("session_id")
-    if not isinstance(conversation, str) or not re.fullmatch(
+    # A prompt names the conversation that the session's start already reported.
+    if event.get("hook_event_name") != "beforeSubmitPrompt" and isinstance(conversation, str) and re.fullmatch(
         r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", conversation
     ):
+        reports.append(f"cursor-session={conversation.lower()}")
+    # The model can change between prompts. The prompt event reaches this hook through the
+    # user's own hooks file: see setup.py.
+    model = event.get("model_id") or event.get("model")
+    if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,79}", model):
+        reports.append(f"cursor-model={model}")
+    if not reports:
         return
     fd = os.open(tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
-        os.write(fd, f"\x1b]39001;cursor-session={conversation.lower()}\x07".encode("ascii"))
+        os.write(fd, "".join(f"\x1b]39001;{report}\x07" for report in reports).encode("ascii"))
     finally:
         os.close(fd)
 

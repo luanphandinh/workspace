@@ -99,9 +99,10 @@ function M.create(opts)
   function store.snapshot(item)
     local buf = item.bufnr and vim.b[item.bufnr]
     local kind, id, cwd = item.kind, item.thread_id, item.path
-    local label, last_used = item.label, item.last_used
+    local label, last_used, model = item.label, item.last_used, item.model
     if buf then
       kind, id, cwd = buf.luanphan_view_kind, buf.luanphan_view_thread_id, buf.luanphan_view_cwd
+      model = buf.luanphan_view_model
     end
     if not store.supported(kind) or not store.valid_id(id) or not cwd then return end
     if buf then
@@ -117,6 +118,7 @@ function M.create(opts)
       path = cwd,
       agent_label = label, -- existing on-disk format
       last_used = last_used,
+      model = model,
     }
   end
 
@@ -133,7 +135,7 @@ function M.create(opts)
       end
       buf.luanphan_view_thread_id = id
     end
-    if has_id or event.save_title then pane_state.save({ bufnr = bufnr }, store.snapshot) end
+    if has_id or event.save_title or event.model then pane_state.save({ bufnr = bufnr }, store.snapshot) end
     return changed_id
   end
 

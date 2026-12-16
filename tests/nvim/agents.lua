@@ -1213,6 +1213,56 @@ local function test_leader_a_sends_visual_selection_to_active_agent()
   assert_true(ok, tostring(err))
 end
 
+-- The Cursor plugin's setup registers its prompt hook in the user's own hooks file, beside what
+-- is already there. It runs with a home folder of its own.
+local function test_cursor_setup_registers_prompt_hook()
+  local home = temp_root .. "/cursor-setup-home"
+  local setup = vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/cursor/setup.py"
+  local path = home .. "/.cursor/hooks.json"
+  local function run()
+    local result = vim.system({ "python3", setup }, { text = true, env = { HOME = home, XDG_CONFIG_HOME = "", CURSOR_CONFIG_DIR = "" } }):wait()
+    assert_true(result.code == 0, "the Cursor setup failed: " .. (result.stderr or ""))
+    return result.stdout or ""
+  end
+  local function prompt_hooks()
+    return vim.json.decode(table.concat(vim.fn.readfile(path), "\n")).hooks.beforeSubmitPrompt or {}
+  end
+  local function ours(entries)
+    return vim.tbl_filter(function(entry) return entry.command:find("hooks/record-session", 1, true) ~= nil end, entries)
+  end
+
+  vim.fn.mkdir(home, "p")
+  assert_true(run() == "", "the setup complained about a home without a hooks file")
+  assert_true(#ours(prompt_hooks()) == 1, "the prompt hook was not added to a new hooks file")
+  -- The command runs the plugin's own hook, which answers Cursor.
+  local hook = vim.system({ "sh", "-c", prompt_hooks()[1].command },
+    { text = true, stdin = '{"hook_event_name":"beforeSubmitPrompt","model":"example-model"}', env = { HOME = vim.env.HOME, PATH = vim.env.PATH } }):wait()
+  assert_true(hook.code == 0 and vim.trim(hook.stdout) == '{"continue":true}', "the registered command did not run the hook: "
+    .. (hook.stdout or "") .. (hook.stderr or ""))
+
+  write(path, { vim.json.encode({ version = 1, hooks = {
+    sessionStart = { { command = "example-session-hook" } },
+    beforeSubmitPrompt = { { command = "example-prompt-hook", timeout = 10 } },
+  } }) })
+  run()
+  local first = table.concat(vim.fn.readfile(path), "\n")
+  run()
+  assert_true(table.concat(vim.fn.readfile(path), "\n") == first, "a second setup changed the hooks file again")
+  local entries = prompt_hooks()
+  assert_true(#entries == 2 and entries[1].command == "example-prompt-hook" and entries[1].timeout == 10 and #ours(entries) == 1,
+    "the prompt hook was not added once beside the existing one: " .. vim.inspect(entries))
+  assert_true(vim.json.decode(first).hooks.sessionStart[1].command == "example-session-hook", "another hook was lost")
+
+  -- A value with "//" makes Cursor's terminal program drop the file: the setup says so.
+  write(path, { vim.json.encode({ version = 1, hooks = { stop = { { command = "fetch https://example.invalid/tool" } } } }) })
+  assert_true(run():find("ignores the whole file", 1, true) ~= nil, "no word about a hooks file that Cursor will not load")
+  assert_true(#ours(prompt_hooks()) == 1, "the prompt hook was not added beside a command with an address")
+
+  write(path, { "{ not json" })
+  assert_true(run():find("not valid JSON", 1, true) ~= nil, "no word about a broken hooks file")
+  assert_true(vim.fn.readfile(path)[1] == "{ not json", "a broken hooks file was overwritten")
+end
+
 -- `backend` "herdr" runs the same restart on herdr-core, in its own hc session.
 local function test_agent_sidebar_restore(repo, agent, backend)
   local hc = vim.fn.exepath("herdr-core")
@@ -1246,9 +1296,12 @@ local function test_agent_sidebar_restore(repo, agent, backend)
       'id="${2:-$TEST_AGENT_THREAD}"',
       'printf "%s|%s|%s\\n" "$1" "$(pwd -P)" "$2" >> "$TEST_AGENT_LOG"',
       'printf "\\033]0;Example %s - ✅ Ready\\007" "${id##*-}"',
-      [[printf '{"conversation_id":"%s"}\n' "$id" | "$hook" >/dev/null]],
+      [[printf '{"hook_event_name":"sessionStart","conversation_id":"%s","model_id":"gemini-example"}\n' "$id" | "$hook" >/dev/null]],
       "while IFS= read -r phase; do",
-      [[  case "$phase" in submit) state="⏳ Working ..." ;; stop) state="✅ Ready" ;; esac]],
+      [[  case "$phase" in submit) state="⏳ Working ..." ;; stop) state="✅ Ready" ;;]],
+      -- A prompt after another model was picked.
+      [[    model*) printf '{"hook_event_name":"beforeSubmitPrompt","conversation_id":"%s","model":"%s"}\n' "$id" "${phase#model }" | "$hook" >/dev/null ;;]],
+      "  esac",
       '  printf "\\033]0;Example %s - %s\\007" "${id##*-}" "$state"',
       "done",
     })
@@ -1356,6 +1409,29 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(vim.b[second_buf].luanphan_view_status == 'idle', 'another Cursor terminal was marked working')",
     "  send(buf, 'stop\\n')",
     "  assert(vim.wait(3000, function() return vim.b.luanphan_view_status == 'done' end), 'Cursor kept its working status')",
+    -- The maker of a pane's model has its icon beside Cursor's own, in the pane's sidebar row.
+    "  local cube = require('luanphan.agents.plugins.cursor.cursor').icon",
+    "  local function row_icon(pane)",
+    "    local bar_buf = vim.api.nvim_win_get_buf(sidebar)",
+    "    local label = require('luanphan.view_container').tab_label(pane)",
+    "    for index, line in ipairs(vim.api.nvim_buf_get_lines(bar_buf, 0, -1, false)) do",
+    "      if line:find(label, 1, true) then",
+    "        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(bar_buf, -1, { index - 1, 0 }, { index - 1, -1 }, { details = true })) do",
+    "          local text = mark[4].virt_text and mark[4].virt_text[1][1]",
+    "          if text and text:find(cube, 1, true) then return text end",
+    "        end",
+    "      end",
+    "    end",
+    "    return 'none in: ' .. vim.inspect(vim.api.nvim_buf_get_lines(bar_buf, 0, -1, false)) .. ' for ' .. label",
+    "  end",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_model == 'gemini-example' end), 'Cursor did not report its model: ' .. tostring(vim.b[buf].luanphan_view_model))",
+    "  assert(vim.wait(3000, function() return row_icon(buf) == '\u{f1a0} ' .. cube end), 'the sidebar row has no icon for the model: ' .. tostring(row_icon(buf)))",
+    "  send(buf, 'model claude-example-high\\n')",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_model == 'claude-example-high' end), 'a prompt did not report the model picked since: ' .. tostring(vim.b[buf].luanphan_view_model))",
+    "  assert(vim.wait(3000, function() return row_icon(buf) == '\u{ec82} ' .. cube end), 'the sidebar row kept the old model icon: ' .. tostring(row_icon(buf)))",
+    "  send(buf, 'model composer-example\\n')",
+    "  assert(vim.wait(3000, function() return row_icon(buf) == cube end), 'a model of Cursor itself has a second icon: ' .. tostring(row_icon(buf)))",
+    "  assert(vim.wait(3000, function() return row_icon(second_buf) == '\u{f1a0} ' .. cube end), 'another pane lost its model icon')",
     "end",
     "local cwd = vim.uv.fs_realpath(vim.fn.getcwd())",
     "assert(vim.wait(3000, function()",
@@ -1373,6 +1449,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
   run({
     "local saved = require('luanphan.agents.main').sessions.list()",
     "assert(#saved == 1 and saved[1].thread_id == second, 'editor exit should preserve the remaining agent')",
+    "assert(agent ~= 'cursor' or saved[1].model == 'gemini-example', 'the saved Cursor session lost its model: ' .. tostring(saved[1].model))",
   })
   if backend == "herdr" then
     vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
@@ -2535,6 +2612,7 @@ return {
   test_agent_keys_invoke_cli_commands = test_agent_keys_invoke_cli_commands,
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
+  test_cursor_setup_registers_prompt_hook = test_cursor_setup_registers_prompt_hook,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
 }
