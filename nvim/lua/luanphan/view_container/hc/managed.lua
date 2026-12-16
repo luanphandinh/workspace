@@ -270,6 +270,7 @@ function M.create(opts)
   -- terminal's real one put on it (see drawn_cursor.lua).
   local function show_output(pane, job, chunk)
     drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
+    require("luanphan.terminal_references").record_links(pane.bufnr, chunk)
     local alt = ends_on_alt_screen(chunk)
     if alt ~= nil then
       -- The attach's first screen is whole; a later return to the main screen after an

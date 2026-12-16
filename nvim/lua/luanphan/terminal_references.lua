@@ -328,6 +328,86 @@ local function target_at(bufnr, row, column, text_width)
   return wrapped_path_at(cwd, line_at, row, column, text_width)
 end
 
+-- A link with a label (OSC 8): the label's cells carry the address, and a terminal buffer does
+-- not give it back. So a pane that sees its program's output hands it over here, the labels are
+-- kept with their addresses, and a click on a label opens its address.
+local max_links = 300
+local max_unfinished_link = 4096
+local links = {}
+
+vim.api.nvim_create_autocmd("BufWipeout", {
+  group = vim.api.nvim_create_augroup("LuanphanTerminalLinks", { clear = true }),
+  callback = function(args) links[args.buf] = nil end,
+})
+
+local function keep_link(state, label, url)
+  if not is_web_url(url) or url:find("[%c%s]") then return end
+  -- Colors and other sequences inside the label are not part of its text.
+  label = label:gsub("\27%[[0-9;:<=>?]*[ -/]*[@-~]", ""):gsub("\27.", "")
+  for _, piece in ipairs(vim.split(label, "[\r\n]+")) do
+    piece = vim.trim(piece)
+    if piece ~= "" then
+      if not state.urls[piece] then
+        state.labels[#state.labels + 1] = piece
+        if #state.labels > max_links then state.urls[table.remove(state.labels, 1)] = nil end
+      end
+      state.urls[piece] = url
+    end
+  end
+end
+
+-- Where a read ends inside the first bytes of a link.
+local function cut_link_start(output)
+  for _, tail in ipairs({ "\27]8", "\27]", "\27" }) do
+    if output:sub(-#tail) == tail then return #output - #tail + 1 end
+  end
+end
+
+function M.record_links(bufnr, output)
+  local state = links[bufnr]
+  local unfinished = state and state.unfinished
+  if not unfinished and not output:find("\27]8;", 1, true) and not cut_link_start(output) then return end
+  if not state then
+    state = { labels = {}, urls = {} }
+    links[bufnr] = state
+  end
+  if unfinished then output, state.unfinished = unfinished .. output, nil end
+  local from = 1
+  while true do
+    local first, last, url = output:find("\27%]8;[^;\7\27]*;([^\7\27]*)", from)
+    if not first then
+      -- A link that starts at the end of this read.
+      local start = output:find("\27]8;", from, true) or cut_link_start(output)
+      if start and start >= from and #output - start < max_unfinished_link then state.unfinished = output:sub(start) end
+      return
+    end
+    local ended = output:match("^\27\\()", last + 1) or output:match("^\7()", last + 1)
+    local closing = ended and url ~= "" and output:find("\27]8;", ended, true)
+    if not ended or (url ~= "" and not closing) then
+      -- The rest of the link comes with the next read.
+      if #output - first < max_unfinished_link then state.unfinished = output:sub(first) end
+      return
+    end
+    if closing then keep_link(state, output:sub(ended, closing - 1), url) end
+    from = closing or ended
+  end
+end
+
+local function link_at(bufnr, row, column)
+  local state = links[bufnr]
+  local text = state and vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1]
+  if not text then return nil end
+  local found
+  for _, label in ipairs(state.labels) do
+    local first, last = text:find(label, 1, true)
+    while first do
+      if column >= first - 1 and column < last and (not found or #label > #found) then found = label end
+      first, last = text:find(label, last + 1, true)
+    end
+  end
+  return found and state.urls[found]
+end
+
 local function handle_mouse_click(key)
   local mouse = vim.fn.getmousepos()
   if not enabled() or not mouse or not mouse.winid or not vim.api.nvim_win_is_valid(mouse.winid) then
@@ -355,6 +435,8 @@ local function handle_mouse_click(key)
     end
   end
 
+  local linked = not target and link_at(bufnr, row - 1, column - 1)
+  if linked then target = { url = linked } end
   if target then
     vim.schedule(function() open(target) end)
     return "<Ignore>"

@@ -823,6 +823,51 @@ local function test_terminal_reference_links()
   vim.fn.getmousepos = original_getmousepos
   assert_true(plain_click_result == "<M-LeftMouse>", "plain terminal click was not passed through")
 
+  -- Links with a label, as a pane's output carries them: cut anywhere between two reads, ended by
+  -- either terminator, colored inside, and one label wrapped over two rows.
+  local output = "see \27]8;;https://example.com/first?a=1\27\\\27[4mFirst Label\27[24m\27]8;;\27\\ and "
+    .. "\27]8;id=x;https://example.com/second\7Second\27]8;;\7 then \27]8;;https://example.com/long\27\\Long label that\27]8;;\27\\\r\n"
+    .. "\27]8;;https://example.com/long\27\\wraps here\27]8;;\27\\ end \27]8;;file:///etc/hosts\27\\Local\27]8;;\27\\"
+  local link_bufs = {}
+  for size = 1, 40, 3 do
+    local link_buf = vim.api.nvim_create_buf(false, true)
+    link_bufs[#link_bufs + 1] = link_buf
+    vim.api.nvim_buf_set_lines(link_buf, 0, -1, false, {
+      "see First Label and Second then Long label that",
+      "wraps here end Local",
+    })
+    references.attach(link_buf, root)
+    vim.api.nvim_win_set_buf(0, link_buf)
+    for from = 1, #output, size do
+      references.record_links(link_buf, output:sub(from, from + size - 1))
+    end
+    local original_open_url = references.open_url
+    local function click(line, column)
+      local opened
+      references.open_url = function(url) opened = url end
+      vim.fn.getmousepos = function() return { winid = vim.api.nvim_get_current_win(), line = line, column = column } end
+      local result = click_map.callback()
+      if result == "<Ignore>" then vim.wait(1000, function() return opened ~= nil end) end
+      vim.fn.getmousepos = original_getmousepos
+      references.open_url = original_open_url
+      return opened or result
+    end
+    for _, case in ipairs({
+      { 1, 5, "https://example.com/first?a=1" }, { 1, 15, "https://example.com/first?a=1" },
+      { 1, 2, "<M-LeftMouse>" }, { 1, 17, "<M-LeftMouse>" },
+      { 1, 21, "https://example.com/second" }, { 1, 40, "https://example.com/long" },
+      { 2, 3, "https://example.com/long" }, { 2, 13, "<M-LeftMouse>" }, { 2, 17, "<M-LeftMouse>" },
+    }) do
+      local got = click(case[1], case[2])
+      assert_true(got == case[3], ("reads of %d bytes: a click at line %d column %d gave %s, not %s"):format(
+        size, case[1], case[2], tostring(got), case[3]))
+    end
+  end
+  vim.api.nvim_win_set_buf(0, buf)
+  -- Entering a buffer schedules work for it: let that run before the buffers go.
+  vim.wait(100)
+  for _, link_buf in ipairs(link_bufs) do vim.api.nvim_buf_delete(link_buf, { force = true }) end
+
   for index = 1, 20 do
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
       "update-" .. index .. " example-repo/other.go:1:1",
@@ -2110,6 +2155,42 @@ assert(vim.wait(10000, function() return text(buf):find("%$%s*$") ~= nil end, 50
 -- The terminal lives in hc, where any client reads the same output.
 local read = vim.system({ hc, "read", address, "--lines", "200" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
 assert(read.stdout:find("row%-120"), "hc does not have the output: " .. read.stdout)
+-- A link with a label: the label's cells carry the address. A click on the label opens it, also
+-- after the pane attached again, when hc no longer sends the link.
+local references = require("luanphan.terminal_references")
+local opened_url
+references.open_url = function(url) opened_url = url end
+terminal.send(buf, "printf 'see \\033]8;;https://example.com/acl?region=a\\033\\\\\\033[4mThe Label\\033[24m\\033]8;;\\033\\\\ plain\\n'\r")
+local function label_position()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  for row = #lines, 1, -1 do
+    local column = lines[row]:find("see The Label plain", 1, true)
+    if column then return row, column + 4 end
+  end
+end
+wait("the labelled link", function() return label_position() ~= nil end)
+local function click(offset)
+  local row, column = label_position()
+  local getmousepos = vim.fn.getmousepos
+  vim.fn.getmousepos = function() return { winid = vim.fn.bufwinid(buf), line = row, column = column + offset } end
+  opened_url = nil
+  local result = vim.fn.maparg("<M-LeftMouse>", "n", false, true).callback()
+  vim.fn.getmousepos = getmousepos
+  vim.wait(200, function() return opened_url ~= nil end)
+  return result
+end
+vim.wait(300)
+assert(click(5) == "<Ignore>" and opened_url == "https://example.com/acl?region=a",
+  "a click on a link's label did not open its address: " .. tostring(opened_url))
+assert(click(10) == "<M-LeftMouse>" and opened_url == nil, "a click beside a link's label opened " .. tostring(opened_url))
+local attached_for_link = vim.luanphan_agent_hc.buffers[buf].job
+vim.api.nvim_win_set_width(win, width - 8); vim.cmd("redraw")
+wait("an attach at the new size", function() return vim.luanphan_agent_hc.buffers[buf].job ~= attached_for_link end)
+vim.api.nvim_win_set_width(win, width); vim.cmd("redraw")
+wait("the labelled link after the resize", function() return label_position() ~= nil end)
+vim.wait(800)
+assert(click(0) == "<Ignore>" and opened_url == "https://example.com/acl?region=a",
+  "a link's label lost its address after the pane attached again: " .. tostring(opened_url))
 -- A long colored history for the restart below: an attach sends it in large pieces.
 terminal.send(buf, "i=0; while [ $i -lt 3000 ]; do printf '\\033[32mbulk-%d of colored output, wide enough to add up to a large history .....\\033[0m\\n' $i; i=$((i+1)); done\r")
 wait("the long history", function() return text(buf):find("bulk%-2999") ~= nil end)
