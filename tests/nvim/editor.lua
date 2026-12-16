@@ -1590,6 +1590,91 @@ end
 
 -- With the file tree as the only window, a picked file opens in a new window to the tree's
 -- right, and the tree goes back to its own width. (It opened below the tree, across the screen.)
+-- Neovim gives a file the window options of the window it was last shown in, and a window can get
+-- another window's options in place. Whatever the way, a window that shows a file looks like an
+-- editor again as soon as the file is shown or the window is entered.
+local function test_file_window_gets_editor_looks_back()
+  local api = vim.api
+  local original_tab = api.nvim_get_current_tabpage()
+  local root = vim.fn.tempname()
+  vim.fn.mkdir(root, "p")
+  write(root .. "/shown-in-tile.txt", { "one", "two" })
+  write(root .. "/other.txt", { "other" })
+  local function looks(win)
+    return ("number=%s relativenumber=%s cursorline=%s signcolumn=%s winhighlight=%s"):format(
+      tostring(vim.wo[win].number), tostring(vim.wo[win].relativenumber), tostring(vim.wo[win].cursorline),
+      vim.wo[win].signcolumn, vim.wo[win].winhighlight)
+  end
+  local editor_looks = "number=true relativenumber=true cursorline=true signcolumn=yes winhighlight="
+
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew " .. vim.fn.fnameescape(root .. "/other.txt"))
+    local editor = api.nvim_get_current_win()
+    assert_true(looks(editor) == editor_looks, "a new file window does not look like an editor: " .. looks(editor))
+
+    -- The file is shown in a panel tile, then the tile closes: Neovim remembers the tile's
+    -- options for the file.
+    local file = vim.fn.bufadd(root .. "/shown-in-tile.txt")
+    vim.fn.bufload(file)
+    local tile = api.nvim_open_win(api.nvim_create_buf(false, true), true,
+      { relative = "editor", row = 2, col = 10, width = 60, height = 12, border = "single" })
+    require("luanphan.view_container.terminal").configure_window(tile, "NormalFloat:LuanphanInactiveTile,EndOfBuffer:")
+    vim.cmd("buffer " .. file)
+    assert_true(not vim.wo[tile].number, "the tile fixture shows line numbers")
+    api.nvim_set_current_win(editor)
+    api.nvim_win_close(tile, true)
+    vim.cmd("buffer " .. file)
+    assert_true(looks(editor) == editor_looks,
+      "a file last shown in a panel tile opened in the editor with the tile's looks: " .. looks(editor))
+
+    -- Options changed in place on the editor window, as a stale restore would.
+    vim.cmd("vsplit")
+    local other = api.nvim_get_current_win()
+    for name, value in pairs({ number = false, relativenumber = false, cursorline = false, signcolumn = "no",
+      winhighlight = "NormalFloat:LuanphanInactiveTile" }) do
+      api.nvim_set_option_value(name, value, { win = editor })
+    end
+    api.nvim_set_current_win(editor)
+    assert_true(looks(editor) == editor_looks, "entering a file window did not give it its editor looks back: " .. looks(editor))
+    vim.cmd("edit " .. vim.fn.fnameescape(root .. "/other.txt"))
+    assert_true(looks(editor) == editor_looks, "the next file in the window lost the editor looks: " .. looks(editor))
+
+    -- A wrap that was set by hand is not one of the tell-tale options and stays.
+    vim.wo[editor].wrap = true
+    api.nvim_set_current_win(other)
+    api.nvim_set_current_win(editor)
+    assert_true(vim.wo[editor].wrap, "entering a file window took back a wrap that was set by hand")
+    vim.wo[editor].wrap = false
+
+    -- A window in diff mode keeps the diff's own options.
+    vim.cmd("diffthis")
+    local fold = vim.wo[editor].foldcolumn
+    assert_true(fold ~= "0", "diff mode did not set a fold column")
+    api.nvim_set_current_win(other)
+    api.nvim_set_current_win(editor)
+    assert_true(vim.wo[editor].foldcolumn == fold, "entering a window in diff mode took its fold column")
+    vim.cmd("diffoff")
+
+    -- A float that shows a file is not an editor window.
+    local float = api.nvim_open_win(file, true, { relative = "editor", row = 2, col = 10, width = 40, height = 6, style = "minimal" })
+    api.nvim_set_current_win(editor)
+    api.nvim_set_current_win(float)
+    assert_true(not vim.wo[float].number, "a float that shows a file got the editor's line numbers")
+    api.nvim_win_close(float, true)
+  end, debug.traceback)
+
+  for _, win in ipairs(api.nvim_list_wins()) do
+    if api.nvim_win_get_config(win).relative ~= "" then pcall(api.nvim_win_close, win, true) end
+  end
+  if api.nvim_get_current_tabpage() ~= original_tab then vim.cmd("tabclose!") end
+  if api.nvim_tabpage_is_valid(original_tab) then api.nvim_set_current_tabpage(original_tab) end
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_get_name(buf):find(root, 1, true) then pcall(api.nvim_buf_delete, buf, { force = true }) end
+  end
+  vim.fn.delete(root, "rf")
+  assert_true(ok, tostring(err))
+end
+
 local function test_picked_file_opens_beside_lone_tree()
   local tree_api = require("nvim-tree.api")
   local original_cwd, original_tab = vim.fn.getcwd(), vim.api.nvim_get_current_tabpage()
@@ -1638,6 +1723,7 @@ end
 
 return {
   test_picked_file_opens_beside_lone_tree = test_picked_file_opens_beside_lone_tree,
+  test_file_window_gets_editor_looks_back = test_file_window_gets_editor_looks_back,
   test_tree_stops_old_watches_after_the_switch = test_tree_stops_old_watches_after_the_switch,
   test_json_format_keymap = test_json_format_keymap,
   test_temporary_json_buffer_folds = test_temporary_json_buffer_folds,

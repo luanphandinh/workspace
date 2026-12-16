@@ -1,9 +1,9 @@
 local recent_paths = require("luanphan.recent_paths")
 
 local pending_workspace_diff = nil
-local switch_workspace_diff
+local cycle_repository
+local click_repository_bar
 local close_workspace_diff
-local handle_workspace_diff_mouse
 local last_workspace_diff_repository = {}
 local code_window_state = {}
 
@@ -362,14 +362,13 @@ local diffview_keys = {
   { "<leader>o", goto_file_edit, desc = "Jump to original file" },
   { "<leader>gc", commit_diffview, desc = "Commit staged changes" },
   { "<leader>gp", push_diffview, desc = "Push origin HEAD" },
-  { "[r", function() switch_workspace_diff(nil, -1, false, true) end, desc = "Previous diff repository" },
-  { "]r", function() switch_workspace_diff(nil, 1, false, true) end, desc = "Next diff repository" },
-  {
-    "<LeftMouse>",
-    function() return handle_workspace_diff_mouse and handle_workspace_diff_mouse(nil) or "<LeftMouse>" end,
-    expr = true,
-    desc = "Select diff repository",
-  },
+  { "[r", function() cycle_repository(-1) end, desc = "Previous diff repository" },
+  { "]r", function() cycle_repository(1) end, desc = "Next diff repository" },
+  { "<LeftMouse>", function() return click_repository_bar() end, expr = true, desc = "Select diff repository" },
+  -- Diffview maps these on the buffers of its files (see its setup); a workspace diff also needs
+  -- them on the rest, such as the empty buffers of a repository without changes.
+  { "<Tab>", function() cycle_repository(1, true) end, workspace = true, desc = "Next diff repository" },
+  { "<S-Tab>", function() cycle_repository(-1, true) end, workspace = true, desc = "Previous diff repository" },
 }
 
 -- A diff shows the real file buffer: its keys must not follow the file to a window outside the diff.
@@ -382,7 +381,9 @@ end
 local function set_diffview_keymaps(buf)
   vim.b[buf].luanphan_diffview_keys = true
   for _, key in ipairs(diffview_keys) do
-    vim.keymap.set("n", key[1], key[2], { buffer = buf, expr = key.expr, desc = key.desc })
+    if not key.workspace or vim.t.luanphan_workspace_diff then
+      vim.keymap.set("n", key[1], key[2], { buffer = buf, expr = key.expr, desc = key.desc })
+    end
   end
 end
 
@@ -632,9 +633,6 @@ local function list_child_git_repositories(parent, change_stats)
   return changed
 end
 
-local repository_bar_namespace = vim.api.nvim_create_namespace("luanphan-diff-repositories")
-local render_repository_bar
-
 local function current_diffview(view)
   if view and view.tabpage and vim.api.nvim_tabpage_is_valid(view.tabpage) then
     return view
@@ -674,220 +672,191 @@ local function focus_diff_content(view)
   end
 end
 
-local function focus_repository_bar(state, index)
-  local view = state.views and state.views[index] or nil
-  local bar = state.bars and state.bars[index] or nil
-  if not view or not view.tabpage or not vim.api.nvim_tabpage_is_valid(view.tabpage) then
-    return false
-  end
-  if not bar or not vim.api.nvim_win_is_valid(bar.win) or not vim.api.nvim_buf_is_valid(bar.buf) then
-    return false
-  end
+-- The repositories of a workspace diff are the tabs of a view container. Its window bar lists
+-- them over a one-row window at the top of each repository's Diffview tab; <Tab> goes through them.
+local workspace_diff
+local repository_tabs, repository_bar
+local switch_workspace_diff
 
-  vim.api.nvim_set_current_tabpage(view.tabpage)
-  render_repository_bar(state, bar.buf, bar.win)
-  vim.api.nvim_set_current_win(bar.win)
+local function repository_tab(state, index)
+  local repository = state.repositories[index]
+  return { id = repository.path, bufnr = repository.bufnr, index = index, label = repository.name }
+end
+
+-- The window of a diff that last had the cursor: where the bar gives the focus back to.
+local function diff_content_window()
+  local view = current_diffview()
+  if not view then return end
+  local ok, win = pcall(vim.api.nvim_tabpage_get_var, view.tabpage, "luanphan_diff_window")
+  if ok and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_tabpage(win) == view.tabpage then return win end
+  local found, main = pcall(function() return view.cur_layout:get_main_win() end)
+  return found and main and main.id or nil
+end
+
+local function repository_container()
+  if repository_tabs then return repository_tabs end
+  repository_tabs = require("luanphan.view_container").create({
+    context = function() return workspace_diff end,
+    -- In the bar's order, which the bar's own move keys change.
+    tabs = function()
+      return vim.tbl_map(function(group) return group.items[1] end, repository_bar:groups())
+    end,
+    activate = function(tab)
+      local view = current_diffview()
+      local in_panel = view and view.panel and view.panel.winid == vim.api.nvim_get_current_win()
+      switch_workspace_diff(tab.index, in_panel and "panel" or "diff")
+      return true
+    end,
+    bar = function() return repository_bar end,
+    bind_actions = function(buf)
+      vim.keymap.set("n", "q", function() close_workspace_diff() end,
+        { buffer = buf, silent = true, desc = "Close Diffview" })
+      vim.keymap.set("n", "<leader>gc", commit_diffview, { buffer = buf, desc = "Commit staged changes" })
+      vim.keymap.set("n", "<leader>gp", push_diffview, { buffer = buf, desc = "Push origin HEAD" })
+    end,
+    cycle_desc = "Next diff repository",
+  })
+  repository_bar = repository_tabs:create_bar({
+    filetype = "DiffviewRepoBar",
+    groups = function()
+      local state, groups = workspace_diff, {}
+      for index, repository in ipairs(state and state.repositories or {}) do
+        local item = repository_tab(state, index)
+        groups[index] = {
+          id = repository.path, title = repository.name, items = { item }, active = item,
+          details = repository.has_diff and {
+            { " +" .. tostring(repository.additions), "DiffviewFilePanelInsertions" },
+            { " -" .. tostring(repository.deletions), "DiffviewFilePanelDeletions" },
+          } or nil,
+        }
+      end
+      return groups
+    end,
+    active = function()
+      local repository = workspace_diff and workspace_diff.repositories[workspace_diff.active]
+      return repository and repository.bufnr
+    end,
+    active_window = diff_content_window,
+    activate = function(item)
+      switch_workspace_diff(item.index, "diff")
+      return true
+    end,
+  })
+  return repository_tabs
+end
+
+-- Lays the bar over the view's top row. A float belongs to one tab, so the bar moves to the
+-- tab that is entered.
+local function show_repository_bar(view)
+  local row = view and view._luanphan_repository_row
+  if not row or not vim.api.nvim_win_is_valid(row) or view.tabpage ~= vim.api.nvim_get_current_tabpage() then
+    return false
+  end
+  repository_container()
+  repository_bar:layout(row, {
+    bar_style = "horizontal",
+    bar = {
+      relative = "win", win = row, row = 0, col = 0, width = vim.api.nvim_win_get_width(row), height = 1,
+      border = "none", zindex = 30,
+    },
+  })
   return true
 end
 
-render_repository_bar = function(state, buf, win)
-  local line = ""
-  local ranges = {}
-  local stat_ranges = {}
-  for index, repository in ipairs(state.repositories) do
-    if index > 1 then
-      line = line .. "  "
-    end
-    local start_col = #line
-    local selected = index == state.active
-    if selected then
-      line = line .. "["
-    end
-    line = line .. repository.name
-    if repository.has_diff then
-      line = line .. " "
-      local addition_start = #line
-      line = line .. "+" .. tostring(repository.additions)
-      local deletion_start = #line + 1
-      line = line .. " -" .. tostring(repository.deletions)
-      stat_ranges[index] = {
-        addition = { start_col = addition_start, end_col = deletion_start - 1 },
-        deletion = { start_col = deletion_start, end_col = #line },
-      }
-    end
-    if selected then
-      line = line .. "]"
-    end
-    ranges[index] = { start_col = start_col, end_col = #line }
-  end
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line })
-  vim.bo[buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(buf, repository_bar_namespace, 0, -1)
-  for index, range in ipairs(ranges) do
-    local group = index == state.active and "DiffviewRepoTabSelected" or "DiffviewRepoTabInactive"
-    vim.api.nvim_buf_add_highlight(buf, repository_bar_namespace, group, 0, range.start_col, range.end_col)
-    local stats = stat_ranges[index]
-    if stats then
-      vim.api.nvim_buf_add_highlight(
-        buf,
-        repository_bar_namespace,
-        "DiffviewFilePanelInsertions",
-        0,
-        stats.addition.start_col,
-        stats.addition.end_col
-      )
-      vim.api.nvim_buf_add_highlight(
-        buf,
-        repository_bar_namespace,
-        "DiffviewFilePanelDeletions",
-        0,
-        stats.deletion.start_col,
-        stats.deletion.end_col
-      )
-    end
-  end
-
-  state.ranges = ranges
-  local selected = ranges[state.active]
-  if selected and vim.api.nvim_win_is_valid(win) then
-    vim.api.nvim_win_set_cursor(win, { 1, selected.start_col })
-  end
-end
-
-local function repository_at_column(state, column)
-  for index, range in ipairs(state.ranges or {}) do
-    if column >= range.start_col and column < range.end_col then
-      return index
-    end
-  end
-  return nil
-end
-
-local function position_repository_bar(view)
-  local state = view and view._luanphan_workspace_diff or nil
-  local index = view and view._luanphan_workspace_diff_index or nil
-  local bar = state and index and state.bars[index] or nil
-  if not bar or not vim.api.nvim_win_is_valid(bar.win) then
+-- Diffview's layouts can leave the row inside a column; it spans the top of the tab.
+local function position_repository_row(view)
+  local row = view and view._luanphan_repository_row
+  if not row or not vim.api.nvim_win_is_valid(row) or view.tabpage ~= vim.api.nvim_get_current_tabpage() then
     return
   end
-
-  local position = vim.fn.win_screenpos(bar.win)
-  if position[2] == 1 and vim.api.nvim_win_get_width(bar.win) == vim.o.columns then
-    return
-  end
-
-  local previous_tab = vim.api.nvim_get_current_tabpage()
-  local previous_win = vim.api.nvim_get_current_win()
-  vim.api.nvim_set_current_tabpage(view.tabpage)
-  vim.api.nvim_set_current_win(bar.win)
-  vim.cmd("wincmd K")
-  vim.api.nvim_win_set_height(bar.win, 1)
-  if vim.api.nvim_tabpage_is_valid(previous_tab) then
-    vim.api.nvim_set_current_tabpage(previous_tab)
+  local position = vim.fn.win_screenpos(row)
+  if position[2] ~= 1 or vim.api.nvim_win_get_width(row) ~= vim.o.columns then
+    local previous_win = vim.api.nvim_get_current_win()
+    vim.api.nvim_set_current_win(row)
+    vim.cmd("wincmd K")
+    vim.api.nvim_win_set_height(row, 1)
     if vim.api.nvim_win_is_valid(previous_win) then
       vim.api.nvim_set_current_win(previous_win)
     end
   end
+  show_repository_bar(view)
 end
 
-handle_workspace_diff_mouse = function(view)
-  local mouse = vim.fn.getmousepos()
-  if not mouse or not mouse.winid or not vim.api.nvim_win_is_valid(mouse.winid) then
-    return "<LeftMouse>"
-  end
+-- The view's repository becomes the active tab.
+local function enter_repository(view)
+  local state, index = view._luanphan_workspace_diff, view._luanphan_workspace_diff_index
+  if not state or state.closing or state.views[index] ~= view then return end
+  state.active = index
+  last_workspace_diff_repository[real_path(state.parent)] = real_path(state.repositories[index].path)
+  local tab = repository_tab(state, index)
+  repository_container():select_tab(state, tab)
+  position_repository_row(view)
+  repository_bar:refresh()
+  repository_bar:record(tab.bufnr)
+end
 
-  local target_buf = vim.api.nvim_win_get_buf(mouse.winid)
-  if not vim.b[target_buf].luanphan_workspace_diff_bar then
-    return "<LeftMouse>"
-  end
+local function focus_repository_bar(view)
+  if not show_repository_bar(view) then return end
+  repository_bar:set_hidden(false)
+  vim.api.nvim_set_current_win(repository_bar.win)
+end
 
-  local state
-  state, view = workspace_diff_state(view)
-  local bar_matches = false
-  for _, bar in pairs(state and state.bars or {}) do
-    if bar.win == mouse.winid and bar.buf == target_buf then
-      bar_matches = true
-      break
+-- One buffer per repository: the bar tells its items apart by buffer, and the buffer fills the
+-- row that the bar is laid over.
+local function create_repository_buffers(state)
+  for _, repository in ipairs(state.repositories) do
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.b[buf].luanphan_workspace_diff_bar = true
+    repository.bufnr = buf
+    -- The row is only room for the bar: a cursor that moves up into it goes on to the bar.
+    vim.api.nvim_create_autocmd("WinEnter", {
+      buffer = buf,
+      callback = function()
+        local win = vim.api.nvim_get_current_win()
+        vim.schedule(function()
+          local view = current_diffview()
+          if vim.api.nvim_get_current_win() == win and view and view._luanphan_repository_row == win then
+            focus_repository_bar(view)
+          end
+        end)
+      end,
+    })
+  end
+end
+
+local function forget_workspace_diff(state)
+  for _, repository in ipairs(state.repositories) do
+    if repository.bufnr and vim.api.nvim_buf_is_valid(repository.bufnr) then
+      pcall(vim.api.nvim_buf_delete, repository.bufnr, { force = true })
     end
+    repository.bufnr = nil
   end
-  if not bar_matches then
-    return "<LeftMouse>"
-  end
-
-  local index = repository_at_column(state, math.max((mouse.column or 1) - 1, 0))
-  if not index then
-    return "<LeftMouse>"
-  end
-
-  vim.schedule(function()
-    switch_workspace_diff(view, index, true, false)
-  end)
-  return "<Ignore>"
+  if workspace_diff ~= state then return end
+  workspace_diff = nil
+  if repository_bar then repository_bar:close() end
+  if repository_tabs then repository_tabs:clear_selection() end
 end
 
-local function create_repository_bar(view, state, index, focus)
-  if not view.tabpage or not vim.api.nvim_tabpage_is_valid(view.tabpage) then
-    return
+local function create_repository_row(view, state, index)
+  local win = vim.api.nvim_open_win(state.repositories[index].bufnr, false, { split = "above", win = -1, height = 1 })
+  for name, value in pairs({
+    number = false, relativenumber = false, cursorline = false, cursorcolumn = false, foldcolumn = "0",
+    signcolumn = "no", statuscolumn = "", winbar = "", winfixheight = true, winfixbuf = true, wrap = false,
+    statusline = " ",
+    winhighlight = "Normal:TabLineFill,EndOfBuffer:TabLineFill",
+  }) do
+    vim.api.nvim_set_option_value(name, value, { win = win, scope = "local" })
   end
-
-  local previous_win = vim.api.nvim_get_current_win()
-  vim.api.nvim_set_current_tabpage(view.tabpage)
-  vim.cmd("topleft 1new")
-  local win = vim.api.nvim_get_current_win()
-  local buf = vim.api.nvim_get_current_buf()
-  vim.api.nvim_buf_set_name(buf, "workspace-diff://repositories/" .. tostring(view.tabpage))
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].filetype = "DiffviewRepoBar"
-  vim.bo[buf].undofile = false
-  vim.b[buf].luanphan_workspace_diff_bar = true
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].cursorline = false
-  vim.wo[win].cursorcolumn = false
-  vim.wo[win].foldcolumn = "0"
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].statuscolumn = ""
-  vim.wo[win].winfixheight = true
-  vim.wo[win].wrap = false
-  vim.wo[win].winhighlight = "Normal:TabLineFill,EndOfBuffer:TabLineFill"
   vim.api.nvim_win_set_height(win, 1)
+  view._luanphan_repository_row = win
+end
 
-  state.bars[index] = { buf = buf, win = win }
-  render_repository_bar(state, buf, win)
-  position_repository_bar(view)
-
-  vim.keymap.set("n", "h", function()
-    switch_workspace_diff(view, -1, false, false)
-  end, { buffer = buf, desc = "Previous diff repository" })
-  vim.keymap.set("n", "l", function()
-    switch_workspace_diff(view, 1, false, false)
-  end, { buffer = buf, desc = "Next diff repository" })
-  vim.keymap.set("n", "<Left>", function()
-    switch_workspace_diff(view, -1, false, false)
-  end, { buffer = buf, desc = "Previous diff repository" })
-  vim.keymap.set("n", "<Right>", function()
-    switch_workspace_diff(view, 1, false, false)
-  end, { buffer = buf, desc = "Next diff repository" })
-  vim.keymap.set("n", "o", function()
+local function focus_repository(view, focus)
+  if focus == "panel" and view.panel then
     vim.api.nvim_set_current_tabpage(view.tabpage)
-    view.panel:focus()
-  end, { buffer = buf, desc = "Focus diff file tree" })
-  vim.keymap.set("n", "q", function()
-    close_workspace_diff(view)
-  end, { buffer = buf, silent = true, desc = "Close Diffview" })
-  set_diffview_keymaps(buf)
-
-  if focus == "diff" then
-    focus_diff_content(view)
-  elseif focus == "bar" then
-    focus_repository_bar(state, index)
-  elseif vim.api.nvim_win_is_valid(previous_win) then
-    vim.api.nvim_set_current_win(previous_win)
+    if pcall(view.panel.focus, view.panel) then return end
   end
+  if focus then focus_diff_content(view) end
 end
 
 local function attach_workspace_diff(view)
@@ -903,13 +872,27 @@ local function attach_workspace_diff(view)
   if not repository or not same_real_path(root, repository.path) then
     return
   end
+  if not view.tabpage or not vim.api.nvim_tabpage_is_valid(view.tabpage) then
+    return
+  end
 
   pending_workspace_diff = nil
-  state.active = index
+  if workspace_diff ~= state then
+    if workspace_diff then forget_workspace_diff(workspace_diff) end
+    create_repository_buffers(state)
+    workspace_diff = state
+  end
   state.views[index] = view
   view._luanphan_workspace_diff = state
   view._luanphan_workspace_diff_index = index
-  create_repository_bar(view, state, index, pending.focus)
+  if vim.api.nvim_get_current_tabpage() ~= view.tabpage then
+    vim.api.nvim_set_current_tabpage(view.tabpage)
+  end
+  vim.t[view.tabpage].luanphan_workspace_diff = true
+  create_repository_row(view, state, index)
+  enter_repository(view)
+  view.emitter:on("tab_enter", function() enter_repository(view) end)
+  focus_repository(view, pending.focus)
 end
 
 local function open_workspace_diff(parent, repositories, action)
@@ -936,43 +919,27 @@ local function open_workspace_diff(parent, repositories, action)
     active = index,
     open = action,
     views = {},
-    bars = {},
   }
-  pending_workspace_diff = { state = state, index = index, focus = "initial" }
+  pending_workspace_diff = { state = state, index = index }
   action(repositories[index].path)
 end
 
-switch_workspace_diff = function(view, target, absolute, focus_diff)
-  local state
-  state, view = workspace_diff_state(view)
-  if not state then
+-- Shows a repository's diff: its tab when it has one, otherwise a new Diffview. `focus` is where
+-- the cursor goes there: "diff" or "panel".
+switch_workspace_diff = function(index, focus)
+  local state, view = workspace_diff_state()
+  if not state or not state.repositories[index] then
     return
   end
-
-  local count = #state.repositories
-  local index = absolute and target or ((state.active - 1 + target) % count) + 1
-  if not index or not state.repositories[index] then
-    return
-  end
-
-  state.active = index
-  last_workspace_diff_repository[real_path(state.parent)] = real_path(state.repositories[index].path)
 
   local target_view = state.views[index]
   if target_view and target_view.tabpage and vim.api.nvim_tabpage_is_valid(target_view.tabpage) then
-    if focus_diff then
-      focus_diff_content(target_view)
-    else
-      focus_repository_bar(state, index)
-    end
+    vim.api.nvim_set_current_tabpage(target_view.tabpage)
+    focus_repository(target_view, focus)
     return
   end
 
-  pending_workspace_diff = {
-    state = state,
-    index = index,
-    focus = focus_diff and "diff" or "bar",
-  }
+  pending_workspace_diff = { state = state, index = index, focus = focus }
   focus_diff_content(view)
   vim.schedule(function()
     local ok, err = pcall(state.open, state.repositories[index].path)
@@ -981,6 +948,22 @@ switch_workspace_diff = function(view, target, absolute, focus_diff)
       vim.notify("Could not switch diff repository: " .. tostring(err), vim.log.levels.ERROR)
     end
   end)
+end
+
+-- <Tab> in a diff: the next repository of a workspace diff. A diff of one repository has no
+-- other tab, and `next_file` keeps Diffview's own meaning of the key there.
+cycle_repository = function(step, next_file)
+  local state = workspace_diff_state()
+  if state then return repository_container():cycle(state, step) end
+  if not next_file then return end
+  local actions = require("diffview.actions")
+  if step > 0 then actions.select_next_entry() else actions.select_prev_entry() end
+end
+
+-- A click on the bar while the cursor is in the diff: the mapping of the diff's buffer gets it.
+click_repository_bar = function()
+  if repository_bar and repository_bar:visible() then return repository_bar:click() end
+  return "<LeftMouse>"
 end
 
 close_workspace_diff = function(view)
@@ -1017,7 +1000,7 @@ close_workspace_diff = function(view)
     lib.dispose_view(retained)
   end
   state.views = {}
-  state.bars = {}
+  forget_workspace_diff(state)
   if target_tab and vim.api.nvim_tabpage_is_valid(target_tab) then
     vim.api.nvim_set_current_tabpage(target_tab)
   end
@@ -1263,8 +1246,11 @@ return {
     },
     init = setup_diffview_keymaps,
     config = function()
-      vim.api.nvim_set_hl(0, "DiffviewRepoTabSelected", { link = "TabLineSel", default = true })
-      vim.api.nvim_set_hl(0, "DiffviewRepoTabInactive", { link = "TabLine", default = true })
+      local repository_keys = {
+        { "n", "<tab>", function() cycle_repository(1, true) end, { desc = "Next diff repository, or next file" } },
+        { "n", "<s-tab>", function() cycle_repository(-1, true) end,
+          { desc = "Previous diff repository, or previous file" } },
+      }
       require("diffview.scene.views.file_history.render").file_history_panel = render_history_panel
       require("diffview").setup({
         view = {
@@ -1278,6 +1264,7 @@ return {
             width = 35,
           },
         },
+        keymaps = { view = repository_keys, file_panel = repository_keys },
         hooks = {
           diff_buf_read = function(bufnr)
             vim.opt_local.wrap = false
@@ -1288,13 +1275,20 @@ return {
             local view = current_diffview()
             if view and view._luanphan_workspace_diff then
               vim.defer_fn(function()
-                position_repository_bar(view)
+                position_repository_row(view)
               end, 10)
             end
           end,
           view_opened = function(view)
             -- Set simple tab name
             vim.api.nvim_tabpage_set_var(0, "diffview_active", true)
+            local editor_window = require("luanphan.editor_window")
+            editor_window.keep_own_looks(0)
+            -- Diffview's tab starts as a copy of the window it is opened from. From a panel tile,
+            -- the diff's windows and every file shown in them would have no line numbers.
+            for _, window in ipairs(view.cur_layout and view.cur_layout.windows or {}) do
+              if window.id and vim.api.nvim_win_is_valid(window.id) then editor_window.apply_gutter(window.id) end
+            end
             vim.cmd("filetype detect")
 
             set_diffview_tab_keymaps(view)
@@ -1309,12 +1303,20 @@ return {
             local index = view._luanphan_workspace_diff_index
             if state and index and state.views[index] == view then
               state.views[index] = nil
-              state.bars[index] = nil
+              if next(state.views) == nil then forget_workspace_diff(state) end
             end
           end,
         },
       })
 
+
+      -- The bar is as wide as the row under it.
+      vim.api.nvim_create_autocmd("WinResized", {
+        callback = function()
+          local view = workspace_diff and current_diffview()
+          if view and view._luanphan_workspace_diff then show_repository_bar(view) end
+        end,
+      })
 
       -- Close a focused Diffview modal before closing its parent view.
       vim.api.nvim_create_autocmd("BufEnter", {
@@ -1329,7 +1331,11 @@ return {
       vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
         callback = function()
           if current_tab_has_diffview() then
-            set_diffview_window_keymaps(vim.api.nvim_get_current_win())
+            local win = vim.api.nvim_get_current_win()
+            set_diffview_window_keymaps(win)
+            if vim.api.nvim_win_get_config(win).relative == "" and not vim.b.luanphan_workspace_diff_bar then
+              vim.t.luanphan_diff_window = win
+            end
           else
             clear_diffview_keymaps(vim.api.nvim_get_current_buf())
           end

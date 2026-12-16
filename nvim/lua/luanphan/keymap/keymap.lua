@@ -16,6 +16,7 @@ vim.o.signcolumn = "yes" -- always show the signcolumn on the left side
 vim.o.wrap = false       -- no soft-wrap by default; toggle with <leader>-w or <leader>-W
 vim.o.linebreak = true   -- when wrap is on, break at word boundaries, not mid-word
 require("luanphan.editor_window").remember_defaults()
+require("luanphan.editor_window").guard()
 vim.o.cmdheight = 1
 
 -- Statusline with LSP progress

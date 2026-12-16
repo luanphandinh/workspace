@@ -37,6 +37,8 @@ function Bar:content_window()
 end
 
 function Bar:active()
+  -- Items that are not shown in a window of their own name the active one themselves.
+  if self.opts.active then return self.opts.active() end
   local win = self:content_window()
   return valid(win) and api.nvim_win_get_buf(win)
 end

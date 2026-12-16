@@ -148,6 +148,29 @@ local function wait_for_diffview_repository(path)
   wait_for_diffview(path)
 end
 
+-- The repositories of a workspace diff as tabs: the window bar laid over the top row of the
+-- diff's tab. Returns the bar's window and buffer, then the row's window and its tab.
+local function repository_tabs()
+  local tab, row = find_workspace_diff_bar()
+  local bar = row and vim.w[row].luanphan_window_bar
+  if not bar or not vim.api.nvim_win_is_valid(bar) then return nil end
+  return bar, vim.api.nvim_win_get_buf(bar), row, tab
+end
+
+local function repository_tabs_line()
+  local _, buf = repository_tabs()
+  return buf and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+end
+
+-- Presses a key that the current buffer maps for itself, once it does.
+local function press_buffer_key(lhs)
+  wait_until(lhs .. " mapping of the buffer", function()
+    local map = vim.fn.maparg(lhs, "n", false, true)
+    return type(map) == "table" and map.buffer == 1 and type(map.callback) == "function"
+  end, 5000)
+  vim.fn.maparg(lhs, "n", false, true).callback()
+end
+
 local function focus_file_window_inside_diffview_tab(path)
   local tab = find_diffview_tab()
   assert_true(tab ~= nil, "Diffview tab was not found")
@@ -932,6 +955,16 @@ local function test_file_window_made_from_panel_tile_looks_like_editor()
     wait_for_diffview()
     wait_for_diffview_repository(repo)
     local view = require("diffview.lib").get_current_view()
+    -- The diff's tab starts as a copy of the window it was opened from, the tile here.
+    for index, window in ipairs(view.cur_layout.windows) do
+      local looks = ("number=%s relativenumber=%s signcolumn=%s"):format(tostring(vim.wo[window.id].number),
+        tostring(vim.wo[window.id].relativenumber), vim.wo[window.id].signcolumn)
+      assert_true(looks == "number=true relativenumber=true signcolumn=yes",
+        "diff window " .. index .. " of a diff opened from a panel tile looks like the tile: " .. looks)
+      -- A file that the window has not shown before takes the window's own copy of the defaults.
+      assert_true(vim.api.nvim_get_option_value("number", { win = window.id, scope = "global" }),
+        "the next file in diff window " .. index .. " would have no line numbers")
+    end
     vim.api.nvim_set_current_win(view.cur_layout:get_main_win().id)
     invoke_map("<leader>o")
     assert_true(realpath(vim.api.nvim_buf_get_name(0)) == repo .. "/tracked.txt", "the diff's file did not open")
@@ -1017,12 +1050,37 @@ local function test_git_diff_repository_bar_from_workspace_root()
   invoke_map("<leader>gd")
   wait_for_diffview()
   wait_for_diffview_repository(first_repo)
-  local tab, bar_win, bar_buf = find_workspace_diff_bar()
-  assert_true(tab ~= nil and bar_win ~= nil and bar_buf ~= nil, "multi-repository diff did not create a repository bar")
+  local bar_win, bar_buf = repository_tabs()
+  assert_true(bar_win ~= nil, "multi-repository diff did not show its repositories as tabs")
+  local function assert_bar_over_row(label)
+    local bar, _, row = repository_tabs()
+    assert_true(bar ~= nil, label .. ": the repository tabs are missing")
+    -- A window that follows another window gets its place when the screen is drawn.
+    vim.cmd("redraw")
+    local at, row_at = vim.fn.win_screenpos(bar), vim.fn.win_screenpos(row)
+    assert_true(at[1] == row_at[1] and at[2] == 1 and row_at[2] == 1
+      and vim.api.nvim_win_get_width(bar) == vim.o.columns and vim.api.nvim_win_get_width(row) == vim.o.columns
+      and vim.api.nvim_win_get_height(bar) == 1 and vim.api.nvim_win_get_height(row) == 1,
+      label .. ": the repository tabs do not cover the top row: " .. vim.inspect({ at, row_at,
+        vim.api.nvim_win_get_width(bar), vim.api.nvim_win_get_width(row) }))
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_get_config(win).relative == "" then
+        assert_true(row_at[1] <= vim.fn.win_screenpos(win)[1], label .. ": the row of the tabs is not the top window")
+      end
+    end
+  end
+  local function focus_tabs(label)
+    vim.cmd("wincmd k")
+    wait_until(label .. ": moving up from the diff reaches the repository tabs", function()
+      local bar = repository_tabs()
+      return bar ~= nil and vim.api.nvim_get_current_win() == bar
+    end, 3000)
+  end
+  local function main_window(view)
+    return view.cur_layout:get_main_win().id
+  end
+  assert_bar_over_row("first repository")
   local initial_view = require("diffview.lib").get_current_view()
-  vim.api.nvim_set_current_win(bar_win)
-  invoke_map("<leader>e")
-  assert_true(initial_view.panel:is_focused(), "<leader>e from the repository bar did not focus the Diffview file panel")
   wait_until("first repository files", function()
     return initial_view.files and initial_view.files:len() > 0
   end, 10000)
@@ -1030,10 +1088,14 @@ local function test_git_diff_repository_bar_from_workspace_root()
   wait_until("first repository file selection", function()
     return initial_view.cur_entry and initial_view.cur_entry.path == "first-change.txt"
   end, 5000)
-  local initial_main_win = initial_view.cur_layout:get_main_win().id
+  local initial_main_win = main_window(initial_view)
   local saved_line = math.min(2, vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(initial_main_win)))
   vim.api.nvim_win_set_cursor(initial_main_win, { saved_line, 0 })
   vim.api.nvim_set_current_win(initial_main_win)
+  focus_tabs("first repository")
+  invoke_map("<leader>e")
+  assert_true(vim.api.nvim_get_current_win() == initial_main_win,
+    "<leader>e in the repository tabs did not give the focus back to the diff")
   invoke_map("<leader>o")
   assert_true(
     realpath(vim.api.nvim_buf_get_name(0)) == realpath(first_repo .. "/first-change.txt"),
@@ -1049,8 +1111,8 @@ local function test_git_diff_repository_bar_from_workspace_root()
   assert_true(vim.wo.relativenumber, "original file did not restore relative line numbers")
   assert_true(vim.wo.cursorline, "original file did not restore the cursor line")
   assert_true(vim.wo.signcolumn == "yes", "original file did not restore the sign column")
-  assert_true(not vim.wo.winfixheight, "original file retained the repository bar fixed height")
-  assert_true(vim.wo.winhighlight == "", "repository bar highlight leaked into the original file")
+  assert_true(not vim.wo.winfixheight, "original file retained the fixed height of the tabs' row")
+  assert_true(vim.wo.winhighlight == "", "the highlight of the tabs' row leaked into the original file")
   local original_systemlist = vim.fn.systemlist
   vim.fn.systemlist = function()
     error("focusing an existing Diffview must not run synchronous repository discovery", 0)
@@ -1059,107 +1121,123 @@ local function test_git_diff_repository_bar_from_workspace_root()
   vim.fn.systemlist = original_systemlist
   assert_true(focus_ok, tostring(focus_error))
   assert_true(vim.api.nvim_get_current_tabpage() == initial_view.tabpage, "existing Diffview was not focused")
-  local line = vim.api.nvim_buf_get_lines(bar_buf, 0, 1, false)[1] or ""
+  local line = repository_tabs_line()
   assert_true(
     line:find("[example-project-a +5 -1]", 1, true) ~= nil,
-    "initial diff repository omitted aggregate line changes"
+    "initial diff repository omitted aggregate line changes: " .. line
   )
-  assert_true(line:find("example-project-b-long", 1, true) ~= nil, "repository bar omitted a child repository")
+  assert_true(line:find("example-project-b-long", 1, true) ~= nil, "repository tabs omitted a child repository")
   assert_true(
     line:find("front-end/example-project-c +1 -0", 1, true) ~= nil,
-    "repository bar omitted a grouped repository"
+    "repository tabs omitted a grouped repository"
   )
   assert_true(
     line:find("example-project-b-long +1 -0", 1, true) ~= nil,
-    "repository bar omitted untracked line changes"
+    "repository tabs omitted untracked line changes"
   )
   assert_true(
     line:find("example-project-clean +", 1, true) == nil,
     "clean repository displayed line changes"
   )
-  local namespace = vim.api.nvim_get_namespaces()["luanphan-diff-repositories"]
+  local namespace = vim.api.nvim_get_namespaces().LuanphanWindowTabs
   local stat_highlights = {}
   for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(bar_buf, namespace, 0, -1, { details = true })) do
-    local group = mark[4].hl_group
-    if group == "DiffviewFilePanelInsertions" or group == "DiffviewFilePanelDeletions" then
-      stat_highlights[group] = true
-    end
+    local text = line:sub(mark[3] + 1, mark[4].end_col)
+    stat_highlights[mark[4].hl_group] = (stat_highlights[mark[4].hl_group] or "") .. text
   end
-  assert_true(stat_highlights.DiffviewFilePanelInsertions, "repository additions were not highlighted")
-  assert_true(stat_highlights.DiffviewFilePanelDeletions, "repository deletions were not highlighted")
+  assert_true(stat_highlights.DiffviewFilePanelInsertions == " +5 +1 +1",
+    "repository additions were not highlighted: " .. vim.inspect(stat_highlights))
+  assert_true(stat_highlights.DiffviewFilePanelDeletions == " -1 -0 -0",
+    "repository deletions were not highlighted: " .. vim.inspect(stat_highlights))
   local changed_position = line:find("example-project-b-long", 1, true)
   local clean_position = line:find("example-project-clean", 1, true)
   assert_true(clean_position and clean_position > changed_position, "clean repository was not moved behind changed repositories")
 
-  local bar_row = vim.fn.win_screenpos(bar_win)[1]
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    assert_true(bar_row <= vim.fn.win_screenpos(win)[1], "repository bar is not the top Diffview window")
-  end
-
+  -- A click on a tab while the cursor is in the diff.
   vim.api.nvim_set_current_win(initial_main_win)
   local mouse_map = vim.fn.maparg("<LeftMouse>", "n", false, true)
   assert_true(
     type(mouse_map) == "table" and type(mouse_map.callback) == "function",
-    "diff content does not handle repository bar clicks"
+    "diff content does not handle clicks on the repository tabs"
   )
   local original_getmousepos = vim.fn.getmousepos
   vim.fn.getmousepos = function()
-    return { winid = bar_win, column = changed_position }
+    return { winid = bar_win, line = 1, wincol = changed_position }
   end
   local click_ok, click_result = pcall(mouse_map.callback)
   vim.fn.getmousepos = original_getmousepos
-  assert_true(click_ok, "repository bar click failed: " .. tostring(click_result))
-  assert_true(click_result == "<Ignore>", "repository bar click was not consumed")
-  wait_for_diffview_repository(second_repo)
-  local clicked_view = require("diffview.lib").get_current_view()
-  assert_true(clicked_view ~= initial_view, "repository bar click did not switch Diffview")
-  invoke_map("h")
-  wait_for_diffview_repository(first_repo)
-
-  wait_until("next diff repository mapping", function()
-    vim.api.nvim_set_current_win(bar_win)
-    local map = vim.fn.maparg("l", "n", false, true)
-    return type(map) == "table" and type(map.callback) == "function"
-  end, 3000)
-  invoke_map("l")
+  assert_true(click_ok, "repository tab click failed: " .. tostring(click_result))
+  assert_true(click_result == "", "repository tab click was not consumed: " .. vim.inspect(click_result))
   wait_for_diffview_repository(second_repo)
   local second_view = require("diffview.lib").get_current_view()
-  assert_true(second_view == clicked_view, "repository browsing rebuilt the clicked Diffview")
-  _, bar_win, bar_buf = find_workspace_diff_bar()
-  assert_true(vim.api.nvim_get_current_buf() == bar_buf, "repository browsing did not focus the selected repository bar")
-  assert_true(vim.api.nvim_get_current_win() == bar_win, "repository browsing moved focus into the diff")
-  line = vim.api.nvim_buf_get_lines(bar_buf, 0, 1, false)[1] or ""
-  assert_true(
-    line:find("[example-project-b-long +1 -0]", 1, true) ~= nil,
-    "visible diff repository is not highlighted"
-  )
+  assert_true(second_view ~= initial_view, "repository tab click did not switch Diffview")
+  wait_until("a clicked repository puts the cursor in its diff", function()
+    return vim.api.nvim_get_current_win() == main_window(second_view)
+  end, 3000)
+  assert_bar_over_row("second repository")
+  line = repository_tabs_line()
+  assert_true(line:find("[example-project-b-long +1 -0]", 1, true) ~= nil,
+    "visible diff repository is not the selected tab: " .. line)
 
-  invoke_map("h")
+  -- <Tab> and <S-Tab> go through the repositories and keep each one's Diffview.
+  press_buffer_key("<S-Tab>")
   wait_for_diffview_repository(first_repo)
   assert_true(require("diffview.lib").get_current_view() == initial_view, "returning to a repository rebuilt Diffview")
-  _, bar_win, bar_buf = find_workspace_diff_bar()
-  assert_true(vim.api.nvim_get_current_win() == bar_win, "returning to a repository moved focus into the diff")
-
-  invoke_map("l")
+  assert_true(vim.api.nvim_get_current_win() == initial_main_win, "returning to a repository left its diff")
+  assert_true(initial_view.cur_entry.path == "first-change.txt", "repository switch lost the selected diff file")
+  assert_true(vim.api.nvim_win_get_cursor(initial_main_win)[1] == saved_line, "repository switch lost the diff cursor line")
+  assert_true(repository_tabs_line():find("[example-project-a +5 -1]", 1, true) ~= nil,
+    "returning to a repository did not select its tab: " .. repository_tabs_line())
+  assert_bar_over_row("first repository again")
+  press_buffer_key("<Tab>")
   wait_for_diffview_repository(second_repo)
   assert_true(require("diffview.lib").get_current_view() == second_view, "revisiting the second repository rebuilt Diffview")
-  invoke_map("h")
-  wait_for_diffview_repository(first_repo)
 
-  invoke_map("o")
-  wait_for_diffview_repository(first_repo)
-  local active_view = require("diffview.lib").get_current_view()
-  local main_win = active_view.cur_layout:get_main_win().id
-  wait_until("repository bar file tree focus", function()
-    return active_view.panel.winid and vim.api.nvim_get_current_win() == active_view.panel.winid
+  -- From the file panel the cursor stays in the file panel of the next repository.
+  second_view.panel:focus()
+  press_buffer_key("<Tab>")
+  wait_for_diffview_repository(grouped_repo)
+  local grouped_view = require("diffview.lib").get_current_view()
+  wait_until("<Tab> in the file panel keeps the cursor in the file panel", function()
+    return grouped_view.panel.winid and vim.api.nvim_get_current_win() == grouped_view.panel.winid
   end, 3000)
-  _, bar_win = find_workspace_diff_bar()
-  assert_true(vim.api.nvim_get_current_win() == active_view.panel.winid, "o did not focus the selected repository file tree")
-  assert_true(active_view.cur_entry.path == "first-change.txt", "repository switch lost the selected diff file")
-  assert_true(vim.api.nvim_win_get_cursor(main_win)[1] == saved_line, "repository switch lost the diff cursor line")
+  assert_bar_over_row("grouped repository")
+
+  -- In the tabs: h and l move the selection, Enter opens it, as in every window bar.
+  focus_tabs("grouped repository")
+  bar_win = repository_tabs()
+  invoke_map("h")
+  assert_true(repository_tabs_line():find("[example-project-b-long +1 -0]", 1, true) ~= nil,
+    "h in the repository tabs did not move the selection: " .. repository_tabs_line())
+  assert_true(require("diffview.lib").get_current_view() == grouped_view, "moving the selection switched the repository")
+  invoke_map("<CR>")
+  wait_for_diffview_repository(second_repo)
+  wait_until("an opened tab puts the cursor in its diff", function()
+    return vim.api.nvim_get_current_win() == main_window(second_view)
+  end, 3000)
+
+  -- The window keys of every panel: Cmd+digit takes the tab at that place.
+  invoke_map("<D-1>")
+  wait_for_diffview_repository(first_repo)
+  assert_true(require("diffview.lib").get_current_view() == initial_view, "Cmd+1 did not take the first repository")
+  invoke_map("<D-3>")
+  wait_for_diffview_repository(grouped_repo)
+  assert_true(require("diffview.lib").get_current_view() == grouped_view, "Cmd+3 did not take the third repository")
   assert_true(realpath(vim.fn.getcwd()) == realpath(workspace_root), "repository switching changed the workspace cwd")
-  vim.api.nvim_set_current_win(bar_win)
-  invoke_map("l")
+  -- A repository without changes shows empty buffers that Diffview gives no keys.
+  invoke_map("<D-4>")
+  wait_until("a repository without changes puts the cursor in its diff", function()
+    local view = require("diffview.lib").get_current_view()
+    local root = view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
+    if not root or realpath(root) ~= realpath(clean_repo) or not view.cur_layout then return false end
+    local found, main = pcall(main_window, view)
+    return found and vim.api.nvim_get_current_win() == main
+  end, 5000)
+  assert_true(repository_tabs_line():find("[example-project-clean]", 1, true) ~= nil,
+    "a repository without changes is not the selected tab: " .. repository_tabs_line())
+  press_buffer_key("<S-Tab>")
+  wait_for_diffview_repository(grouped_repo)
+  invoke_map("<D-2>")
   wait_for_diffview_repository(second_repo)
   original_systemlist = vim.fn.systemlist
   vim.fn.systemlist = function()
@@ -1171,20 +1249,28 @@ local function test_git_diff_repository_bar_from_workspace_root()
   wait_until("workspace diff group closes", function()
     return not has_visible_diffview()
   end, 5000)
+  local function assert_tabs_gone(label)
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      assert_true(not vim.b[buf].luanphan_workspace_diff_bar and vim.bo[buf].filetype ~= "DiffviewRepoBar",
+        label .. " left a buffer of the repository tabs behind")
+    end
+  end
+  assert_tabs_gone("closing the diff")
   assert_recent_paths_unchanged()
 
   invoke_map("<leader>gd")
   wait_for_diffview_repository(second_repo)
-  _, bar_win, bar_buf = find_workspace_diff_bar()
-  line = vim.api.nvim_buf_get_lines(bar_buf, 0, 1, false)[1] or ""
+  line = repository_tabs_line()
   assert_true(
     line:find("[example-project-b-long +1 -0]", 1, true) ~= nil,
-    "reopened diff did not focus the last visited repository"
+    "reopened diff did not focus the last visited repository: " .. line
   )
-  invoke_map("<leader>gd")
-  wait_until("reopened workspace diff group closes", function()
+  focus_tabs("reopened diff")
+  invoke_map("q")
+  wait_until("q in the repository tabs closes the workspace diff", function()
     return not has_visible_diffview()
   end, 5000)
+  assert_tabs_gone("q in the repository tabs")
   assert_recent_paths_unchanged()
 
   write(second_repo .. "/branch-change.txt", { "committed branch change" })
@@ -1193,9 +1279,8 @@ local function test_git_diff_repository_bar_from_workspace_root()
   recent_paths.touch(clean_repo)
   invoke_map("<leader>gD")
   wait_for_diffview()
-  _, _, bar_buf = find_workspace_diff_bar()
-  assert_true(bar_buf ~= nil, "branch diff omitted the multi-repository bar")
-  line = vim.api.nvim_buf_get_lines(bar_buf, 0, 1, false)[1] or ""
+  assert_true(repository_tabs() ~= nil, "branch diff omitted the repository tabs")
+  line = repository_tabs_line()
   assert_true(
     line:find("[example-project-b-long +1 -0]", 1, true) ~= nil,
     "branch diff omitted committed line changes"
@@ -1237,9 +1322,8 @@ local function test_git_diff_repository_bar_from_workspace_root()
   for _, lhs in ipairs({ "<leader>gd", "<leader>gD" }) do
     invoke_without_ignored_repo_git(lhs)
     wait_for_diffview()
-    _, _, bar_buf = find_workspace_diff_bar()
-    assert_true(bar_buf ~= nil, lhs .. " did not create the filtered repository bar")
-    line = vim.api.nvim_buf_get_lines(bar_buf, 0, 1, false)[1] or ""
+    assert_true(repository_tabs() ~= nil, lhs .. " did not create the filtered repository tabs")
+    line = repository_tabs_line()
     assert_true(
       line:find("front-end/example-project-c", 1, true) == nil,
       lhs .. " included an ignored repository"
@@ -1314,6 +1398,13 @@ local function test_git_diff_repository_bar_spans_conflict_layout()
     local position = vim.fn.win_screenpos(bar_win)
     assert_true(position[2] == 1, "repository bar shifted into a three-way merge column")
     assert_true(vim.api.nvim_win_get_width(bar_win) == vim.o.columns, "repository bar did not span the conflict layout")
+    local tabs_win = repository_tabs()
+    assert_true(tabs_win ~= nil, "conflict diff omitted the repository tabs")
+    wait_until("the repository tabs span the conflict layout", function()
+      vim.cmd("redraw")
+      local at = vim.fn.win_screenpos(tabs_win)
+      return at[1] == position[1] and at[2] == 1 and vim.api.nvim_win_get_width(tabs_win) == vim.o.columns
+    end, 3000)
   end, debug.traceback)
 
   if has_visible_diffview() then

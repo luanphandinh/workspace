@@ -157,6 +157,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_picked_file_opens_beside_lone_tree()
   end)
 
+  test("a file window gets its editor looks back", function()
+    T.test_file_window_gets_editor_looks_back()
+  end)
+
   test("file tree stops a left root's folder watches after the switch", function()
     T.test_tree_stops_old_watches_after_the_switch()
   end)

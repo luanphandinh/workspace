@@ -61,6 +61,73 @@ function M.is_editor(win)
   return vim.bo[buf].buftype == "" and vim.bo[buf].filetype ~= "NvimTree"
 end
 
+-- A window that shows a file can lose its looks in ways that are hard to follow: Neovim gives a
+-- file the options of the window it was last shown in (a panel tile, a preview), a split copies
+-- the window it is made from, a saved set of options is put back late. So the looks are not left
+-- to each of those: when a file is shown in a window or the cursor enters it, a file window that
+-- has lost its looks gets every default back.
+-- The sign of it is the line numbers: every other kind of window (panel tiles, previews, bars,
+-- the file tree) has them off or not relative. A window with its numbers as configured is left
+-- alone, with whatever else was set on it (a wrap, a sign column of its own).
+local telltale = { "number", "relativenumber" }
+-- The last repairs, newest first: what the window had, and what was running. To find the cause:
+-- `:lua =require("luanphan.editor_window").repairs`
+M.repairs = {}
+
+local function guarded(win)
+  return M.is_editor(win) and not vim.wo[win].diff
+    and not vim.t[vim.api.nvim_win_get_tabpage(win)].luanphan_own_window_looks
+end
+
+local function repair(win, event)
+  if not defaults or not guarded(win) then return end
+  local lost = false
+  for _, name in ipairs(telltale) do
+    if vim.api.nvim_get_option_value(name, { win = win }) ~= defaults[name] then lost = true break end
+  end
+  if not lost then return end
+  local had = {}
+  for name, value in pairs(defaults) do
+    local current = vim.api.nvim_get_option_value(name, { win = win })
+    if current ~= value then
+      had[name] = current
+      vim.api.nvim_set_option_value(name, value, { win = win })
+    end
+  end
+  table.insert(M.repairs, 1, {
+    at = os.date("%H:%M:%S"), event = event, file = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)),
+    had = had, trace = debug.traceback("", 2),
+  })
+  M.repairs[21] = nil
+end
+
+-- The left edge of an editor window (line numbers, signs, the cursor line) for a window that keeps
+-- its other options, such as a diff's. Set for the files shown in it later too.
+local gutter = { "number", "relativenumber", "numberwidth", "signcolumn", "statuscolumn", "cursorline", "cursorlineopt" }
+function M.apply_gutter(win)
+  local options = M.defaults()
+  for _, name in ipairs(gutter) do
+    vim.api.nvim_set_option_value(name, options[name], { win = win })
+  end
+end
+
+-- A tab whose windows have looks of their own for files (a diff view) is left alone.
+function M.keep_own_looks(tabpage)
+  vim.t[tabpage].luanphan_own_window_looks = true
+end
+
+function M.guard()
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
+    group = vim.api.nvim_create_augroup("LuanphanEditorWindowLooks", { clear = true }),
+    callback = function(args)
+      local win = vim.api.nvim_get_current_win()
+      repair(win, args.event)
+      -- Again once the code that showed the file is done: it may set options after the event.
+      vim.schedule(function() repair(win, args.event .. ", later") end)
+    end,
+  })
+end
+
 function M.find(source)
   local previous = vim.fn.win_getid(vim.fn.winnr("#"))
   if previous ~= source and M.is_editor(previous) then return previous end
