@@ -498,10 +498,12 @@ function M.create(owner, opts)
           local provider = providers[instance.kind]
           local model = instance.model
           if instance.bufnr then model = vim.b[instance.bufnr].luanphan_view_model end
+          -- A provider that runs other makers' models shows the maker's icon, led by its own.
+          local icon, lead_icon = provider.icon, nil
+          if provider.item_icon then icon, lead_icon = provider.item_icon(model) end
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
-            label = instance.label, thread = instance,
-            icon = provider.item_icon and provider.item_icon(model) or provider.icon,
+            label = instance.label, thread = instance, icon = icon, lead_icon = lead_icon,
             icon_hl = providers[instance.kind].icon_color and icon_highlight(instance.kind) or nil,
             pane_order = instance.pane_order,
           }

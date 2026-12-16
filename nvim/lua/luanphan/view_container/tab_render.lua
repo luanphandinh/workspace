@@ -75,23 +75,25 @@ function M.render_windows(bar)
 			label = label .. part[1]
 		end
 		local item = row.active or row.group.active
+		-- As in the sidebar: the icon of what runs the item, the item's icon, then its status.
+		local icon_at
+		if item and item.icon and item.icon ~= "" then
+			if item.lead_icon and item.lead_icon ~= "" then label = label .. " " .. item.lead_icon end
+			icon_at = #label + 1
+			label = label .. " " .. item.icon
+		end
 		if item and bar.opts.status then
 			local glyph, _, animated = bar.opts.status(item, bar.frame)
 			if animated then bar.animating = true end
 			if glyph then label = label .. " " .. glyph end
 		end
-		if item and item.icon and item.icon ~= "" then label = label .. " " .. item.icon end
 		local active = (focused and index == bar.selected) or (not focused and row.active)
 		labels[index], highlights[index] = tab_text(label, active)
 		-- tab_text leads the label with " [" or " ".
 		local lead = active and 2 or 1
 		for _, part in ipairs(parts) do part[1], part[2] = part[1] + lead, part[2] + lead end
 		details[index] = parts
-		if item and item.icon_hl and item.icon and item.icon ~= "" then
-			-- The icon ends the label, which tab_text follows with "] " or " ".
-			local stop = #labels[index] - (active and 2 or 1)
-			icons[index] = { stop - #item.icon, stop, item.icon_hl }
-		end
+		if icon_at and item.icon_hl then icons[index] = { icon_at + lead, icon_at + lead + #item.icon, item.icon_hl } end
 		col = col + vim.fn.strdisplaywidth(labels[index])
 		columns[index] = col
 	end

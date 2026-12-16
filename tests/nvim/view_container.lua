@@ -456,9 +456,9 @@ local function test_agent_view_container(repo)
     for session, icon in pairs({ codex = "\u{ec81}", cursor = "\u{f1b2}", ["claude 1"] = "\u{ec82}", ["claude 2"] = "\u{ec82}" }) do
       assert_true(vim.iter(marks):any(function(mark)
         local details = mark[4]
-        return details.virt_text_win_col == sidebar_config.width - 2 and details.virt_text[1][1] == icon
+        return details.virt_text_win_col == sidebar_config.width - 4 and details.virt_text[1][1] == icon
           and vim.trim(sidebar_lines[mark[2] + 1]):gsub("^-?%d+%s+", "") == session
-      end), "sidebar omitted right-aligned provider icon for " .. session)
+      end), "sidebar omitted the provider icon left of the status column for " .. session)
     end
     -- One column more than its share: the panes take an even width.
     assert_true(sidebar_config.width == 44, "sidebar did not use the remaining width at 160 columns")
@@ -487,7 +487,7 @@ local function test_agent_view_container(repo)
     vim.api.nvim_feedkeys("i", "xt!", false)
     vim.api.nvim_set_current_win(sidebar)
     local idle_icon, idle_col = status_icon(main, other_buf)
-    assert_true(idle_icon == "·" and idle_col == sidebar_config.width - 4, "Enter changed the Codex sidebar status")
+    assert_true(idle_icon == "·" and idle_col == sidebar_config.width - 2, "Enter changed the Codex sidebar status")
     terminal_io.send(other_buf, "\27]7501;state=working:app=codex\27\\")
     local frame
     wait_until("sidebar shows the native Codex working status", function()

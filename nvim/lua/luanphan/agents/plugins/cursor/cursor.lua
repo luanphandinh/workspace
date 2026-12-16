@@ -20,8 +20,8 @@ local title_status = {
   ["❓"] = "blocked", ["🔐"] = "blocked", ["✅"] = "idle",
 }
 
--- Cursor runs other makers' models: the maker of a pane's model is shown beside Cursor's own
--- icon. Its own models have no second icon.
+-- Cursor runs other makers' models: a pane shows the icon of its model's maker, led by Cursor's
+-- own. With one of Cursor's own models, its icon stands alone.
 local makers = {
   { "claude", "\u{ec82}" }, { "opus", "\u{ec82}" }, { "sonnet", "\u{ec82}" }, { "haiku", "\u{ec82}" },
   { "gemini", "\u{f1a0}" }, { "grok", "\u{e61b}" }, { "gpt", "\u{ec81}" }, { "codex", "\u{ec81}" },
@@ -30,7 +30,7 @@ local makers = {
 function M.item_icon(model)
   model = type(model) == "string" and model:lower() or ""
   for _, maker in ipairs(makers) do
-    if model:find(maker[1], 1, true) then return maker[2] .. " " .. M.icon end
+    if model:find(maker[1], 1, true) then return maker[2], M.icon end
   end
   return M.icon
 end

@@ -128,13 +128,18 @@ function M.render(bar, groups, active, offsets)
       if item.bufnr and item.bufnr == active and not item.separate_window then group.active = item end
       if not folded then
         local offset = string.format(number, offsets[item.bufnr] or "")
-        local icon = item.icon or ""
-        local icon_col = width - vim.fn.strdisplaywidth(icon)
-        local status_col = icon_col - (icon == "" and 0 or 2)
-        local label_width = bar.opts.status and status_col - #offset - 1 or icon_col - #offset
+        -- From the right edge: the status, the item's icon, then the icon of what runs it
+        -- (`lead_icon`). Each has its own column, so they line up down the rows.
+        local icon, lead = item.icon or "", item.lead_icon or ""
+        local status_col = bar.opts.status and width - 1 or nil
+        local icon_col = (status_col and status_col - 1 or width) - vim.fn.strdisplaywidth(icon)
+        local lead_col = icon_col - 1 - vim.fn.strdisplaywidth(lead)
+        local left = icon == "" and (status_col or width) or lead ~= "" and lead_col or icon_col
+        local label_width = bar.opts.status and left - #offset - 1 or left - #offset
         local row = {
           group = group, item = item, index = not item.separate_window and item_index or nil,
           offset = offsets[item.bufnr], prefix_width = #offset, icon_col = icon_col, label_width = label_width,
+          lead_col = icon ~= "" and lead ~= "" and lead_col or nil,
         }
         if bar.opts.status and label_width >= 0 and not item.separate_window then
           row.status_col = status_col
@@ -165,6 +170,11 @@ function M.render(bar, groups, active, offsets)
         api.nvim_buf_set_extmark(buf, ns, index - 1, 0, {
           virt_text = { { row.item.icon, row.item.icon_hl or "Comment" } }, virt_text_win_col = row.icon_col,
           hl_mode = "combine",
+        })
+      end
+      if row.lead_col and row.lead_col >= row.prefix_width then
+        api.nvim_buf_set_extmark(buf, ns, index - 1, 0, {
+          virt_text = { { row.item.lead_icon, "Comment" } }, virt_text_win_col = row.lead_col, hl_mode = "combine",
         })
       end
     end
