@@ -27,10 +27,14 @@ local makers = {
   { "gemini", "\u{f1a0}" }, { "grok", "\u{e61b}" }, { "gpt", "\u{ec81}" }, { "codex", "\u{ec81}" },
 }
 
+-- Between the two icons: a space. kitty draws an icon over the space after it, across both
+-- cells, so Cursor's icon is centered there: about half a cell from the maker's icon.
+local gap = " "
+
 function M.item_icon(model)
   model = type(model) == "string" and model:lower() or ""
   for _, maker in ipairs(makers) do
-    if model:find(maker[1], 1, true) then return maker[2], M.icon end
+    if model:find(maker[1], 1, true) then return maker[2], M.icon .. gap end
   end
   return M.icon
 end

@@ -129,7 +129,8 @@ function M.render(bar, groups, active, offsets)
       if not folded then
         local offset = string.format(number, offsets[item.bufnr] or "")
         -- From the right edge: the status, the item's icon, then the icon of what runs it
-        -- (`lead_icon`), which touches it. Each has its own column, so they line up down the rows.
+        -- (`lead_icon`), which ends where it starts. Each has its own column, so they line up
+        -- down the rows.
         local icon, lead = item.icon or "", item.lead_icon or ""
         local status_col = bar.opts.status and width - 1 or nil
         local icon_col = (status_col and status_col - 1 or width) - vim.fn.strdisplaywidth(icon)
