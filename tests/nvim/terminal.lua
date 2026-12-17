@@ -22,8 +22,11 @@ local function test_tmux_floating_terminal()
     "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'",
     "set -g focus-events on", "set -g window-size latest", "set -g renumber-windows on",
   })
+  -- The fixtures put the terminal back as they found it when they end: a shell without line
+  -- editing (dash, /bin/sh on Linux) reads a raw terminal's Enter as no end of line.
   write(root .. "/redraw.py", {
-    "import os, tty",
+    "import atexit, os, termios, tty",
+    "atexit.register(termios.tcsetattr, 0, termios.TCSADRAIN, termios.tcgetattr(0))",
     "tty.setraw(0)",
     "width = os.get_terminal_size(0).columns",
     [[os.write(1, b"\033[38;2;255;80;20mBEFORE_CLEAR\033[0m plain\r\n" + b"OLD_OUTPUT\r\n" * 10)]],
@@ -35,13 +38,15 @@ local function test_tmux_floating_terminal()
     "os.read(0, 1)",
   })
   write(root .. "/prompt.py", {
-    "import os, tty",
+    "import atexit, os, termios, tty",
+    "atexit.register(termios.tcsetattr, 0, termios.TCSADRAIN, termios.tcgetattr(0))",
     "tty.setraw(0)",
     [[os.write(1, b"HISTORY_PROMPT\r\n> \r\n" * 90 + b"\033[H\033[2JLIVE_PROMPT\r\n> ")]],
     "os.read(0, 1)",
   })
   write(root .. "/focus.py", {
-    "import os, tty",
+    "import atexit, os, termios, tty",
+    "atexit.register(termios.tcsetattr, 0, termios.TCSADRAIN, termios.tcgetattr(0))",
     "tty.setraw(0)",
     [[os.write(1, b"HISTORY_FOCUS\r\n" * 90 + b"\033[H\033[2JFOCUS_PROMPT\r\n> ")]],
     [[if os.read(0, 1) == b"e":]],
