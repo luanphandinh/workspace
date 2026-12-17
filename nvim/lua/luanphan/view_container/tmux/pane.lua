@@ -141,29 +141,7 @@ function M.stream(pane, bytes)
   send(pane, bytes)
 end
 
--- Returns the start of an escape sequence or UTF-8 character that the next output chunk completes.
-local function unfinished_tail(data)
-  local start = data:match(".*()\27")
-  if start then
-    local kind = data:sub(start + 1, start + 1)
-    local rest = data:sub(start + 1)
-    if kind == "" or (kind == "[" and rest:find("^%[[\48-\63]*[\32-\47]*$"))
-      or (kind:find("^[%]P_%^X]") and not rest:find("\7", 2, true))
-      or (kind:find("^[\32-\47]") and rest:find("^[\32-\47]*$")) then
-      return #data - start < 65536 and data:sub(start) or ""
-    end
-  end
-  for back = 1, math.min(3, #data) do
-    local byte = data:byte(#data - back + 1)
-    if byte >= 0xC0 then
-      local size = byte >= 0xF0 and 4 or byte >= 0xE0 and 3 or 2
-      return size > back and data:sub(-back) or ""
-    elseif byte < 0x80 then
-      break
-    end
-  end
-  return ""
-end
+local unfinished_tail = require("luanphan.view_container.drawn_cursor").unfinished_tail
 
 -- A snapshot restores the screen, but tmux does not include OSC events in it.
 local function replay_osc(pane, bytes)

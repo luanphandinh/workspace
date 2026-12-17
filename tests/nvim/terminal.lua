@@ -1126,6 +1126,32 @@ local function test_drawn_cursor_follows_painted_cell()
   drawn.write(state, term, ("\27[2K\27[1A"):rep(rows - 1) .. "\27[2K\27[G > heya! rest\r\n bottom\r\n", true)
   assert_true(cursor() == "ESC[3;1R", "an update that erased the painted cell's line kept the cursor: " .. cursor())
   api.nvim_buf_delete(buf, { force = true })
+
+  -- Updates that reach Neovim in two reads, cut anywhere, inside a sequence or a character too:
+  -- each one replaces the last, and no line is left behind.
+  local erase = ("\27[2K\27[1A"):rep(3) .. "\27[2K\27[G"
+  local function spinner(n) return " " .. ("⠋⠙⠹⠸"):sub(3 * n + 1, 3 * n + 3) .. " Running\r\n > a" .. cell .. "\r\n ▀▀▀\r\n bottom" end
+  local length = #(erase .. spinner(1))
+  for cut = 1, length - 1 do
+    local cut_buf = api.nvim_create_buf(false, true)
+    local cut_state = drawn.new()
+    local cut_term = api.nvim_open_term(cut_buf, { on_input = function(_, _, _, data) drawn.take_answers(cut_state, data) end })
+    drawn.write(cut_state, cut_term, "\27[?25lhistory\r\n" .. spinner(0), true)
+    for n = 1, 3 do
+      local data = erase .. spinner(n)
+      drawn.write(cut_state, cut_term, data:sub(1, cut), true)
+      drawn.write(cut_state, cut_term, data:sub(cut + 1), true)
+    end
+    local expected, lines = "history| ⠸ Running| > a | ▀▀▀| bottom", nil
+    -- The buffer shows what the terminal has a moment later.
+    vim.wait(1000, function()
+      lines = vim.tbl_filter(function(line) return line ~= "" end, api.nvim_buf_get_lines(cut_buf, 0, -1, false))
+      return table.concat(lines, "|") == expected
+    end, 5)
+    assert_true(table.concat(lines, "|") == expected,
+      "an update read in two pieces, cut after byte " .. cut .. ", left lines behind: " .. vim.inspect(lines))
+    api.nvim_buf_delete(cut_buf, { force = true })
+  end
 end
 
 local function test_terminal_record_dump()
