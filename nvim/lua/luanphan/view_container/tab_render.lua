@@ -78,9 +78,9 @@ function M.render_windows(bar)
 		-- As in the sidebar: the icon of what runs the item, the item's icon, then its status.
 		local icon_at
 		if item and item.icon and item.icon ~= "" then
-			if item.lead_icon and item.lead_icon ~= "" then label = label .. " " .. item.lead_icon end
-			icon_at = #label + 1
-			label = label .. " " .. item.icon
+			local lead_icon = item.lead_icon or ""
+			icon_at = #label + 1 + #lead_icon
+			label = label .. " " .. lead_icon .. item.icon
 		end
 		if item and bar.opts.status then
 			local glyph, _, animated = bar.opts.status(item, bar.frame)
