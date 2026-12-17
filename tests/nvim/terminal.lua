@@ -1057,6 +1057,43 @@ end
 -- the terminal's real cursor on that cell, in a real Neovim terminal. Finding the cell takes
 -- asking the terminal where its cursor is: those answers never reach the program, not even
 -- joined to an answer that is the program's (which is how they come after a colour query).
+-- A program asks its terminal for the background and text colors: the answer is the
+-- colorscheme's own (Normal), once, not Neovim's plain black or white.
+local function test_terminal_reports_colorscheme_colors()
+  local api = vim.api
+  local script = vim.fn.tempname() .. ".py"
+  write(script, {
+    "import os, sys, tty, termios, select, time",
+    "fd = sys.stdin.fileno(); old = termios.tcgetattr(fd); tty.setraw(fd)",
+    [[os.write(1, b"\033]11;?\033\\\033]10;?\007")]],
+    "got = b''; end = time.time() + 1",
+    "while time.time() < end:",
+    "    r, _, _ = select.select([fd], [], [], 0.05)",
+    "    if r: got += os.read(fd, 200)",
+    "termios.tcsetattr(fd, termios.TCSADRAIN, old)",
+    "print('ANSWER=' + got.decode().replace('\\x1b', 'ESC').replace('\\x07', 'BEL'))",
+  })
+  local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
+  assert_true(normal.bg and normal.fg, "the colorscheme sets no Normal colors")
+  local function hex(color)
+    local parts = {}
+    for _, shift in ipairs({ 65536, 256, 1 }) do parts[#parts + 1] = ("%02x"):rep(2):format(math.floor(color / shift) % 256, math.floor(color / shift) % 256) end
+    return table.concat(parts, "/")
+  end
+  local expected = "ESC]11;rgb:" .. hex(normal.bg) .. "ESC\\ESC]10;rgb:" .. hex(normal.fg) .. "BEL"
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_call(buf, function() vim.fn.jobstart({ "python3", script }, { term = true }) end)
+  local text = ""
+  vim.wait(5000, function()
+    text = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "")
+    return text:find("ANSWER=", 1, true) ~= nil
+  end, 20)
+  local answer = text:match("ANSWER=(%S*)")
+  api.nvim_buf_delete(buf, { force = true })
+  vim.fn.delete(script)
+  assert_true(answer == expected, "the terminal answered " .. vim.inspect(answer) .. ", not " .. expected)
+end
+
 local function test_drawn_cursor_follows_painted_cell()
   local drawn = require("luanphan.view_container.drawn_cursor")
   local api = vim.api
@@ -1743,6 +1780,7 @@ return {
   test_tmux_resize_rebuilds_inline_output = test_tmux_resize_rebuilds_inline_output,
   test_tmux_paint_keeps_split_escape_sequence = test_tmux_paint_keeps_split_escape_sequence,
   test_drawn_cursor_follows_painted_cell = test_drawn_cursor_follows_painted_cell,
+  test_terminal_reports_colorscheme_colors = test_terminal_reports_colorscheme_colors,
   test_tmux_split_window_keeps_cursor = test_tmux_split_window_keeps_cursor,
   test_tmux_repaint_recovers_under_output = test_tmux_repaint_recovers_under_output,
   test_tmux_frame_restores_scroll_region = test_tmux_frame_restores_scroll_region,

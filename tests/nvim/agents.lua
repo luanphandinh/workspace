@@ -1985,6 +1985,18 @@ local function test_herdr_agents_panel(repo)
   end
   vim.fn.mkdir(root, "p")
   write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"', 'display_style = "tile"' })
+  -- Asks its terminal for the background and text colors, and prints the answer.
+  write(root .. "/ask-colors.py", {
+    "import os, sys, tty, termios, select, time",
+    "fd = sys.stdin.fileno(); old = termios.tcgetattr(fd); tty.setraw(fd)",
+    [[os.write(1, b"\033]11;?\033\\\033]10;?\007")]],
+    "got = b''; end = time.time() + 1",
+    "while time.time() < end:",
+    "    r, _, _ = select.select([fd], [], [], 0.05)",
+    "    if r: got += os.read(fd, 200)",
+    "termios.tcsetattr(fd, termios.TCSADRAIN, old)",
+    [[print('ANSWER=' + got.decode().replace('\x1b', 'ESC').replace('\x07', 'BEL'))]],
+  })
   -- The setting: herdr unless the file says tmux; a file without it gets the line added.
   local settings = require("luanphan.global_settings")
   assert_true(settings.read(root .. "/new.toml").agent_float.backend == "herdr", "default backend")
@@ -2001,6 +2013,14 @@ wait("shell prompt", function() return text(buf):find("%$%s*$") ~= nil end)
 terminal.send(buf, "printf '\\033]0;hc-title\\007'; echo env=$FROM_NVIM; stty size; for i in $(seq 1 120); do echo row-$i; done\r")
 wait("output", function() return text(buf):find("row%-120") ~= nil end)
 wait("title", function() return vim.b[buf].term_title == "hc-title" end)
+-- hc answers its programs' color questions with what Neovim told it: the colorscheme's colors,
+-- not hc's own.
+local colors = require("luanphan.terminal_colors")
+assert(vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg, "the colorscheme sets no background")
+local expected = (colors.answer("\27]11;?", "\27\\"):gsub("\27", "ESC")) .. (colors.answer("\27]10;?", "\7"):gsub("\27", "ESC"):gsub("\7", "BEL"))
+terminal.send(buf, "python3 ask-colors.py\r")
+wait("the colors a program gets", function() return text(buf):find("ANSWER=%S") ~= nil end)
+assert(text(buf):match("ANSWER=(%S*)") == expected, "a program got the colors " .. text(buf):match("ANSWER=(%S*)") .. ", not " .. expected)
 assert(text(buf):find("\nenv=nvim%-env%s*\n"), "the program did not get Neovim's environment")
 -- The launcher deletes its launch file (it holds Neovim's environment), and nothing else.
 local launch_files = vim.fn.glob(vim.fs.dirname(vim.fn.tempname()) .. "/*-hc-launch*", false, true)

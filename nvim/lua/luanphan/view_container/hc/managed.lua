@@ -632,6 +632,10 @@ function M.create(opts)
       end,
     })
     pcall(api.nvim_chan_send, record.term, "\0277")
+    -- hc asks for the terminal's colors as it attaches, and gives its programs the answer.
+    require("luanphan.terminal_colors").reply_to(buf, function(data)
+      if record.job then pcall(vim.fn.chansend, record.job, data) end
+    end)
     -- Output only changes or appends lines, and scrollback is trimmed at the top. Lines removed
     -- further down mean Neovim resized the terminal and back, with no size left to notice.
     -- Before an attach's first screen they do not matter: that screen replaces what was resized.
