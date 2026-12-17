@@ -1296,11 +1296,14 @@ local function test_agent_sidebar_restore(repo, agent, backend)
       'id="${2:-$TEST_AGENT_THREAD}"',
       'printf "%s|%s|%s\\n" "$1" "$(pwd -P)" "$2" >> "$TEST_AGENT_LOG"',
       'printf "\\033]0;Example %s - ✅ Ready\\007" "${id##*-}"',
-      [[printf '{"hook_event_name":"sessionStart","conversation_id":"%s","model_id":"gemini-example"}\n' "$id" | "$hook" >/dev/null]],
+      -- As Cursor: the session start hook runs for a new session, not for a resumed one.
+      [[[ "$1" = "--resume" ] || printf '{"hook_event_name":"sessionStart","conversation_id":"%s","model_id":"gemini-example"}\n' "$id" | "$hook" >/dev/null]],
       "while IFS= read -r phase; do",
       [[  case "$phase" in submit) state="⏳ Working ..." ;; stop) state="✅ Ready" ;;]],
       -- A prompt after another model was picked.
       [[    model*) printf '{"hook_event_name":"beforeSubmitPrompt","conversation_id":"%s","model":"%s"}\n' "$id" "${phase#model }" | "$hook" >/dev/null ;;]],
+      -- A prompt in another conversation, picked inside Cursor (/resume): no hook ran for the pick.
+      [[    resume*) set -- $phase; printf '{"hook_event_name":"beforeSubmitPrompt","conversation_id":"%s","model":"%s"}\n' "$2" "$3" | "$hook" >/dev/null ;;]],
       "  esac",
       '  printf "\\033]0;Example %s - %s\\007" "${id##*-}" "$state"',
       "done",
@@ -1461,6 +1464,16 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(icon_color(buf, '\u{ec81}') == 0xFFFFFF, 'the OpenAI icon does not have the Codex color: ' .. tostring(icon_color(buf, '\u{ec81}')))",
     "  vim.cmd.colorscheme('default')",
     "  assert(icon_color(second_buf, '\u{f0ae2}') == 0xD96570, 'a colorscheme change cleared the Gemini icon color')",
+    -- Another conversation picked inside Cursor: its first prompt names it and its model, and the
+    -- pane's saved session follows it.
+    "  local third = '00000000-0003-4000-8000-000000000003'",
+    "  send(buf, 'resume ' .. third .. ' gemini-example\\n')",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_thread_id == third end), 'a prompt in another conversation kept the old thread: ' .. tostring(vim.b[buf].luanphan_view_thread_id))",
+    "  assert(vim.b[buf].luanphan_view_model == 'gemini-example', 'a prompt in another conversation kept the old model: ' .. tostring(vim.b[buf].luanphan_view_model))",
+    "  assert(vim.wait(3000, function()",
+    "    local ids = vim.tbl_map(function(saved) return saved.thread_id end, require('luanphan.agents.main').sessions.list())",
+    "    return vim.tbl_contains(ids, third) and not vim.tbl_contains(ids, first)",
+    "  end), 'the saved sessions did not follow the conversation picked inside Cursor')",
     "end",
     "local cwd = vim.uv.fs_realpath(vim.fn.getcwd())",
     "assert(vim.wait(3000, function()",

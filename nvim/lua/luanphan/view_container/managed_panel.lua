@@ -274,6 +274,11 @@ function M.create(owner, opts)
     local label = options and options.label
     local vars = vim.b[buf]
     vars.luanphan_view_thread_id, vars.luanphan_view_saved_label = id, label
+    -- A resumed thread runs the model it ran last, and the program says nothing of it until the
+    -- next prompt: the saved session has the model its hooks last reported.
+    if options and options.saved_pane and options.saved_pane.model then
+      vars.luanphan_view_model = options.saved_pane.model
+    end
     return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, thread_id = id, label = label or kind }
   end
 

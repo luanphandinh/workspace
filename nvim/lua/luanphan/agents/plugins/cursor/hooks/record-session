@@ -16,8 +16,9 @@ def record_session():
         return
     reports = []
     conversation = event.get("conversation_id") or event.get("session_id")
-    # A prompt names the conversation that the session's start already reported.
-    if event.get("hook_event_name") != "beforeSubmitPrompt" and isinstance(conversation, str) and re.fullmatch(
+    # A prompt names its conversation too: one picked inside Cursor (/resume) runs no hook of its
+    # own, so its first prompt is the first word of it.
+    if isinstance(conversation, str) and re.fullmatch(
         r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", conversation
     ):
         reports.append(f"cursor-session={conversation.lower()}")
