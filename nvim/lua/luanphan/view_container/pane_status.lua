@@ -5,7 +5,8 @@ local M = {}
 local live_status = {
   idle = true, working = true, done = true, blocked = true, error = true, clear = true,
 }
-local spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+-- Braille dots one row lower than the usual spinner: it lines up with the icons beside it.
+local spinner = { "⠖", "⠲", "⢲", "⢰", "⣰", "⣠", "⣄", "⣆", "⡆", "⡖" }
 local icons = {
   idle = { "·", "Comment" },
   done = { "✓", "DiagnosticOk" },
