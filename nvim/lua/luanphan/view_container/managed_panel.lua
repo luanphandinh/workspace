@@ -18,10 +18,24 @@ function M.create(owner, opts)
   local backend, providers = opts.backend, opts.providers
   -- A provider's `icon_color` keeps its icon in that color in the sidebar and the tab bar, on any
   -- row or tab highlight. A colorscheme change clears the groups, so they are defined again.
+  -- Colors that a provider names for an item's icon (`item_icon`), by highlight group.
+  local item_colors = {}
   local function define_icon_highlights()
     for kind, provider in pairs(providers) do
       if provider.icon_color then vim.api.nvim_set_hl(0, icon_highlight(kind), { fg = provider.icon_color }) end
     end
+    for group, color in pairs(item_colors) do vim.api.nvim_set_hl(0, group, { fg = color }) end
+  end
+  -- An item's icon color: a pane kind's name stands for that kind's icon color.
+  local function item_highlight(color)
+    if providers[color] then return providers[color].icon_color and icon_highlight(color) or nil end
+    if type(color) ~= "string" or not color:match("^#%x%x%x%x%x%x$") then return nil end
+    local group = "LuanphanViewIcon" .. color:sub(2):upper()
+    if not item_colors[group] then
+      item_colors[group] = color
+      vim.api.nvim_set_hl(0, group, { fg = color })
+    end
+    return group
   end
   define_icon_highlights()
   vim.api.nvim_create_autocmd("ColorScheme", { callback = define_icon_highlights })
@@ -499,12 +513,17 @@ function M.create(owner, opts)
           local model = instance.model
           if instance.bufnr then model = vim.b[instance.bufnr].luanphan_view_model end
           -- A provider that runs other makers' models shows the maker's icon, led by its own.
-          local icon, lead_icon = provider.icon, nil
-          if provider.item_icon then icon, lead_icon = provider.item_icon(model) end
+          local icon, lead_icon, icon_hl = provider.icon, nil, nil
+          if provider.icon_color then icon_hl = icon_highlight(instance.kind) end
+          if provider.item_icon then
+            local color
+            icon, lead_icon, color = provider.item_icon(model)
+            icon_hl = item_highlight(color)
+          end
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
             label = instance.label, thread = instance, icon = icon, lead_icon = lead_icon,
-            icon_hl = providers[instance.kind].icon_color and icon_highlight(instance.kind) or nil,
+            icon_hl = icon_hl,
             pane_order = instance.pane_order,
           }
         end)

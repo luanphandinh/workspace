@@ -22,9 +22,15 @@ local title_status = {
 
 -- Cursor runs other makers' models: a pane shows the icon of its model's maker, led by Cursor's
 -- own. With one of Cursor's own models, its icon stands alone.
+-- Each maker's icon has a color: a pane kind's name takes that kind's own icon color.
+local anthropic = { icon = "\u{ec82}", color = "claude" }
+local openai = { icon = "\u{ec81}", color = "codex" }
+-- No font has Gemini's own mark: the four-point star is its shape.
+local google = { icon = "\u{f0ae2}", color = "#D96570" }
+local xai = { icon = "\u{e61b}" }
 local makers = {
-  { "claude", "\u{ec82}" }, { "opus", "\u{ec82}" }, { "sonnet", "\u{ec82}" }, { "haiku", "\u{ec82}" },
-  { "gemini", "\u{f1a0}" }, { "grok", "\u{e61b}" }, { "gpt", "\u{ec81}" }, { "codex", "\u{ec81}" },
+  { "claude", anthropic }, { "opus", anthropic }, { "sonnet", anthropic }, { "haiku", anthropic },
+  { "gemini", google }, { "grok", xai }, { "gpt", openai }, { "codex", openai },
 }
 
 -- Between the two icons: a space. kitty draws an icon over the space after it, across both
@@ -34,7 +40,7 @@ local gap = " "
 function M.item_icon(model)
   model = type(model) == "string" and model:lower() or ""
   for _, maker in ipairs(makers) do
-    if model:find(maker[1], 1, true) then return maker[2], M.icon .. gap end
+    if model:find(maker[1], 1, true) then return maker[2].icon, M.icon .. gap, maker[2].color end
   end
   return M.icon
 end
