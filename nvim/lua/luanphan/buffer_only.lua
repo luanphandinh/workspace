@@ -35,6 +35,12 @@ function M.close_other_file_buffers(opts)
     end
   end
 
+  local editor = package.loaded["luanphan.view_container.editor"]
+  if editor then
+    -- A modified file that is kept (no force) keeps its tile.
+    editor.close_files(vim.tbl_filter(function(buf) return force or not vim.bo[buf].modified end, to_close))
+  end
+
   local delete_opts = force and { force = true } or {}
   local closed, failed = 0, 0
   for _, buf in ipairs(to_close) do

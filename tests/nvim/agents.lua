@@ -1759,6 +1759,23 @@ local sidebar = vim.w[views.group_anchor(vim.fn.bufwinid(agent))].luanphan_windo
 for _, text in ipairs(api.nvim_buf_get_lines(api.nvim_win_get_buf(sidebar), 0, -1, false)) do
   assert(vim.trim(text) ~= 'Editor', 'a deleted unnamed buffer left an editor row in the sidebar')
 end
+-- <leader>kW on the agents closes every file, the editor tile's too: the tile goes, the terminal
+-- takes its room back, and the tile does not return with the agents.
+api.nvim_set_current_win(vim.fn.bufwinid(agent))
+local function agent_area()
+  local win = vim.fn.bufwinid(agent)
+  return api.nvim_win_get_width(win) * api.nvim_win_get_height(win)
+end
+local full_area = agent_area()
+press('<leader>ne')
+assert(current_editor_tile() and agent_area() < full_area, 'could not open an editor tile beside the agent')
+api.nvim_set_current_win(vim.fn.bufwinid(agent))
+press('<leader>kW')
+assert(vim.wait(1000, function() return not current_editor_tile() and agent_area() == full_area end),
+  'closing the editor file left its tile or its room behind')
+agents.toggle()
+agents.toggle()
+assert(not current_editor_tile(), 'a closed editor file brought its tile back')
 local linked = vim.fn.getcwd() .. '/editor-linked.txt'
 local function command_click(path, line, col)
   assert(agents.focus('codex', agent, { view_mode = true }))
@@ -1811,6 +1828,44 @@ agents.toggle()
 api.nvim_set_current_win(assert(current_editor_tile()))
 vim.cmd.quit()
 assert(vim.wait(1000, function() return not current_editor_tile() end))
+-- A tile opened from a terminal reference or from the file picker closes with <leader>kw pressed
+-- on the agent. Pressed on the tile, it keeps the tile's file and closes the others.
+local function close_files_from(win, label)
+  api.nvim_set_current_win(win)
+  press('<leader>kW')
+  assert(vim.wait(1000, function() return not current_editor_tile() and agent_area() == full_area end),
+    label .. ': closing the files left the editor tile open')
+  agents.toggle()
+  agents.toggle()
+  assert(not current_editor_tile(), label .. ': a closed editor file brought its tile back')
+end
+local function pick_file(path)
+  assert(agents.focus('codex', agent, { view_mode = true }))
+  vim.cmd.edit(vim.fn.fnameescape(path))
+  return assert(vim.wait(1000, function() return current_editor_tile() ~= nil end) and current_editor_tile(),
+    'the picked file did not open in an editor tile')
+end
+local other_file = vim.fn.getcwd() .. '/editor-other.txt'
+vim.fn.writefile({ 'other' }, other_file)
+local function keep_tile_file(tile_win, label)
+  local other = vim.fn.bufadd(other_file)
+  vim.bo[other].buflisted = true
+  vim.fn.bufload(other)
+  local tile_buf = api.nvim_win_get_buf(tile_win)
+  api.nvim_set_current_win(tile_win)
+  press('<leader>kW')
+  assert(current_editor_tile() == tile_win and api.nvim_win_get_buf(tile_win) == tile_buf and api.nvim_buf_is_valid(tile_buf),
+    label .. ': closing other files on the tile closed its own file')
+  assert(not api.nvim_buf_is_valid(other), label .. ': closing other files on the tile kept another file')
+end
+command_click(linked, 2, 3)
+close_files_from(vim.fn.bufwinid(agent), 'reference')
+keep_tile_file(command_click(linked, 2, 3), 'reference')
+close_files_from(vim.fn.bufwinid(agent), 'reference, after the tile')
+pick_file(linked)
+close_files_from(vim.fn.bufwinid(agent), 'picker')
+keep_tile_file(pick_file(linked), 'picker')
+close_files_from(vim.fn.bufwinid(agent), 'picker, after the tile')
 press('<leader>nt')
 local first = vim.api.nvim_get_current_buf()
 assert(vim.b[first].luanphan_view_kind == 'terminal', 'new terminal did not create a shell')

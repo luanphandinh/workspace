@@ -242,6 +242,7 @@ function M.tab(key)
   if not state then return end
   if not api.nvim_buf_is_valid(state.buf) then
     state.buf = vim.fn.bufadd(state.path)
+    vim.bo[state.buf].buflisted = true
   end
   return { id = "editor:" .. tostring(key), bufnr = state.buf, separate_window = true,
     title = state.path == "" and "Editor" or vim.fs.basename(state.path) }
@@ -282,6 +283,14 @@ function M.prepare(container, win, opened)
   if opened or changed then editors.apply_appearance(win, tile_appearance(anchor)) end
   if not opened then return end
   api.nvim_win_call(win, function() vim.fn.winrestview(state.view) end)
+  local function forget(closed, focus)
+    if editors_by_context[key] == closed.state then editors_by_context[key] = nil end
+    vim.schedule(function()
+      if not api.nvim_win_is_valid(anchor) then return end
+      if focus and api.nvim_win_get_config(0).relative == "" then api.nvim_set_current_win(anchor) end
+      container:relayout(anchor)
+    end)
+  end
   api.nvim_create_autocmd("WinClosed", {
     group = events, pattern = tostring(win), once = true,
     callback = function()
@@ -289,18 +298,21 @@ function M.prepare(container, win, opened)
       local closed = tile
       remember()
       tile = nil
-      if not closed.dismissing then return end
-      if editors_by_context[key] == closed.state then editors_by_context[key] = nil end
+      if closed.dismissing then return forget(closed, true) end
+      -- A deleted file closes the tile's window before the buffer goes: the tile goes with it.
       vim.schedule(function()
-        if not api.nvim_win_is_valid(anchor) then return end
-        if api.nvim_win_get_config(0).relative == "" then api.nvim_set_current_win(anchor) end
-        container:relayout(anchor)
+        local buf = closed.state.buf
+        if api.nvim_buf_is_valid(buf) and (vim.bo[buf].buflisted or api.nvim_buf_is_loaded(buf)) then return end
+        forget(closed, false)
       end)
     end,
   })
 end
 
 local function show(panel, buf, view)
+  -- bufadd() leaves a file unlisted: like a file opened with :edit, it is one of the open files
+  -- (<leader>kw closes it).
+  if vim.bo[buf].buftype == "" then vim.bo[buf].buflisted = true end
   local previous = editors_by_context[panel.key]
   editors_by_context[panel.key] = { buf = buf, path = api.nvim_buf_get_name(buf), view = view,
     container = panel.container, position = previous and previous.position, sidebar = previous and previous.sidebar }
@@ -443,6 +455,20 @@ api.nvim_create_autocmd("QuitPre", {
     vim.schedule(function() closing.dismissing = nil end)
   end,
 })
+
+-- Files being closed (<leader>kw) take their editor tiles with them. A file the main editor also
+-- shows stays loaded: Neovim closes only the tile's window, and the tile would come back.
+function M.close_files(bufs)
+  local closing = {}
+  for _, buf in ipairs(bufs) do closing[buf] = true end
+  if tile and api.nvim_win_is_valid(tile.win) and closing[api.nvim_win_get_buf(tile.win)] then
+    tile.dismissing = true
+    api.nvim_win_close(tile.win, true)
+  end
+  for key, state in pairs(editors_by_context) do
+    if closing[state.buf] then editors_by_context[key] = nil end
+  end
+end
 
 function M.open_in_main()
   local win = api.nvim_get_current_win()
