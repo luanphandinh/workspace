@@ -16,7 +16,7 @@ The runtime instruction files carry the **same instructions**, mirrored for diff
 
 ## Neovim configuration
 
-- Neovim config lives under `nvim/` in this repository. The `nvim-config` Makefile target copies it to `~/.config/nvim/` and runs Packer.
+- Neovim config lives under `nvim/` in this repository. The `nvim-config` Makefile target first runs `workspace-bin` and `agents-config` (Claude Code, Codex, and Cursor settings and hooks), then copies it to `~/.config/nvim/` and restores plugins.
 - After editing any file under `nvim/**/*.lua`, run from the repository root:
 
 ```bash

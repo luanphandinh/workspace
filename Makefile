@@ -27,7 +27,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core codex-config claude-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -37,7 +37,7 @@ setup: setup-deps
 	@echo "setup: done. Open a new terminal (or run: exec \$$SHELL -l) so this shell picks up nix, mise and Homebrew on PATH."
 
 setup-runtime: ## Install workspace configs and terminal agent CLIs after deps are available
-setup-runtime: default-shell fonts-install workspace-bin codex-config claude-config nvim-config tmux-config alacritty-config kitty-config neovide-config newsboat-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
+setup-runtime: default-shell fonts-install workspace-bin agents-config nvim-config tmux-config alacritty-config kitty-config neovide-config newsboat-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
 
 nix-install: ## Install Nix if missing (single-user on Linux, daemon on macOS)
 	sh ./scripts/install-nix.sh
@@ -175,14 +175,11 @@ newsboat-config: ## Install Newsboat feed URLs from newsboat/urls.local
 nvim: ## Install neovim + all plugins
 nvim: setup-deps nvim-config cleanup
 
-nvim-config: ## Install neovim configuration, theme + exentsion + plugins, ...
+nvim-config: ## Install neovim configuration, theme + exentsion + plugins, ~/bin scripts, and agent settings
+nvim-config: workspace-bin agents-config
 	test -d ~/.config/nvim || mkdir -p ~/.config/nvim
 	rm -rf ~/.config/nvim/*
 	cp -r ./nvim/. ~/.config/nvim/
-	@for setup in ./nvim/lua/luanphan/agents/plugins/*/setup.py; do \
-		[ -f "$$setup" ] || continue; \
-		python3 "$$setup" || exit $$?; \
-	done
 	nvim --headless "+Lazy! $(lazy_command)" +qa
 
 nvim-lock: ## Refresh nvim/lazy-lock.json from the installed Neovim config.
@@ -203,11 +200,16 @@ verify-agent-clis: ## Verify terminal agent CLIs used by Neovim
 herdr-core: ## Install herdr-core (hc), which runs the Neovim agent terminals, if missing
 	sh ./scripts/install-herdr-core.sh install
 
+agents-config: claude-config codex-config cursor-config ## Install Claude Code, Codex, and Cursor settings and hooks used by the editor
+
 codex-config: workspace-bin ## Merge workspace Codex config into the real Codex config
 	merge_toml "$(codex_config_file)" "$(workspace_codex_config_file)"
 
 claude-config: workspace-bin ## Merge workspace Claude Code settings into the real Claude Code settings
 	merge_json "$(claude_settings_file)" "$(workspace_claude_settings_file)"
+
+cursor-config: ## Turn on Cursor's title status and register its prompt hook in the real Cursor config
+	python3 ./nvim/lua/luanphan/agents/plugins/cursor/setup.py
 
 tmux: ## Install tmux + configurations + plugins
 tmux: setup-deps tmux-config cleanup
