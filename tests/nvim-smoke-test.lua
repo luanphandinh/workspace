@@ -529,6 +529,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_git_diff_repository_bar_from_workspace_root()
   end)
 
+  test("git diff opens a workspace before its repositories' changes are read", function()
+    T.test_git_diff_workspace_opens_before_changes_are_read()
+  end)
+
   test("git diff repository bar spans three-way conflicts", function()
     T.test_git_diff_repository_bar_spans_conflict_layout()
   end)

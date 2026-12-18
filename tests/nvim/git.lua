@@ -1041,14 +1041,13 @@ local function test_git_diff_repository_bar_from_workspace_root()
   write(clean_repo .. "/README.md", { "clean repository" })
   run({ "git", "add", "." }, clean_repo)
   run({ "git", "commit", "-m", "clean fixture" }, clean_repo)
+  -- The diff opens on the most recent repository; the clean one, also recent, still goes last.
   recent_paths.touch(clean_repo)
+  recent_paths.touch(first_repo)
+  local recent_entries = recent_paths.entries()
 
   local function assert_recent_paths_unchanged()
-    local entries = recent_paths.entries()
-    assert_true(
-      #entries == 1 and realpath(entries[1]) == realpath(clean_repo),
-      "git diff preview changed recent folders"
-    )
+    assert_true(vim.deep_equal(recent_paths.entries(), recent_entries), "git diff preview changed recent folders")
   end
 
   write(first_repo .. "/first-change.txt", {
@@ -1156,6 +1155,9 @@ local function test_git_diff_repository_bar_from_workspace_root()
   vim.fn.systemlist = original_systemlist
   assert_true(focus_ok, tostring(focus_error))
   assert_true(vim.api.nvim_get_current_tabpage() == initial_view.tabpage, "existing Diffview was not focused")
+  wait_until("repository changes are read", function()
+    return repository_tabs_line():find("front-end/example-project-c +1 -0", 1, true) ~= nil
+  end, 10000)
   local line = repository_tabs_line()
   assert_true(
     line:find("[example-project-a +5 -1]", 1, true) ~= nil,
@@ -1312,14 +1314,13 @@ local function test_git_diff_repository_bar_from_workspace_root()
   run({ "git", "add", "branch-change.txt" }, second_repo)
   run({ "git", "commit", "-m", "branch diff fixture" }, second_repo)
   recent_paths.touch(clean_repo)
+  recent_entries = recent_paths.entries()
   invoke_map("<leader>gD")
   wait_for_diffview()
   assert_true(repository_tabs() ~= nil, "branch diff omitted the repository tabs")
-  line = repository_tabs_line()
-  assert_true(
-    line:find("[example-project-b-long +1 -0]", 1, true) ~= nil,
-    "branch diff omitted committed line changes"
-  )
+  wait_until("branch diff shows committed line changes", function()
+    return repository_tabs_line():find("[example-project-b-long +1 -0]", 1, true) ~= nil
+  end, 10000)
   close_diffview()
 
   write(settings_path, {
@@ -1372,6 +1373,86 @@ local function test_git_diff_repository_bar_from_workspace_root()
   end
   assert_recent_paths_unchanged()
   vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
+end
+
+-- Holds the git commands that run in the background under `root` until release() starts them.
+local function hold_background_git(root)
+  local held, original = {}, vim.system
+  rawset(vim, "system", function(command, opts, on_exit)
+    if on_exit and type(command) == "table" and command[1] == "git" and command[2] == "-C"
+      and vim.startswith(realpath(command[3]), realpath(root))
+    then
+      held[#held + 1] = { command, opts, on_exit }
+      return {}
+    end
+    return original(command, opts, on_exit)
+  end)
+  local released = false
+  return held, function()
+    if released then return end
+    released = true
+    rawset(vim, "system", original)
+    for _, call in ipairs(held) do original(call[1], call[2], call[3]) end
+  end
+end
+
+local function test_git_diff_workspace_opens_before_changes_are_read()
+  local original_cwd = vim.fn.getcwd()
+  local recent_paths = require("luanphan.recent_paths")
+  local _, workspaces, station, workspace_name = make_project_scope_fixture()
+  local workspace_root = station .. "/local_workspaces/" .. workspace_name
+  local clean_repo = workspaces["example-project-a"]
+  write(workspaces["example-project-b-long"] .. "/change.txt", { "change" })
+  vim.fn.delete(vim.g.luanphan_recent_paths_file)
+  recent_paths.touch(clean_repo)
+  local spinner = {}
+  for frame = 1, 10 do spinner[#spinner + 1] = require("luanphan.view_container.pane_status").icon("working", frame) end
+  local function has_spinner(text, name)
+    for _, glyph in ipairs(spinner) do
+      if text:find(name .. " " .. glyph, 1, true) then return true end
+    end
+    return false
+  end
+
+  vim.cmd("cd " .. vim.fn.fnameescape(workspace_root))
+  local held, release = hold_background_git(workspace_root)
+  local ok, err = xpcall(function()
+    invoke_map("<leader>gd")
+    -- The most recent repository opens at once, though it has no changes: Diffview shows no buffer of its own.
+    wait_until("the most recent repository opens", function()
+      local view = require("diffview.lib").get_current_view()
+      local root = view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
+      return root ~= nil and realpath(root) == realpath(clean_repo)
+    end, 10000)
+    assert_true(#held > 0, "the changes were not read in the background")
+    local line
+    wait_until("repository tabs before their changes are read", function()
+      line = repository_tabs() and repository_tabs_line() or ""
+      return has_spinner(line, "example-project-a") and has_spinner(line, "example-project-b-long")
+    end, 5000)
+    assert_true(line:find(" +", 1, true) == nil, "changes showed before they were read: " .. line)
+
+    release()
+    wait_until("repository changes fill in", function()
+      line = repository_tabs_line()
+      return line:find("example-project-b-long +1 -0", 1, true) ~= nil
+        and not has_spinner(line, "example-project-a") and not has_spinner(line, "example-project-b-long")
+    end, 10000)
+    assert_true(line:find("example-project-b-long", 1, true) < line:find("example-project-a", 1, true),
+      "the changed repository did not move ahead of the clean one: " .. line)
+    assert_true(line:find("example-project-a +", 1, true) == nil, "the clean repository showed changes: " .. line)
+  end, debug.traceback)
+  release()
+  local view = require("diffview.lib").get_current_view()
+  if view then
+    -- Closed while it still reads its files, Diffview fails to start them.
+    vim.wait(5000, function() return view.ready and view.initialized end, 50)
+    invoke_map("<leader>gd")
+    wait_until("workspace diff closes", function() return #require("diffview.lib").views == 0 end, 5000)
+  end
+  vim.fn.delete(vim.g.luanphan_recent_paths_file)
+  vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
+  assert_true(ok, err)
 end
 
 local function test_git_diff_repository_bar_spans_conflict_layout()
@@ -1815,6 +1896,7 @@ return {
   test_git_diff_previews = test_git_diff_previews,
   test_file_window_made_from_panel_tile_looks_like_editor = test_file_window_made_from_panel_tile_looks_like_editor,
   test_git_diff_repository_bar_from_workspace_root = test_git_diff_repository_bar_from_workspace_root,
+  test_git_diff_workspace_opens_before_changes_are_read = test_git_diff_workspace_opens_before_changes_are_read,
   test_git_diff_repository_bar_spans_conflict_layout = test_git_diff_repository_bar_spans_conflict_layout,
   test_git_diff_separate_commit_and_push_from_workspace_root = test_git_diff_separate_commit_and_push_from_workspace_root,
   test_git_diff_refresh_preserves_directory_folds = test_git_diff_refresh_preserves_directory_folds,

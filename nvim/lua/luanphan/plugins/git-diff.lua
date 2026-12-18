@@ -590,13 +590,13 @@ local function repository_branch_stats(repo, done)
   end)
 end
 
--- Finds the repositories in `parent` and one level below, then reads their changes all at once and
--- calls `done(repositories)`: changed ones first.
-local function list_child_git_repositories(parent, change_stats, done)
+-- Finds the repositories in `parent` and one level below from the folders alone, without git,
+-- most recent first.
+local function find_child_git_repositories(parent)
   local uv = vim.uv or vim.loop
   local scan = uv.fs_scandir(parent)
   if not scan then
-    return done({})
+    return {}
   end
 
   local ignored = {}
@@ -614,7 +614,7 @@ local function list_child_git_repositories(parent, change_stats, done)
     then
       return false
     end
-    found[#found + 1] = { name = name, path = path }
+    found[#found + 1] = { name = name, path = path, additions = 0, deletions = 0 }
     return true
   end
 
@@ -643,52 +643,45 @@ local function list_child_git_repositories(parent, change_stats, done)
     end
   end
 
-  local repositories, left = {}, #found
-  local function finish()
-    local listed = {}
-    for index = 1, #found do
-      if repositories[index] then listed[#listed + 1] = repositories[index] end
-    end
-    recent_paths.sort(listed, function(repository)
-      return repository.path
-    end, function(left_repository, right_repository)
-      return left_repository.name:lower() < right_repository.name:lower()
-    end)
+  recent_paths.sort(found, function(repository)
+    return repository.path
+  end, function(left_repository, right_repository)
+    return left_repository.name:lower() < right_repository.name:lower()
+  end)
+  return found
+end
 
-    local changed = {}
-    local clean = {}
-    for _, repository in ipairs(listed) do
-      local target = repository.has_diff and changed or clean
-      target[#target + 1] = repository
+-- Reads the repositories' changes in the background, in order and a few at a time: with every
+-- git process started at once, even the first tabs wait for all of them. `changed()` runs after each.
+local stats_at_once = 8
+local function load_repository_stats(repositories, change_stats, changed)
+  local uv = vim.uv or vim.loop
+  local next_index, running = 1, 0
+  local function start_next()
+    while running < stats_at_once and next_index <= #repositories do
+      local repository = repositories[next_index]
+      next_index, running = next_index + 1, running + 1
+      local function finish(stats)
+        repository.loading = false
+        repository.has_diff = stats and stats.has_diff or false
+        repository.additions = stats and stats.additions or 0
+        repository.deletions = stats and stats.deletions or 0
+        running = running - 1
+        changed()
+        start_next()
+      end
+      git_async({ "git", "-C", repository.path, "rev-parse", "--show-toplevel" }, function(lines)
+        local root = lines and lines[1]
+        -- A folder whose .git belongs to a repository above it is not a repository of its own.
+        if not root or (uv.fs_realpath(root) or root) ~= (uv.fs_realpath(repository.path) or repository.path) then
+          repository.missing = true
+          return finish(nil)
+        end
+        change_stats(repository.path, finish)
+      end)
     end
-    vim.list_extend(changed, clean)
-    done(changed)
   end
-  if left == 0 then return finish() end
-  for index, candidate in ipairs(found) do
-    -- A folder whose .git belongs to a repository above it is not a repository of its own.
-    git_async({ "git", "-C", candidate.path, "rev-parse", "--show-toplevel" }, function(lines)
-      local root = lines and lines[1]
-      local function add(stats)
-        stats = stats or {}
-        repositories[index] = {
-          name = candidate.name,
-          path = root,
-          has_diff = stats.has_diff or false,
-          additions = stats.additions or 0,
-          deletions = stats.deletions or 0,
-        }
-        left = left - 1
-        if left == 0 then finish() end
-      end
-      if not root or (uv.fs_realpath(root) or root) ~= (uv.fs_realpath(candidate.path) or candidate.path) then
-        left = left - 1
-        if left == 0 then finish() end
-        return
-      end
-      if change_stats then change_stats(root, add) else add() end
-    end)
-  end
+  start_next()
 end
 
 local function current_diffview(view)
@@ -777,18 +770,32 @@ local function repository_container()
   repository_bar = repository_tabs:create_bar({
     filetype = "DiffviewRepoBar",
     groups = function()
-      local state, groups = workspace_diff, {}
+      local state, groups, ranks = workspace_diff, {}, {}
       for index, repository in ipairs(state and state.repositories or {}) do
-        local item = repository_tab(state, index)
-        groups[index] = {
-          id = repository.path, title = repository.name, items = { item }, active = item,
-          details = repository.has_diff and {
-            { " +" .. tostring(repository.additions), "DiffviewFilePanelInsertions" },
-            { " -" .. tostring(repository.deletions), "DiffviewFilePanelDeletions" },
-          } or nil,
-        }
+        if not repository.missing then
+          local item = repository_tab(state, index)
+          groups[#groups + 1] = {
+            id = repository.path, title = repository.name, items = { item }, active = item,
+            details = repository.has_diff and {
+              { " +" .. tostring(repository.additions), "DiffviewFilePanelInsertions" },
+              { " -" .. tostring(repository.deletions), "DiffviewFilePanelDeletions" },
+            } or nil,
+          }
+          ranks[item] = repository.has_diff and 1 or repository.loading and 2 or 3
+        end
       end
+      -- Changed repositories first and clean ones last, each in the order they were found.
+      table.sort(groups, function(a, b)
+        local left, right = a.items[1], b.items[1]
+        if ranks[left] ~= ranks[right] then return ranks[left] < ranks[right] end
+        return left.index < right.index
+      end)
       return groups
+    end,
+    -- A repository whose changes are still being read shows the spinner of a working pane.
+    status = function(item, frame)
+      local repository = workspace_diff and workspace_diff.repositories[item.index]
+      if repository and repository.loading then return require("luanphan.view_container.pane_status").icon("working", frame) end
     end,
     active = function()
       local repository = workspace_diff and workspace_diff.repositories[workspace_diff.active]
@@ -953,7 +960,9 @@ local function attach_workspace_diff(view)
   focus_repository(view, pending.focus)
 end
 
-local function open_workspace_diff(parent, repositories, action)
+-- Opens at once on the repository last seen in `parent`, or the most recent one; the tabs fill in
+-- their changes as `change_stats` reads them.
+local function open_workspace_diff(parent, repositories, action, change_stats)
   if #repositories == 0 then
     vim.notify("no git repositories found", vim.log.levels.WARN)
     return
@@ -978,6 +987,10 @@ local function open_workspace_diff(parent, repositories, action)
     open = action,
     views = {},
   }
+  for _, repository in ipairs(repositories) do repository.loading = true end
+  load_repository_stats(repositories, change_stats, function()
+    if workspace_diff == state and repository_bar then repository_bar:refresh(true) end
+  end)
   pending_workspace_diff = { state = state, index = index }
   action(repositories[index].path)
 end
@@ -1086,8 +1099,6 @@ local function close_diffview_context()
   close_current_diffview()
 end
 
-local scanning = {}
-
 local function with_diff_repository(action, has_diff)
   return function()
     local cwd = vim.fn.getcwd()
@@ -1103,13 +1114,7 @@ local function with_diff_repository(action, has_diff)
       action(root)
       return
     end
-    -- A second press while the repositories are still being read would open a second diff.
-    if scanning[cwd] then return end
-    scanning[cwd] = true
-    list_child_git_repositories(cwd, has_diff, function(repositories)
-      scanning[cwd] = nil
-      open_workspace_diff(cwd, repositories, action)
-    end)
+    open_workspace_diff(cwd, find_child_git_repositories(cwd), action, has_diff)
   end
 end
 
