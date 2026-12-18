@@ -4,6 +4,7 @@
 -- (the herdr app) can attach to the same terminals. Pane metadata lives in an hc label.
 local api, uv = vim.api, vim.uv
 local drawn_cursor = require("luanphan.view_container.drawn_cursor")
+local terminal_repeat = require("luanphan.view_container.terminal_repeat")
 
 local M = {}
 
@@ -223,6 +224,10 @@ function M.create(opts)
     finish(pane, live)
   end
 
+  -- TODO(nvim-terminal-engine): the reattach below exists because libvterm rewraps a pane on every
+  -- resize. The libghostty-vt terminal of the next Neovim version keeps windows on the same lines
+  -- when resized: recheck whether the reattach, the held first screen and the alternate screen
+  -- handling are still needed, and fix them properly then.
   -- Each pane is a Neovim terminal fed by `hc attach`, which runs in its own pty. hc sends a
   -- whole screen only when a client attaches; after that it sends changes to the screen it
   -- thinks this client shows. Neovim rewraps its own copy whenever the window size changes, even
@@ -269,6 +274,7 @@ function M.create(opts)
   -- Feeds attach output to the terminal. A program that paints its own cursor gets the
   -- terminal's real one put on it (see drawn_cursor.lua).
   local function show_output(pane, job, chunk)
+    chunk = terminal_repeat.expand(chunk)
     drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
     require("luanphan.terminal_references").record_links(pane.bufnr, chunk)
     local alt = ends_on_alt_screen(chunk)

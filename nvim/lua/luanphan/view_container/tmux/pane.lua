@@ -1,11 +1,14 @@
 -- Mirrors a tmux pane into a Neovim terminal buffer: live output is streamed as it arrives,
 -- and the pane is repainted from a tmux capture on attach, resize, or when the copies drift.
 -- Window scroll and cursor state lives in tmux/view.lua.
+-- TODO(nvim-terminal-engine): the repaints and drift checks are tuned to libvterm. Recheck them
+-- against the libghostty-vt terminal of the next Neovim version.
 local M = {}
 local api = vim.api
 local screen = require("luanphan.view_container.tmux.screen")
 local view = require("luanphan.view_container.tmux.view")
 local recorder = require("luanphan.view_container.tmux.recorder")
+local terminal_repeat = require("luanphan.view_container.terminal_repeat")
 -- Agent buffers can outlive a config reload.
 local panes_by_buffer = vim.luanphan_tmux_panes_by_buffer or setmetatable({}, { __mode = "v" })
 vim.luanphan_tmux_panes_by_buffer = panes_by_buffer
@@ -125,7 +128,7 @@ end
 local function send(pane, bytes)
   if not pane.term or not api.nvim_buf_is_valid(pane.bufnr) then return end
   pane.receiving = true
-  api.nvim_chan_send(pane.term, bytes)
+  api.nvim_chan_send(pane.term, terminal_repeat.expand(bytes))
   pane.receiving = false
 end
 

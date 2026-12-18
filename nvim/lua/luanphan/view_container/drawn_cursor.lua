@@ -8,6 +8,8 @@
 -- draws from where it left the cursor, so before its next bytes the cursor is hidden and put
 -- back. The painted cell stays as it is: the real cursor covers it, and it shows again whenever
 -- the real cursor does not.
+-- TODO(nvim-terminal-engine): written for libvterm: how Neovim answers the position report and
+-- shows the cursor. Recheck against the libghostty-vt terminal of the next Neovim version.
 local M = {}
 local api = vim.api
 

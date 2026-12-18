@@ -189,6 +189,9 @@ function M.create(owner, opts)
     end
   end
 
+  -- TODO(nvim-terminal-engine): session ids (OSC 39001), statuses and titles arrive through
+  -- TermRequest, read from libvterm. The next Neovim version finds these with libghostty-vt's
+  -- parser: recheck that every sequence still arrives, once and whole.
   local function term_request(args)
     local bufnr, sequence = args.buf, args.data and args.data.sequence
     -- Panels share providers; each one handles only its own backend's panes.

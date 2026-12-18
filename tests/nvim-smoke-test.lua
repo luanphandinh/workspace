@@ -46,6 +46,7 @@ local agent_tests = {
   cli_commands = T.test_agent_cli_commands_available,
   sidebar_restore = T.test_agent_sidebar_restore,
   workspaces_resume = T.test_agent_workspaces_resume,
+  repeat_at_edge = T.test_terminal_repeat_at_edge,
   default_setting = T.test_default_agent_setting,
   keys = T.test_agent_keys_invoke_cli_commands,
   lifecycle = T.test_agent_terminal_lifecycle,
@@ -386,6 +387,12 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("Claude sidebar restores exact sessions across editor restarts", function()
     agent_tests.sidebar_restore(repo, "claude")
+  end)
+  test("a repeated character that ends on the last column does not wrap on herdr-core", function()
+    agent_tests.repeat_at_edge(repo, "herdr")
+  end)
+  test("a repeated character that ends on the last column does not wrap on tmux", function()
+    agent_tests.repeat_at_edge(repo)
   end)
   test("Claude panes of three workspaces resume after herdr-core stops", function()
     agent_tests.workspaces_resume(repo, "claude", "herdr")

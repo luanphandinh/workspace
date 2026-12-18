@@ -1520,6 +1520,65 @@ local function test_agent_sidebar_restore(repo, agent, backend)
   end
 end
 
+-- A program draws a full-width rule as Claude Code does: a character, a repeat of it (REP,
+-- `CSI n b`), and the same character on the last column, then a line below it. Neovim's terminal
+-- wraps that last character and the screen moves up a row, unless the panel writes the repeat out.
+local function test_terminal_repeat_at_edge(repo, backend)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
+  -- Its own hc session: the default one is the user's running work.
+  local hc_session = "rp" .. uv.os_getpid()
+  local root = temp_root .. "/repeat-at-edge" .. (backend == "herdr" and "-hc" or "")
+  write_executable(root .. "/bin/draw-rule", {
+    "#!/usr/bin/env python3",
+    "import os, shutil, termios, time",
+    "attrs = termios.tcgetattr(0); attrs[3] &= ~termios.ECHO; termios.tcsetattr(0, termios.TCSANOW, attrs)",
+    "cols, rows = shutil.get_terminal_size()",
+    [[os.write(1, ("\033[2J\033[%d;1H\u2500\033[%db\u2500\033[%d;1Hbelow the rule" % (rows - 2, cols - 2, rows - 1)).encode())]],
+    "time.sleep(60)",
+  })
+  local script = root .. "/session.lua"
+  write(script, {
+    "local root = " .. string.format("%q", root),
+    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
+    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
+    "vim.g.luanphan_recent_paths_file = root .. '/recent'",
+    "vim.o.shell = '/bin/sh'",
+    "vim.o.columns, vim.o.lines = 120, 40",
+    "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
+    "vim.cmd.cd(root)",
+    "local agents = require('luanphan.agents.main')",
+    "local terminal = require('luanphan.view_container.terminal')",
+    "local buf = assert(agents.new('terminal'))",
+    "local function lines() return vim.api.nvim_buf_get_lines(buf, 0, -1, false) end",
+    "local function text() return table.concat(lines(), '\\n') end",
+    "assert(vim.wait(10000, function() return text():find('%$%s*$') ~= nil end, 50), 'no shell prompt')",
+    "terminal.send(buf, 'exec draw-rule\\r')",
+    "assert(vim.wait(10000, function() return text():find('below the rule', 1, true) ~= nil end, 50), 'the program did not draw')",
+    "vim.wait(200)",
+    "local all = lines()",
+    "local below",
+    "for i, line in ipairs(all) do if line:find('below the rule', 1, true) then below = i end end",
+    "local win = vim.fn.win_findbuf(buf)[1]",
+    "local width = vim.fn.getwininfo(win)[1].width - vim.fn.getwininfo(win)[1].textoff",
+    "local rule = all[below - 1]",
+    "assert(rule == string.rep('\\u{2500}', width), 'the rule is not one full row of ' .. width .. ': ' .. vim.inspect(vim.list_slice(all, below - 2, below)))",
+    "assert(all[below] == 'below the rule', 'the line below the rule took a wrapped character: ' .. vim.inspect(all[below]))",
+  })
+  local env = backend == "herdr" and ("export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+    .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; ") or ""
+  local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+  local ok = vim.v.shell_error == 0
+  if backend == "herdr" then
+    vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
+    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+  else
+    vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
+  end
+  assert_true(ok, table.concat(output, "\n"))
+end
+
 -- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
 -- own workspace, in any order.
 local function test_agent_workspaces_resume(repo, agent, backend)
@@ -2814,6 +2873,7 @@ return {
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_agent_workspaces_resume = test_agent_workspaces_resume,
+  test_terminal_repeat_at_edge = test_terminal_repeat_at_edge,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
 }
