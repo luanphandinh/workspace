@@ -1213,56 +1213,6 @@ local function test_leader_a_sends_visual_selection_to_active_agent()
   assert_true(ok, tostring(err))
 end
 
--- The Cursor plugin's setup registers its prompt hook in the user's own hooks file, beside what
--- is already there. It runs with a home folder of its own.
-local function test_cursor_setup_registers_prompt_hook()
-  local home = temp_root .. "/cursor-setup-home"
-  local setup = vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/cursor/setup.py"
-  local path = home .. "/.cursor/hooks.json"
-  local function run()
-    local result = vim.system({ "python3", setup }, { text = true, env = { HOME = home, XDG_CONFIG_HOME = "", CURSOR_CONFIG_DIR = "" } }):wait()
-    assert_true(result.code == 0, "the Cursor setup failed: " .. (result.stderr or ""))
-    return result.stdout or ""
-  end
-  local function prompt_hooks()
-    return vim.json.decode(table.concat(vim.fn.readfile(path), "\n")).hooks.beforeSubmitPrompt or {}
-  end
-  local function ours(entries)
-    return vim.tbl_filter(function(entry) return entry.command:find("hooks/record-session", 1, true) ~= nil end, entries)
-  end
-
-  vim.fn.mkdir(home, "p")
-  assert_true(run() == "", "the setup complained about a home without a hooks file")
-  assert_true(#ours(prompt_hooks()) == 1, "the prompt hook was not added to a new hooks file")
-  -- The command runs the plugin's own hook, which answers Cursor.
-  local hook = vim.system({ "sh", "-c", prompt_hooks()[1].command },
-    { text = true, stdin = '{"hook_event_name":"beforeSubmitPrompt","model":"example-model"}', env = { HOME = vim.env.HOME, PATH = vim.env.PATH } }):wait()
-  assert_true(hook.code == 0 and vim.trim(hook.stdout) == '{"continue":true}', "the registered command did not run the hook: "
-    .. (hook.stdout or "") .. (hook.stderr or ""))
-
-  write(path, { vim.json.encode({ version = 1, hooks = {
-    sessionStart = { { command = "example-session-hook" } },
-    beforeSubmitPrompt = { { command = "example-prompt-hook", timeout = 10 } },
-  } }) })
-  run()
-  local first = table.concat(vim.fn.readfile(path), "\n")
-  run()
-  assert_true(table.concat(vim.fn.readfile(path), "\n") == first, "a second setup changed the hooks file again")
-  local entries = prompt_hooks()
-  assert_true(#entries == 2 and entries[1].command == "example-prompt-hook" and entries[1].timeout == 10 and #ours(entries) == 1,
-    "the prompt hook was not added once beside the existing one: " .. vim.inspect(entries))
-  assert_true(vim.json.decode(first).hooks.sessionStart[1].command == "example-session-hook", "another hook was lost")
-
-  -- A value with "//" makes Cursor's terminal program drop the file: the setup says so.
-  write(path, { vim.json.encode({ version = 1, hooks = { stop = { { command = "fetch https://example.invalid/tool" } } } }) })
-  assert_true(run():find("ignores the whole file", 1, true) ~= nil, "no word about a hooks file that Cursor will not load")
-  assert_true(#ours(prompt_hooks()) == 1, "the prompt hook was not added beside a command with an address")
-
-  write(path, { "{ not json" })
-  assert_true(run():find("not valid JSON", 1, true) ~= nil, "no word about a broken hooks file")
-  assert_true(vim.fn.readfile(path)[1] == "{ not json", "a broken hooks file was overwritten")
-end
-
 -- `backend` "herdr" runs the same restart on herdr-core, in its own hc session.
 -- A fake of each agent's program under root/bin: it logs `<first arg>|<directory>|<id>` to
 -- $TEST_AGENT_LOG, reports its session as the real one does, and runs until it is stopped. A new
@@ -2864,7 +2814,6 @@ return {
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_agent_workspaces_resume = test_agent_workspaces_resume,
-  test_cursor_setup_registers_prompt_hook = test_cursor_setup_registers_prompt_hook,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
 }

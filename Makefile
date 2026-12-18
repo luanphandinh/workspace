@@ -15,6 +15,7 @@ codex_config_file := $(HOME)/.codex/config.toml
 workspace_codex_config_file := ./codex/config.toml
 claude_settings_file := $(HOME)/.claude/settings.json
 workspace_claude_settings_file := ./claude/settings.json
+cursor_config_dir := $(HOME)/.cursor
 ifeq ($(is_wsl),1)
 windows_appdata := $(shell cmd.exe /C echo %APPDATA% 2>/dev/null | tr -d '\r')
 alacritty_config_dir := $(shell wslpath -u '$(windows_appdata)')/alacritty
@@ -27,7 +28,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -208,8 +209,10 @@ codex-config: workspace-bin ## Merge workspace Codex config into the real Codex 
 claude-config: workspace-bin ## Merge workspace Claude Code settings into the real Claude Code settings
 	merge_json "$(claude_settings_file)" "$(workspace_claude_settings_file)"
 
-cursor-config: ## Turn on Cursor's title status and register its prompt hook in the real Cursor config
-	python3 ./nvim/lua/luanphan/agents/plugins/cursor/setup.py
+# Cursor runs the editor plugin's prompt hook only when the user's own hooks file has a prompt hook too.
+cursor-config: workspace-bin ## Merge workspace Cursor settings and prompt hook into the real Cursor config
+	merge_json "$(cursor_config_dir)/cli-config.json" ./cursor/cli-config.json
+	merge_json "$(cursor_config_dir)/hooks.json" ./cursor/hooks.json
 
 tmux: ## Install tmux + configurations + plugins
 tmux: setup-deps tmux-config cleanup
@@ -277,7 +280,7 @@ workspace-bin: ## Install ./bin scripts and workspace shell setup
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc
 
-test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test claude-launch-test workspace-shell-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
+test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling
@@ -306,6 +309,9 @@ cmds-hub-test: ## Run cmds-hub smoke tests
 
 codex-config-test: ## Run Codex config smoke tests
 	sh ./tests/codex-config-smoke-test.sh
+
+cursor-config-test: ## Run Cursor config merge smoke tests
+	sh ./tests/cursor-config-smoke-test.sh
 
 claude-config-test: ## Run Claude Code settings merge smoke tests
 	sh ./tests/claude-config-smoke-test.sh

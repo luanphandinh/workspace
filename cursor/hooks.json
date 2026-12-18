@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      { "command": "\"${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lua/luanphan/agents/plugins/cursor/hooks/record-session\"" }
+    ]
+  }
+}

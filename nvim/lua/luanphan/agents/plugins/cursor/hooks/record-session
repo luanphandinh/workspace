@@ -23,7 +23,7 @@ def record_session():
     ):
         reports.append(f"cursor-session={conversation.lower()}")
     # The model can change between prompts. The prompt event reaches this hook through the
-    # user's own hooks file: see setup.py.
+    # user's own hooks file: see cursor/hooks.json at the repository root.
     model = event.get("model_id") or event.get("model")
     if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,79}", model):
         reports.append(f"cursor-model={model}")
