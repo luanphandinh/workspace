@@ -6,8 +6,15 @@ local M = {
   plugin = "luanphan-claude-agent",
   programs = { "claude", "claude-code" },
   status = { initial = "idle" },
-  defaults = { cmd = "mclaude" },
+  -- After a restart, opening the panel in a folder brings back every session saved there.
+  restore_on_open = true,
+  -- Claude with this folder's session hook: see the launch script.
+  defaults = { cmd = { vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/claude/launch" } },
 }
+
+function M.resume(id)
+  return { "--resume", id }
+end
 
 local working = { ["◐"] = true, ["◑"] = true, [">"] = true }
 local resting = { ["✳"] = true, ["*"] = true }
@@ -20,7 +27,19 @@ function M.display_title(title)
   return title
 end
 
+-- The session's name is kept with it: the sidebar lists a saved session by it.
+function M.saved_title(bufnr)
+  return require("luanphan.view_container").tab_label(bufnr, "claude")
+end
+
 function M.decode_event(bufnr, event, emit)
+  local id = (event.sequence or ""):match("^\27%]39001;claude%-session=([%x-]+)$")
+  if id then
+    vim.schedule(function()
+      if vim.api.nvim_buf_is_valid(bufnr) then emit({ thread_id = id }) end
+    end)
+    return
+  end
   if not event.title then return end
   local name, status = M.display_title(event.title)
   if not status then return emit({ refresh_title = true }) end
@@ -31,7 +50,7 @@ function M.decode_event(bufnr, event, emit)
   -- The prefix animates every second; only a new name needs the bar redrawn.
   if buf.luanphan_claude_title == name then return end
   buf.luanphan_claude_title = name
-  emit({ refresh_title = true })
+  emit({ refresh_title = true, save_title = true })
 end
 
 return M

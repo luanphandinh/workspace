@@ -36,7 +36,7 @@ local project_scope_fixture_id = 0
 
 local agent_cli_commands = {
   { name = "cursor", command = "cursor-agent" },
-  { name = "claude", command = "mclaude" },
+  { name = "claude", command = "claude" },
   {
     name = "codex",
     command = "mcodex",

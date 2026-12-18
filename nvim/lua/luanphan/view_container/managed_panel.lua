@@ -263,7 +263,7 @@ function M.create(owner, opts)
     local provider = providers[saved.kind]
     return {
       args = provider.resume(saved.thread_id), thread_id = saved.thread_id, saved_pane = saved,
-      label = not provider.restore_on_open and saved.label or nil,
+      label = not provider.shell and saved.label or nil,
     }
   end
 

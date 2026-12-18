@@ -84,6 +84,7 @@ local function test_agent_view_container(repo)
   local old_global_settings = vim.g.luanphan_global_settings_path
   local old_codex_sessions = vim.g.luanphan_codex_sessions_dir
   local old_cursor_sessions = vim.g.luanphan_cursor_sessions_dir
+  local old_claude_sessions = vim.g.luanphan_claude_sessions_dir
   local old_terminal_sessions = vim.g.luanphan_terminal_sessions_dir
   local settings_path = temp_root .. "/agent-view-settings.toml"
   local agents = require("luanphan.agents.main")
@@ -94,6 +95,7 @@ local function test_agent_view_container(repo)
   vim.g.luanphan_global_settings_path = settings_path
   vim.g.luanphan_codex_sessions_dir = temp_root .. "/agent-view-codex-sessions"
   vim.g.luanphan_cursor_sessions_dir = temp_root .. "/agent-view-cursor-sessions"
+  vim.g.luanphan_claude_sessions_dir = temp_root .. "/agent-view-claude-sessions"
   vim.g.luanphan_terminal_sessions_dir = temp_root .. "/agent-view-terminal-sessions"
   write(settings_path, { "[recent_folder]", "max_cache_entry = 3" })
   close_agent_terminals()
@@ -1017,6 +1019,7 @@ local function test_agent_view_container(repo)
   close_agent_terminals()
   vim.g.luanphan_codex_sessions_dir = old_codex_sessions
   vim.g.luanphan_cursor_sessions_dir = old_cursor_sessions
+  vim.g.luanphan_claude_sessions_dir = old_claude_sessions
   vim.g.luanphan_terminal_sessions_dir = old_terminal_sessions
   local source_buf = vim.fn.bufnr(source)
   if source_buf >= 0 and vim.api.nvim_buf_is_valid(source_buf) then
@@ -1043,6 +1046,7 @@ local function test_tiled_agent_workspace_picker(repo, worktree)
     "vim.g.luanphan_recent_paths_file = " .. string.format("%q", fixture .. "/recent.json"),
     "vim.g.luanphan_codex_sessions_dir = " .. string.format("%q", fixture .. "/codex-sessions"),
     "vim.g.luanphan_cursor_sessions_dir = " .. string.format("%q", fixture .. "/cursor-sessions"),
+    "vim.g.luanphan_claude_sessions_dir = " .. string.format("%q", fixture .. "/claude-sessions"),
     "vim.g.luanphan_terminal_sessions_dir = " .. string.format("%q", fixture .. "/terminal-sessions"),
     "local destination = " .. string.format("%q", worktree),
   }

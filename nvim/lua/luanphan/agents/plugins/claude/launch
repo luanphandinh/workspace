@@ -1,0 +1,16 @@
+#!/bin/sh
+# Starts Claude Code in an editor pane, with this folder as a plugin: its session start hook
+# (hooks/record-session) reports the session to the pane's terminal, for the pane to resume it
+# after a restart. Claude runs hooks without a terminal, so the hook gets the terminal's path.
+plugin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+NVIM_CLAUDE_AGENT_TTY=$(tty)
+export NVIM_CLAUDE_AGENT_TTY
+
+# A saved session: resumed by its id.
+[ "$#" -eq 0 ] || exec claude --plugin-dir "$plugin" "$@"
+
+# A new pane opens the session picker. Closing it without a pick (exit 1) starts a new session.
+status=0
+claude --plugin-dir "$plugin" --resume || status=$?
+[ "$status" -eq 1 ] || exit "$status"
+exec claude --plugin-dir "$plugin"

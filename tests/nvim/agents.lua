@@ -1264,17 +1264,12 @@ local function test_cursor_setup_registers_prompt_hook()
 end
 
 -- `backend` "herdr" runs the same restart on herdr-core, in its own hc session.
-local function test_agent_sidebar_restore(repo, agent, backend)
-  local hc = vim.fn.exepath("herdr-core")
-  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
-  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
-  local hc_session = "sr" .. uv.os_getpid()
-  local hc_env = { HC_SESSION = hc_session }
-  local root = temp_root .. "/" .. agent .. "-sidebar" .. (backend == "herdr" and "-hc" or "")
-  local first = "00000000-0001-4000-8000-000000000001"
-  local second = "00000000-0002-4000-8000-000000000002"
+-- A fake of each agent's program under root/bin: it logs `<first arg>|<directory>|<id>` to
+-- $TEST_AGENT_LOG, reports its session as the real one does, and runs until it is stopped. A new
+-- session takes its id from $TEST_AGENT_THREAD.
+local function write_fake_agent(root, agent, ids)
   if agent == "codex" then
-    for _, id in ipairs({ first, second }) do
+    for _, id in ipairs(ids) do
       write(root .. "/codex/sessions/rollout-example-" .. id .. ".jsonl", {})
     end
     write_executable(root .. "/bin/mcodex", {
@@ -1285,6 +1280,19 @@ local function test_agent_sidebar_restore(repo, agent, backend)
       'title="Example ${id##*-}"',
       'case "$*" in *project-name*) title="$title | $(basename "$PWD")";; esac',
       'printf "\\033]0;%.29s... | %s\\007" "$id" "$title"',
+      "exec cat",
+    })
+  elseif agent == "claude" then
+    write_executable(root .. "/bin/claude", {
+      "#!/bin/sh",
+      '[ "$1" = "--plugin-dir" ] || exit 1',
+      'hook="$2/hooks/record-session"',
+      "shift 2",
+      'id="${2:-$TEST_AGENT_THREAD}"',
+      'printf "%s|%s|%s\\n" "$1" "$(pwd -P)" "$2" >> "$TEST_AGENT_LOG"',
+      -- As Claude: the session start hook runs on launch and on resume alike.
+      [[printf '{"hook_event_name":"SessionStart","source":"startup","session_id":"%s"}\n' "$id" | "$hook"]],
+      'printf "\\033]0;✳ Example %s\\007" "${id##*-}"',
       "exec cat",
     })
   else
@@ -1309,6 +1317,18 @@ local function test_agent_sidebar_restore(repo, agent, backend)
       "done",
     })
   end
+end
+
+local function test_agent_sidebar_restore(repo, agent, backend)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
+  local hc_session = "sr" .. uv.os_getpid()
+  local hc_env = { HC_SESSION = hc_session }
+  local root = temp_root .. "/" .. agent .. "-sidebar" .. (backend == "herdr" and "-hc" or "")
+  local first = "00000000-0001-4000-8000-000000000001"
+  local second = "00000000-0002-4000-8000-000000000002"
+  write_fake_agent(root, agent, { first, second })
   local script = root .. "/session.lua"
   local setup = {
     "local root = " .. string.format("%q", root),
@@ -1317,6 +1337,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "local first, second = " .. string.format("%q, %q", first, second),
     "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
     "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
+    "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.g.luanphan_default_agent_file = root .. '/default'",
     "vim.g.luanphan_recent_paths_file = root .. '/recent'",
@@ -1549,6 +1570,118 @@ local function test_agent_sidebar_restore(repo, agent, backend)
   end
 end
 
+-- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
+-- own workspace, in any order.
+local function test_agent_workspaces_resume(repo, agent, backend)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
+  -- Its own hc session: the default one is the user's running work.
+  local hc_session = "ws" .. agent:sub(1, 2) .. uv.os_getpid()
+  local hc_env = { HC_SESSION = hc_session }
+  local root = temp_root .. "/" .. agent .. "-workspaces" .. (backend == "herdr" and "-hc" or "")
+  local layout = {
+    { name = "workspace1", ids = { "00000000-0011-4000-8000-000000000011", "00000000-0012-4000-8000-000000000012" } },
+    { name = "workspace2", ids = { "00000000-0021-4000-8000-000000000021" } },
+    { name = "workspace3", ids = { "00000000-0031-4000-8000-000000000031", "00000000-0032-4000-8000-000000000032",
+      "00000000-0033-4000-8000-000000000033" } },
+  }
+  local all_ids = {}
+  for _, workspace in ipairs(layout) do
+    workspace.path = root .. "/" .. workspace.name
+    vim.fn.mkdir(workspace.path, "p")
+    vim.list_extend(all_ids, workspace.ids)
+  end
+  write_fake_agent(root, agent, all_ids)
+  local script = root .. "/session.lua"
+  local setup = {
+    "local root = " .. string.format("%q", root),
+    "local agent = " .. string.format("%q", agent),
+    "local layout = " .. vim.inspect(layout, { newline = " ", indent = "" }),
+    "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
+    "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
+    "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
+    "vim.g.luanphan_default_agent_file = root .. '/default'",
+    "vim.g.luanphan_recent_paths_file = root .. '/recent'",
+    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
+    "vim.env.CODEX_HOME = root .. '/codex'",
+    "vim.env.CODEX_SQLITE_HOME = root .. '/codex'",
+    "vim.env.TEST_AGENT_LOG = root .. '/invocations'",
+    "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
+    "vim.o.columns = 160",
+    "local agents = require('luanphan.agents.main')",
+    "assert(agents.set_default_agent(agent))",
+    -- The live panes of one workspace: their session ids, sorted.
+    "local function running(path)",
+    "  local ids = {}",
+    "  for _, instance in ipairs(agents.sessions.instances(false)) do",
+    "    if instance.bufnr and instance.kind == agent and vim.uv.fs_realpath(instance.path) == vim.uv.fs_realpath(path) then",
+    "      ids[#ids + 1] = vim.b[instance.bufnr].luanphan_view_thread_id",
+    "    end",
+    "  end",
+    "  table.sort(ids)",
+    "  return ids",
+    "end",
+  }
+  local function stop_backend()
+    if backend == "herdr" then
+      vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
+      vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+    else
+      vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
+    end
+  end
+  local function run(lines)
+    write(script, vim.list_extend(vim.list_slice(setup), lines))
+    local env = backend == "herdr" and ("export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+      .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; ") or ""
+    local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+    if vim.v.shell_error ~= 0 then stop_backend() end
+    assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+  end
+
+  -- Each workspace gets its panes, each pane its own session.
+  run({
+    "for _, workspace in ipairs(layout) do",
+    "  vim.cmd.cd(workspace.path)",
+    "  for _, id in ipairs(workspace.ids) do",
+    "    vim.env.TEST_AGENT_THREAD = id",
+    "    local buf = assert(agents.new(agent))",
+    "    assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_thread_id == id end), 'a pane did not report its session ' .. id)",
+    "  end",
+    "  assert(agents.hide())",
+    "end",
+    "assert(vim.wait(3000, function() return #agents.sessions.list(agent) == 6 end), 'not every session was saved')",
+    "os.exit(0)",
+  })
+  -- A reboot: the backend goes away with every pane.
+  stop_backend()
+  run({
+    "for _, workspace in ipairs(layout) do",
+    "  vim.cmd.cd(workspace.path)",
+    "  agents.toggle()",
+    "  local expected = vim.deepcopy(workspace.ids)",
+    "  table.sort(expected)",
+    "  assert(vim.wait(5000, function() return vim.deep_equal(running(workspace.path), expected) end),",
+    "    workspace.name .. ' did not get its panes back: ' .. vim.inspect(running(workspace.path)))",
+    "  agents.toggle()",
+    "end",
+    -- Each program was started again in its own folder with its own session.
+    "for _, workspace in ipairs(layout) do",
+    "  local path = vim.uv.fs_realpath(workspace.path)",
+    "  for _, id in ipairs(workspace.ids) do",
+    "    local function resumed()",
+    "      return vim.iter(vim.fn.readfile(root .. '/invocations')):any(function(line) return line == '--resume|' .. path .. '|' .. id end)",
+    "    end",
+    "    assert(vim.wait(5000, resumed), workspace.name .. ' did not resume ' .. id .. ' in its folder: '",
+    "      .. table.concat(vim.fn.readfile(root .. '/invocations'), ', '))",
+    "  end",
+    "end",
+  })
+  stop_backend()
+end
+
 local function test_panel_shell_sessions(repo)
   local root = temp_root .. "/panel-shell"
   write_executable(root .. "/bin/mcodex", {
@@ -1570,6 +1703,7 @@ local function test_panel_shell_sessions(repo)
     "vim.g.luanphan_recent_paths_file = root .. '/recent.json'",
     "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
     "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
+    "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
     "vim.env.ENV = nil",
@@ -2729,6 +2863,7 @@ return {
   test_agent_keys_invoke_cli_commands = test_agent_keys_invoke_cli_commands,
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
+  test_agent_workspaces_resume = test_agent_workspaces_resume,
   test_cursor_setup_registers_prompt_hook = test_cursor_setup_registers_prompt_hook,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,

@@ -14,6 +14,11 @@ local temp_root = H.temp_root
 local require_command = H.require_command
 local make_fixture = H.make_fixture
 local close_agent_terminals = H.close_agent_terminals
+-- Saved agent sessions go to the test's own folders: the default ones are the user's, which the
+-- editor restores agents from. A test that sets its own folders puts these back after it.
+for _, kind in ipairs({ "codex", "cursor", "claude", "terminal" }) do
+  vim.g["luanphan_" .. kind .. "_sessions_dir"] = temp_root .. "/default-" .. kind .. "-sessions"
+end
 local T = {}
 for _, area in ipairs({ "editor", "search", "agents", "view_container", "terminal", "lsp", "git" }) do
   for name, fn in pairs(assert(loadfile(dir .. area .. ".lua"))(H)) do T[name] = fn end
@@ -40,6 +45,7 @@ local search_and_navigation_tests = {
 local agent_tests = {
   cli_commands = T.test_agent_cli_commands_available,
   sidebar_restore = T.test_agent_sidebar_restore,
+  workspaces_resume = T.test_agent_workspaces_resume,
   cursor_setup = T.test_cursor_setup_registers_prompt_hook,
   default_setting = T.test_default_agent_setting,
   keys = T.test_agent_keys_invoke_cli_commands,
@@ -375,6 +381,27 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("Codex threads resume on herdr-core after the core and the editor restart", function()
     agent_tests.sidebar_restore(repo, "codex", "herdr")
+  end)
+  test("Cursor chats resume on herdr-core after the core and the editor restart", function()
+    agent_tests.sidebar_restore(repo, "cursor", "herdr")
+  end)
+  test("Claude sessions resume on herdr-core after the core and the editor restart", function()
+    agent_tests.sidebar_restore(repo, "claude", "herdr")
+  end)
+  test("Claude sidebar restores exact sessions across editor restarts", function()
+    agent_tests.sidebar_restore(repo, "claude")
+  end)
+  test("Claude panes of three workspaces resume after herdr-core stops", function()
+    agent_tests.workspaces_resume(repo, "claude", "herdr")
+  end)
+  test("Claude panes of three workspaces resume after tmux stops", function()
+    agent_tests.workspaces_resume(repo, "claude")
+  end)
+  test("Cursor panes of three workspaces resume after herdr-core stops", function()
+    agent_tests.workspaces_resume(repo, "cursor", "herdr")
+  end)
+  test("Cursor panes of three workspaces resume after tmux stops", function()
+    agent_tests.workspaces_resume(repo, "cursor")
   end)
 
   test("deleted startup workspace falls back to master worktree", function()

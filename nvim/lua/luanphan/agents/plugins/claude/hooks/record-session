@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Pass the current Claude Code session ID to its Neovim terminal."""
+
+import json
+import os
+import re
+import sys
+
+
+def record_session():
+    tty = os.environ.get("NVIM_CLAUDE_AGENT_TTY", "")
+    if not re.fullmatch(r"/dev/(?:pts/[0-9]+|ttys[0-9A-Za-z]+)", tty):
+        return
+    event = json.load(sys.stdin)
+    if not isinstance(event, dict):
+        return
+    # A session starts on launch, and again on /resume, /clear and compaction: each names the
+    # session the terminal now runs.
+    session = event.get("session_id")
+    if not isinstance(session, str) or not re.fullmatch(
+        r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", session
+    ):
+        return
+    fd = os.open(tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        os.write(fd, f"\x1b]39001;claude-session={session.lower()}\x07".encode("ascii"))
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    # A session start hook's output becomes part of the conversation: it prints nothing.
+    try:
+        record_session()
+    except (ValueError, OSError):
+        pass

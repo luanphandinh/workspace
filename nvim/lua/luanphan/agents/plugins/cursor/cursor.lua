@@ -3,6 +3,8 @@ local M = {
   plugin = "luanphan-cursor-agent",
   programs = { "agent", "cursor-agent" },
   status = { initial = "idle" },
+  -- After a restart, opening the panel in a folder brings back every session saved there.
+  restore_on_open = true,
   -- It hides the terminal's cursor and paints one cell in reverse video as its own.
   paints_cursor = true,
   defaults = {
