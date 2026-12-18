@@ -1254,9 +1254,9 @@ local function setup()
     if old_cwd ~= "" then
       snapshot_buffers(old_cwd)
       snapshot_jumplist(old_cwd)
-      -- Folder history only needs the checkout directory. Worktrees use a .git file here.
-      local folder = agent_windows and checkout_folder(old_cwd)
-      recent_paths.touch(folder or git_root(old_cwd) or workspace_root_for_path(old_cwd) or old_cwd)
+      -- Folder history only needs the checkout directory. Worktrees use a .git file here. Found on
+      -- disk: running git would freeze the editor on every switch from a folder that is no checkout.
+      recent_paths.touch(checkout_folder(old_cwd) or workspace_root_for_path(old_cwd) or old_cwd)
     end
 
     if not agent_windows then

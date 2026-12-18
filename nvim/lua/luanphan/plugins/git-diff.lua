@@ -520,51 +520,90 @@ local function parse_numstat(lines)
   return additions, deletions
 end
 
-local function repository_worktree_stats(repo)
-  local status = git_systemlist({ "git", "-C", repo, "status", "--porcelain", "--untracked-files=normal" })
-  local additions, deletions = parse_numstat(git_systemlist({ "git", "-C", repo, "diff", "--numstat", "HEAD", "--" }))
-  local untracked = git_systemlist({ "git", "-C", repo, "ls-files", "--others", "--exclude-standard" }) or {}
-  for _, path in ipairs(untracked) do
-    local output = vim.fn.systemlist({
-      "git", "-C", repo, "diff", "--no-index", "--numstat", "--", "/dev/null", repo .. "/" .. path,
-    })
-    local added, deleted = parse_numstat(output)
-    additions = additions + added
-    deletions = deletions + deleted
+-- Runs git without waiting for it: a blocking call freezes the editor for every repository of a
+-- workspace in turn. `done` gets the output lines (nil on failure) and the exit code, on the main loop.
+local function git_async(args, done)
+  local ok = pcall(vim.system, args, { text = true }, function(result)
+    vim.schedule(function()
+      local lines = result.code == 0 and vim.split(result.stdout or "", "\n", { trimempty = true }) or nil
+      done(lines, result.code)
+    end)
+  end)
+  if not ok then vim.schedule(function() done(nil, -1) end) end
+end
+
+-- Calls `done(results)` once every command has finished; they all run at once.
+local function git_all(commands, done)
+  local results, left = {}, vim.tbl_count(commands)
+  if left == 0 then return done(results) end
+  for name, args in pairs(commands) do
+    git_async(args, function(lines, code)
+      results[name] = { lines = lines, code = code }
+      left = left - 1
+      if left == 0 then done(results) end
+    end)
   end
-  return {
-    has_diff = status ~= nil and #status > 0,
-    additions = additions,
-    deletions = deletions,
-  }
 end
 
-local function repository_branch_stats(repo)
-  local base = default_base_branch(repo)
-  vim.fn.system({ "git", "-C", repo, "diff", "--quiet", base .. "...HEAD", "--" })
-  local has_diff = vim.v.shell_error == 1
-  local additions, deletions = parse_numstat(
-    git_systemlist({ "git", "-C", repo, "diff", "--numstat", base .. "...HEAD", "--" })
-  )
-  return {
-    has_diff = has_diff,
-    additions = additions,
-    deletions = deletions,
-  }
+-- A new file counts as added lines, as `git diff --no-index` would count it; a binary file as none.
+local function new_file_lines(path)
+  local file = io.open(path, "rb")
+  if not file then return 0 end
+  local content = file:read("*a") or ""
+  file:close()
+  if content == "" or content:find("\0", 1, true) then return 0 end
+  local lines = select(2, content:gsub("\n", ""))
+  return content:sub(-1) == "\n" and lines or lines + 1
 end
 
-local function list_child_git_repositories(parent, change_stats)
+local function repository_worktree_stats(repo, done)
+  git_all({
+    status = { "git", "-C", repo, "status", "--porcelain", "--untracked-files=normal" },
+    numstat = { "git", "-C", repo, "diff", "--numstat", "HEAD", "--" },
+    untracked = { "git", "-C", repo, "ls-files", "--others", "--exclude-standard" },
+  }, function(results)
+    local additions, deletions = parse_numstat(results.numstat.lines)
+    for _, path in ipairs(results.untracked.lines or {}) do
+      additions = additions + new_file_lines(repo .. "/" .. path)
+    end
+    local status = results.status.lines
+    done({ has_diff = status ~= nil and #status > 0, additions = additions, deletions = deletions })
+  end)
+end
+
+local function repository_branch_stats(repo, done)
+  local bases = { "main", "master", "develop" }
+  local refs = { "git", "-C", repo, "for-each-ref", "--format=%(refname:short)" }
+  for _, base in ipairs(bases) do refs[#refs + 1] = "refs/heads/" .. base end
+  git_async(refs, function(existing)
+    local base = "main"
+    for _, candidate in ipairs(bases) do
+      if vim.tbl_contains(existing or {}, candidate) then base = candidate break end
+    end
+    git_all({
+      quiet = { "git", "-C", repo, "diff", "--quiet", base .. "...HEAD", "--" },
+      numstat = { "git", "-C", repo, "diff", "--numstat", base .. "...HEAD", "--" },
+    }, function(results)
+      local additions, deletions = parse_numstat(results.numstat.lines)
+      done({ has_diff = results.quiet.code == 1, additions = additions, deletions = deletions })
+    end)
+  end)
+end
+
+-- Finds the repositories in `parent` and one level below, then reads their changes all at once and
+-- calls `done(repositories)`: changed ones first.
+local function list_child_git_repositories(parent, change_stats, done)
   local uv = vim.uv or vim.loop
   local scan = uv.fs_scandir(parent)
   if not scan then
-    return {}
+    return done({})
   end
 
   local ignored = {}
   for _, name in ipairs(require("luanphan.global_settings").diff_repo_ignores()) do
     ignored[name] = true
   end
-  local repositories = {}
+  local found = {}
   local function append_repository(name, path, entry_type)
     if ignored[name] or ignored[vim.fn.fnamemodify(name, ":t")] then
       return true
@@ -575,20 +614,7 @@ local function list_child_git_repositories(parent, change_stats)
     then
       return false
     end
-
-    local root = git_root(path)
-    if not root or (uv.fs_realpath(root) or root) ~= (uv.fs_realpath(path) or path) then
-      return false
-    end
-
-    local stats = change_stats and change_stats(root) or {}
-    repositories[#repositories + 1] = {
-      name = name,
-      path = root,
-      has_diff = stats.has_diff or false,
-      additions = stats.additions or 0,
-      deletions = stats.deletions or 0,
-    }
+    found[#found + 1] = { name = name, path = path }
     return true
   end
 
@@ -617,20 +643,52 @@ local function list_child_git_repositories(parent, change_stats)
     end
   end
 
-  recent_paths.sort(repositories, function(repository)
-    return repository.path
-  end, function(left, right)
-    return left.name:lower() < right.name:lower()
-  end)
+  local repositories, left = {}, #found
+  local function finish()
+    local listed = {}
+    for index = 1, #found do
+      if repositories[index] then listed[#listed + 1] = repositories[index] end
+    end
+    recent_paths.sort(listed, function(repository)
+      return repository.path
+    end, function(left_repository, right_repository)
+      return left_repository.name:lower() < right_repository.name:lower()
+    end)
 
-  local changed = {}
-  local clean = {}
-  for _, repository in ipairs(repositories) do
-    local target = repository.has_diff and changed or clean
-    target[#target + 1] = repository
+    local changed = {}
+    local clean = {}
+    for _, repository in ipairs(listed) do
+      local target = repository.has_diff and changed or clean
+      target[#target + 1] = repository
+    end
+    vim.list_extend(changed, clean)
+    done(changed)
   end
-  vim.list_extend(changed, clean)
-  return changed
+  if left == 0 then return finish() end
+  for index, candidate in ipairs(found) do
+    -- A folder whose .git belongs to a repository above it is not a repository of its own.
+    git_async({ "git", "-C", candidate.path, "rev-parse", "--show-toplevel" }, function(lines)
+      local root = lines and lines[1]
+      local function add(stats)
+        stats = stats or {}
+        repositories[index] = {
+          name = candidate.name,
+          path = root,
+          has_diff = stats.has_diff or false,
+          additions = stats.additions or 0,
+          deletions = stats.deletions or 0,
+        }
+        left = left - 1
+        if left == 0 then finish() end
+      end
+      if not root or (uv.fs_realpath(root) or root) ~= (uv.fs_realpath(candidate.path) or candidate.path) then
+        left = left - 1
+        if left == 0 then finish() end
+        return
+      end
+      if change_stats then change_stats(root, add) else add() end
+    end)
+  end
 end
 
 local function current_diffview(view)
@@ -1028,6 +1086,8 @@ local function close_diffview_context()
   close_current_diffview()
 end
 
+local scanning = {}
+
 local function with_diff_repository(action, has_diff)
   return function()
     local cwd = vim.fn.getcwd()
@@ -1039,12 +1099,17 @@ local function with_diff_repository(action, has_diff)
     end
 
     local root = git_root(cwd)
-    local repositories = root and {} or list_child_git_repositories(cwd, has_diff)
     if root then
       action(root)
       return
     end
-    open_workspace_diff(cwd, repositories, action)
+    -- A second press while the repositories are still being read would open a second diff.
+    if scanning[cwd] then return end
+    scanning[cwd] = true
+    list_child_git_repositories(cwd, has_diff, function(repositories)
+      scanning[cwd] = nil
+      open_workspace_diff(cwd, repositories, action)
+    end)
   end
 end
 

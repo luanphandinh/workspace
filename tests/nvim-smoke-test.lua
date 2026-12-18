@@ -493,6 +493,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_worktree_switch_hides_foreign_file(repo, worktree)
   end)
 
+  test("switching away from a workspace folder waits on no git command", function()
+    T.test_switch_from_workspace_folder_waits_on_no_git(repo)
+  end)
+
   test("worktree switch notification stays compact for long paths", function()
     safe_cleanup_tests.worktree_notification(repo)
   end)

@@ -233,6 +233,38 @@ local function test_worktree_switch_keeps_lsp(repo, worktree)
   api.switch_to(repo, "repository")
 end
 
+-- Shell commands the editor waited on while `action` ran: each one freezes it and hides the cursor.
+local function blocking_shell_commands(action)
+  local commands = {}
+  local originals = { system = vim.fn.system, systemlist = vim.fn.systemlist }
+  for name, original in pairs(originals) do
+    rawset(vim.fn, name, function(command, ...)
+      commands[#commands + 1] = type(command) == "table" and table.concat(command, " ") or command
+      return original(command, ...)
+    end)
+  end
+  local ok, err = pcall(action)
+  for name, original in pairs(originals) do rawset(vim.fn, name, original) end
+  if not ok then error(err, 0) end
+  return commands
+end
+
+local function test_switch_from_workspace_folder_waits_on_no_git(repo)
+  local api = worktree_test_api()
+  local recent_paths = require("luanphan.recent_paths")
+  local _, _, station, workspace_name = make_project_scope_fixture()
+  local workspace_root = station .. "/local_workspaces/" .. workspace_name
+  vim.fn.delete(vim.g.luanphan_recent_paths_file)
+  vim.cmd("cd " .. vim.fn.fnameescape(workspace_root))
+  local commands = blocking_shell_commands(function() api.switch_to(repo, "repository", nil, true) end)
+  local touched = vim.tbl_map(realpath, recent_paths.entries())
+  vim.fn.delete(vim.g.luanphan_recent_paths_file)
+  assert_true(realpath(vim.fn.getcwd()) == realpath(repo), "the switch did not change the folder")
+  assert_true(#commands == 0, "the switch waited on shell commands: " .. vim.inspect(commands))
+  assert_true(vim.tbl_contains(touched, realpath(workspace_root)),
+    "the switch did not remember the workspace it left: " .. vim.inspect(touched))
+end
+
 local function test_worktree_switch_hides_foreign_file(repo, worktree)
   local api = worktree_test_api()
   local recent_paths = require("luanphan.recent_paths")
@@ -1047,7 +1079,10 @@ local function test_git_diff_repository_bar_from_workspace_root()
   vim.api.nvim_set_current_tabpage(source_tab)
   vim.cmd("cd " .. vim.fn.fnameescape(workspace_root))
 
-  invoke_map("<leader>gd")
+  -- The repositories are read without waiting on them: only the check that the folder is no
+  -- repository itself blocks, however many repositories it holds.
+  local commands = blocking_shell_commands(function() invoke_map("<leader>gd") end)
+  assert_true(#commands <= 1, "the diff waited on git for each repository: " .. vim.inspect(commands))
   wait_for_diffview()
   wait_for_diffview_repository(first_repo)
   local bar_win, bar_buf = repository_tabs()
@@ -1769,6 +1804,7 @@ end
 return {
   test_worktree_switch_keeps_lsp = test_worktree_switch_keeps_lsp,
   test_worktree_switch_hides_foreign_file = test_worktree_switch_hides_foreign_file,
+  test_switch_from_workspace_folder_waits_on_no_git = test_switch_from_workspace_folder_waits_on_no_git,
   test_worktree_switch_notification_is_compact = test_worktree_switch_notification_is_compact,
   test_worktree_switch_restores_repository_jumplist = test_worktree_switch_restores_repository_jumplist,
   test_worktree_switch_leaves_old_tree_alone = test_worktree_switch_leaves_old_tree_alone,
