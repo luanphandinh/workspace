@@ -460,8 +460,9 @@ function M.create(opts)
   end
 
   -- Terminals of other hc clients. One that the herdr app placed in a space (it carries a
-  -- `herdr.space` label) becomes a pane of this panel: it gets the panel's labels, so every Neovim
-  -- lists it from then on, and its kind follows the program hc sees running in it.
+  -- `herdr.space` label), or any other one running an agent (an agent started with `hc run`),
+  -- becomes a pane of this panel: it gets the panel's labels, so every Neovim lists it from then
+  -- on, and its kind follows the program hc sees running in it. Other programs stay out.
   local known, external = {}, nil
 
   -- Names hc gives the running program: what it reports as itself, then its process.
@@ -504,13 +505,13 @@ function M.create(opts)
     local item = known[address]
     if not external or not item or not item.live or item.adopting or pane_at(address) then return end
     local labels = item.labels
-    if not labels["herdr.space"] then return end
     local record
     if labels["luanphan-panel"] == opts.panel then
       record = record_of({ address = address, labels = labels, cols = item.cols, rows = item.rows })
       if not record or not record.data.external then return end
     elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
-      local kind = external.kind(program_names(item))
+      -- Outside the app's spaces only an agent joins; it may show as a shell until hc sees it.
+      local kind = external.kind(program_names(item), not labels["herdr.space"])
       if not kind then return end
       local data = external.describe(item.cwd, kind)
       data.external = true

@@ -2368,6 +2368,27 @@ wait("the panel's labels on the app's terminal", function()
   local ok, data = pcall(vim.json.decode, labels.luanphan or "")
   return labels["luanphan-panel"] == "agents" and ok and data.kind == "codex" and data.external == true
 end)
+-- An agent another agent starts with a plain `hc run`, in no app space, joins the panel too; a
+-- plain program started that way does not.
+local function pane_of(address)
+  for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[candidate].luanphan_hc_terminal == address then return candidate end
+  end
+end
+local helper = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--", "/bin/sh", "-c", "printf '\\033]7501;app=codex:state=working\\007'; sleep 30" }, { text = true, env = app_env }):wait().stdout)
+local plain = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--", "/bin/sh", "-c", "sleep 30" }, { text = true, env = app_env }):wait().stdout)
+wait("the helper agent as a pane", function() return pane_of(helper.address) ~= nil end)
+assert(vim.b[pane_of(helper.address)].luanphan_view_kind == "codex",
+  "the helper agent is a " .. tostring(vim.b[pane_of(helper.address)].luanphan_view_kind))
+vim.wait(1000)
+assert(pane_of(plain.address) == nil, "a plain program outside the app joined the panel")
+for _, started_here in ipairs({ helper, plain }) do
+  vim.system({ hc, "kill", started_here.address }, { env = app_env }):wait()
+  vim.system({ hc, "rm", started_here.address }, { env = app_env }):wait()
+end
+wait("the helper agent's pane gone", function() return pane_of(helper.address) == nil end)
 -- A program that hides the terminal's cursor and paints its own, one cell in reverse video (the
 -- cursor agent does): the terminal's real cursor sits on that cell, follows it, and leaves when
 -- an update paints none. The program draws from where it left the cursor, so its lines stay whole.

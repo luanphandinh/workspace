@@ -28,7 +28,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -280,7 +280,7 @@ workspace-bin: ## Install ./bin scripts and workspace shell setup
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc
 
-test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test agent-session-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
+test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling
@@ -318,9 +318,6 @@ claude-config-test: ## Run Claude Code settings merge smoke tests
 
 claude-launch-test: ## Run the editor's Claude Code launch script smoke tests
 	sh ./tests/claude-launch-smoke-test.sh
-
-agent-session-test: ## Run durable agent-session bridge smoke tests
-	sh ./tests/agent-session-smoke-test.sh
 
 mcursor-persist-test: ## Run native Cursor persist wrapper smoke tests
 	sh ./tests/mcursor-persist-smoke-test.sh

@@ -410,11 +410,12 @@ function M.create(owner, opts)
       if container:is_open() then container:refresh() else container:invalidate_sidebar() end
     end
     backend.on_external({
-      kind = function(names)
+      -- With `agents_only`, nil for a program that is not an agent (instead of the shell kind).
+      kind = function(names, agents_only)
         for _, name in ipairs(names) do
-          if by_program[name] then return by_program[name] end
+          if by_program[name] and not (agents_only and providers[by_program[name]].shell) then return by_program[name] end
         end
-        return shell
+        if not agents_only then return shell end
       end,
       describe = function(cwd, kind)
         return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, label = kind }
