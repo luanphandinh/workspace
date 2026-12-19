@@ -20,7 +20,7 @@ for _, kind in ipairs({ "codex", "cursor", "claude", "terminal" }) do
   vim.g["luanphan_" .. kind .. "_sessions_dir"] = temp_root .. "/default-" .. kind .. "-sessions"
 end
 local T = {}
-for _, area in ipairs({ "editor", "search", "agents", "view_container", "terminal", "lsp", "git" }) do
+for _, area in ipairs({ "editor", "search", "agents", "view_container", "terminal", "lsp", "git", "review" }) do
   for name, fn in pairs(assert(loadfile(dir .. area .. ".lua"))(H)) do T[name] = fn end
 end
 
@@ -243,6 +243,22 @@ local setup_ok, setup_err = xpcall(function()
 
   test("csv preview keymap", function()
     T.test_csv_preview_keymap()
+  end)
+
+  test("multiple cursors use the built-in ones on vim-visual-multi's keys", function()
+    T.test_builtin_multicursor_keys()
+  end)
+
+  test("an image file shows as a picture in its window, under floats", function()
+    T.test_image_files_show_in_their_window()
+  end)
+
+  test("review notes follow edits and become one message for the agent", function()
+    T.test_review_notes_follow_edits_and_become_a_message()
+  end)
+
+  test("workspace changes are counted only when a diff opens", function()
+    T.test_workspace_changes_count_only_when_a_diff_opens()
   end)
 
   test("no italic highlights", function()

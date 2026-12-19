@@ -960,6 +960,19 @@ local function attach_workspace_diff(view)
   focus_repository(view, pending.focus)
 end
 
+-- The agents sidebar shows a workspace's "+N −M" from its last diff: kept once every repository
+-- is counted. A diff is the only thing that counts them.
+local function record_changes(parent, repositories)
+  for _, repository in ipairs(repositories) do
+    if repository.loading ~= false then return end
+  end
+  require("luanphan.workspace_changes").record(parent, repositories)
+end
+
+local function count_changes(parent, repositories, change_stats)
+  load_repository_stats(repositories, change_stats, function() record_changes(parent, repositories) end)
+end
+
 -- Opens at once on the repository last seen in `parent`, or the most recent one; the tabs fill in
 -- their changes as `change_stats` reads them.
 local function open_workspace_diff(parent, repositories, action, change_stats)
@@ -969,6 +982,7 @@ local function open_workspace_diff(parent, repositories, action, change_stats)
   end
   if #repositories == 1 then
     action(repositories[1].path)
+    count_changes(parent, repositories, change_stats)
     return
   end
 
@@ -990,6 +1004,7 @@ local function open_workspace_diff(parent, repositories, action, change_stats)
   for _, repository in ipairs(repositories) do repository.loading = true end
   load_repository_stats(repositories, change_stats, function()
     if workspace_diff == state and repository_bar then repository_bar:refresh(true) end
+    record_changes(parent, repositories)
   end)
   pending_workspace_diff = { state = state, index = index }
   action(repositories[index].path)
@@ -1112,6 +1127,7 @@ local function with_diff_repository(action, has_diff)
     local root = git_root(cwd)
     if root then
       action(root)
+      count_changes(cwd, { { path = root } }, has_diff)
       return
     end
     open_workspace_diff(cwd, find_child_git_repositories(cwd), action, has_diff)

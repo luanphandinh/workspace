@@ -23,6 +23,13 @@ make help
   - Visual mode: sends the selection to an agent.
   - [Plugins](nvim/lua/luanphan/agents/plugins): Codex, Cursor, Claude launch and sessions.
   - Codex: [`mcodex`](bin/mcodex) connects its TUI to a shared app-server.
+- Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
+- **Reviewing agent work:**
+  - `<leader>vc`: note a line or selection; `<leader>vs` pastes all notes into the agent's prompt.
+  - `<leader>vl` picks a note (Telescope), `]v`/`[v` jump between notes, `<leader>vd` deletes one, `<leader>vx` clears them.
+- **Neovim 0.13 built-ins:**
+  - Multiple cursors: `<C-n>` next match, `<C-x>` skip, `<S-Down>`/`<S-Up>` add, `<Esc>` clears; also `Q`, `zq*`.
+  - Images: opening a `.png`/`.jpg`/… shows it in kitty; `:ImagePreview` for an SVG.
 
 ## Local workspaces
 

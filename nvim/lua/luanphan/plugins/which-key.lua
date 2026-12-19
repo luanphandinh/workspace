@@ -26,6 +26,7 @@ return {
         { "<leader>s", group = "Settings", icon = { icon = " ", color = "yellow" } },
         { "<leader>sa", group = "Agent" },
         { "<leader>sr", group = "Restart", icon = { icon = " ", color = "cyan" } },
+        { "<leader>v", group = "Review notes" },
         { "<leader>-", group = "Toggle" },
         { "<leader>w", group = "Workspace", icon = { icon = "󰍹 ", color = "cyan" } },
         { "<leader>-1", desc = "Live grep case sensitivity", icon = toggle_icons.live_grep_case_sensitive },

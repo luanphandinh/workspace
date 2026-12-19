@@ -1198,6 +1198,18 @@ local function test_leader_a_sends_visual_selection_to_active_agent()
       return terminal_text:find("codex-send-buffer.txt:1-1", 1, true) ~= nil
     end, 3000)
     assert_true(plugin_loaded("luanphan-codex-agent"), "codex agent did not lazy-load")
+
+    -- Review notes go to the same agent: pasted into its prompt as one message.
+    local notes = require("luanphan.review_notes")
+    notes.clear()
+    vim.cmd("stopinsert")
+    vim.api.nvim_buf_call(vim.fn.bufnr(file), function() notes.add(2, 2, "tighten this line") end)
+    assert_true(notes.send(), "review notes were not sent")
+    wait_until("review notes in the agent", function()
+      local bufnr = agent_bufnr("codex")
+      local terminal_text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "")
+      return terminal_text:find("tighten this line", 1, true) ~= nil
+    end, 3000)
   end, debug.traceback)
 
   vim.env.PATH = old_path

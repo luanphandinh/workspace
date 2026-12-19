@@ -165,6 +165,13 @@ function M.render(bar, groups, active, offsets)
         heading.virt_lines_above = true
       end
       api.nvim_buf_set_extmark(buf, ns, index - 1, 0, heading)
+      -- A note at the heading's right edge, such as what the workspace changed.
+      local note = bar.opts.group_note and bar.opts.group_note(row.group, function()
+        if bar:visible() then bar:redraw(true) end
+      end)
+      if note then
+        api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { virt_text = note, virt_text_pos = "right_align" })
+      end
     else
       api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { end_col = row.prefix_width, hl_group = "Comment" })
       if row.item.icon and row.icon_col >= row.prefix_width then

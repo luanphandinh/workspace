@@ -90,17 +90,32 @@ function P.create(opts)
   M.set_default_agent = M.panel.set_default_kind
   M.pick_default_agent = M.panel.pick_default_kind
 
-  function M.send_selection(name)
+  -- The agent to send to: the one named, else the one in view, else the last used here.
+  local function send_target(name)
     local cwd, target = M.container:context(), nil
     if name then
-      if not is_agent(name) then return false end
+      if not is_agent(name) then return nil end
       target = M.container:recent_pane(cwd, name)
     else
       local visible = M.panel.visible()
       target = visible and is_agent(visible.kind) and visible.bufnr or M.container:recent_pane(cwd, nil, false, is_agent)
       name = target and vim.b[target].luanphan_view_kind or M.default_agent()
     end
-    M.panel.provider(name).send_selection(target)
+    return M.panel.provider(name), target
+  end
+
+  function M.send_selection(name)
+    local provider, target = send_target(name)
+    if not provider then return false end
+    provider.send_selection(target)
+    return true
+  end
+
+  -- Pastes `text` into the agent's prompt without pressing Enter, so it can be read first.
+  function M.send_text(text, name)
+    local provider, target = send_target(name)
+    if not provider then return false end
+    provider.paste(text, target)
     return true
   end
 

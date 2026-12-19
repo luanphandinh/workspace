@@ -540,6 +540,8 @@ function M.create(owner, opts)
         container:reorder_panes(vim.tbl_map(function(item) return item.thread end, items))
       end,
       status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
+      -- Each workspace heading shows what its repositories changed: "+120 −30".
+      group_note = function(group, changed) return require("luanphan.workspace_changes").note(group.id, changed) end,
       dismiss = function(item)
         local session = item and item.thread
         if session and session.thread_id and not session.bufnr then

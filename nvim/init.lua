@@ -6,6 +6,7 @@ require("luanphan.neovide").setup()
 require("luanphan.ssh_clipboard").setup()
 require("luanphan.remote_window")
 require("luanphan.terminal_colors").setup()
+require("luanphan.image_view").setup()
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
@@ -35,7 +36,6 @@ local specs = {
   { import = "luanphan.plugins.markdown" },
   { import = "luanphan.plugins.terminal" },
   { import = "luanphan.plugins.agents" },
-  { import = "luanphan.plugins.multi-cursor" },
   { import = "luanphan.plugins.which-key" },
 }
 
@@ -56,3 +56,5 @@ require("lazy").setup(specs, {
 
 require("luanphan.plugins.treesitter").setup()
 require("luanphan.keymap.keymap")
+require("luanphan.multicursor").setup()
+require("luanphan.review_notes").setup()
