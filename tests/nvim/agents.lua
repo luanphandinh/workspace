@@ -1591,6 +1591,74 @@ local function test_terminal_repeat_at_edge(repo, backend)
   assert_true(ok, table.concat(output, "\n"))
 end
 
+-- :qa typed in an agent pane while a file is unsaved: Neovim refuses to leave and the agent keeps
+-- running, whether the unsaved file is in a window or in none (Neovim then shows it to ask).
+local function test_refused_quit_all_keeps_agent(repo, backend)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if backend == "herdr" and vim.fn.executable(hc) ~= 1 then return end
+  -- Its own hc session: the default one is the user's running work.
+  local hc_session = "qa" .. uv.os_getpid()
+  local root = temp_root .. "/refused-quit-all" .. (backend == "herdr" and "-hc" or "")
+  local script = root .. "/session.lua"
+  write(script, {
+    "local root = " .. string.format("%q", root),
+    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
+    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
+    "vim.g.luanphan_recent_paths_file = root .. '/recent'",
+    "vim.o.shell = '/bin/sh'",
+    "vim.o.columns, vim.o.lines = 120, 40",
+    "vim.cmd.cd(root)",
+    "local api = vim.api",
+    "local agents = require('luanphan.agents.main')",
+    "local terminal = require('luanphan.view_container.terminal')",
+    "local buf = assert(agents.new('terminal'))",
+    "local function text() return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\\n') end",
+    "assert(vim.wait(10000, function() return text():find('%$%s*$') ~= nil end, 50), 'no shell prompt')",
+    "local function quit_all_from_agent(case)",
+    "  local win = vim.fn.win_findbuf(buf)[1]",
+    "  assert(win, case .. ': the agent is not in a window')",
+    "  api.nvim_set_current_win(win)",
+    "  vim.cmd.stopinsert()",
+    "  vim.v.errmsg = ''",
+    "  api.nvim_feedkeys(vim.keycode(':qa<CR>'), 'xt', false)",
+    "  vim.wait(500)",
+    "  assert(vim.v.errmsg ~= '', case .. ': Neovim did not refuse to leave')",
+    "  assert(api.nvim_buf_is_valid(buf) and terminal.running(buf), case .. ': the refused :qa stopped the agent')",
+    "  terminal.send(buf, 'echo still-$((40+2))\\r')",
+    "  assert(vim.wait(5000, function() return text():find('still-42', 1, true) ~= nil end, 50), case .. ': the agent does not answer')",
+    "end",
+    -- The unsaved file in no window.
+    "local hidden = vim.fn.bufadd(root .. '/hidden.txt')",
+    "vim.bo[hidden].buflisted = true",
+    "vim.fn.bufload(hidden)",
+    "api.nvim_buf_set_lines(hidden, 0, -1, false, { 'unsaved' })",
+    "assert(#vim.fn.win_findbuf(hidden) == 0, 'the unsaved file is in a window')",
+    "quit_all_from_agent('unsaved file in no window')",
+    "vim.bo[hidden].modified = false",
+    -- The unsaved file in the editor beside the agent.
+    "agents.hide()",
+    "vim.cmd.edit(vim.fn.fnameescape(root .. '/shown.txt'))",
+    "api.nvim_buf_set_lines(0, 0, -1, false, { 'unsaved' })",
+    "local shown = api.nvim_get_current_buf()",
+    "agents.toggle()",
+    "assert(vim.wait(3000, function() return #vim.fn.win_findbuf(buf) > 0 end), 'the agent panel did not come back')",
+    "quit_all_from_agent('unsaved file in a window')",
+    "vim.bo[shown].modified = false",
+  })
+  local env = backend == "herdr" and ("export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+    .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; ") or ""
+  local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+  local ok = vim.v.shell_error == 0
+  if backend == "herdr" then
+    vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
+    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+  else
+    vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
+  end
+  assert_true(ok, table.concat(output, "\n"))
+end
+
 -- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
 -- own workspace, in any order.
 local function test_agent_workspaces_resume(repo, agent, backend)
@@ -2886,6 +2954,7 @@ return {
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_agent_workspaces_resume = test_agent_workspaces_resume,
   test_terminal_repeat_at_edge = test_terminal_repeat_at_edge,
+  test_refused_quit_all_keeps_agent = test_refused_quit_all_keeps_agent,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
 }

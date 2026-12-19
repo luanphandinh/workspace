@@ -1529,6 +1529,18 @@ vim.wait(300)
 assert(api.nvim_buf_is_valid(shell) and api.nvim_win_get_buf(shell_win) == shell
   and vim.fn.jobwait({ vim.b[shell].terminal_job_id }, 0)[1] == -1, 'a refused quit-all closed the shell it was asked from')
 vim.bo[vim.fn.bufnr(other)].modified = false
+-- The same with the unsaved file in no window: Neovim shows it in the shell's window to ask
+-- about it. The shell keeps running.
+local hidden = vim.fn.bufadd(vim.fn.getcwd() .. '/hidden.txt')
+vim.fn.bufload(hidden)
+api.nvim_buf_set_lines(hidden, 0, -1, false, { 'unsaved' })
+assert(#vim.fn.win_findbuf(hidden) == 0, 'the unsaved file is in a window')
+api.nvim_set_current_win(shell_win)
+assert(not pcall(vim.cmd, 'qall'), 'Neovim left with an unsaved hidden file')
+vim.wait(300)
+assert(api.nvim_buf_is_valid(shell) and vim.fn.jobwait({ vim.b[shell].terminal_job_id }, 0)[1] == -1,
+  'a quit-all refused for a hidden unsaved file closed the shell it was asked from')
+vim.bo[hidden].modified = false
 ]=], "\n", { plain = true }))
   local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
   assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))

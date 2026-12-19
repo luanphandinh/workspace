@@ -300,7 +300,8 @@ function M.bind_quit(buf, group, prepare)
         if type(vim.v.exiting) == "number" then return end
         -- A quit that left the window open did not ask to close this terminal: leaving Neovim
         -- (:qa, closing the app) that waits for an answer about unsaved files, or was refused.
-        if not typed and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then return end
+        -- A refused :qa can even show the unsaved file in this window, to ask about it.
+        if not typed and api.nvim_win_is_valid(win) then return end
         close()
       end)
     end,
