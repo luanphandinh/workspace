@@ -26,7 +26,6 @@ local specs = {
   { import = "luanphan.plugins.nvim-tree" },
   { import = "luanphan.plugins.telescope" },
   { import = "luanphan.plugins.actions" },
-  { import = "luanphan.plugins.copilot" },
   { import = "luanphan.plugins.lsp" },
   { import = "luanphan.plugins.gitsigns" },
   { import = "luanphan.plugins.git-diff" },

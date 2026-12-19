@@ -34,14 +34,6 @@ local function clear_lsp_progress_tokens()
   redraw_statusline()
 end
 
-local function copilot_statusline()
-  local ok, copilot = pcall(require, "luanphan.copilot_toggle")
-  if not ok or type(copilot.statusline) ~= "function" then
-    return ""
-  end
-  return copilot.statusline()
-end
-
 vim.api.nvim_create_autocmd("LspProgress", {
   callback = function(ev)
     local data = ev.data
@@ -83,7 +75,6 @@ function _G.statusline()
   for _, msg in pairs(lsp_progress_tokens) do
     progress = msg
   end
-  local copilot = copilot_statusline()
   local parts = {
     " %f",                  -- filename
     "%m",                   -- modified flag
@@ -91,7 +82,6 @@ function _G.statusline()
     "  %{&filetype}",       -- filetype
     "%=",                   -- right align
     tunnel ~= "" and (tunnel .. "  ") or "",
-    copilot ~= "" and (copilot .. "  ") or "",
     progress ~= "" and (progress .. "  ") or "",
     "%l:%c ",               -- line:col
   }
@@ -216,11 +206,6 @@ end, { desc = "Config" })
 
 -- LSP
 vim.keymap.set("n", "<leader>srl", "<cmd>lsp restart<cr>", { desc = "LSP" })
-
--- AI
-vim.keymap.set("n", "<leader>-c", function()
-  require("luanphan.copilot_toggle").toggle()
-end, { desc = "Copilot" })
 
 -- Go test keymaps (only in Go files)
 vim.api.nvim_create_autocmd("FileType", {

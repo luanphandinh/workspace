@@ -986,13 +986,7 @@ local function test_toggle_icons_reflect_state()
   local icons = require("luanphan.toggle_icons")
   local old_case = vim.g.luanphan_live_grep_case_sensitive
   local old_regex = vim.g.luanphan_live_grep_regex
-  local old_copilot = vim.g.copilot_enabled
-  local had_copilot_cmd = vim.fn.exists(":Copilot") == 2
   local old_wrap = vim.wo.wrap
-
-  if not had_copilot_cmd then
-    vim.api.nvim_create_user_command("Copilot", function() end, { nargs = "*" })
-  end
 
   local ok, err = xpcall(function()
     assert_toggle_icon_changes("live grep case sensitivity", icons.live_grep_case_sensitive, function()
@@ -1005,12 +999,6 @@ local function test_toggle_icons_reflect_state()
       vim.g.luanphan_live_grep_regex = 0
     end, function()
       vim.g.luanphan_live_grep_regex = 1
-    end)
-
-    assert_toggle_icon_changes("copilot", icons.copilot, function()
-      vim.g.copilot_enabled = 0
-    end, function()
-      vim.g.copilot_enabled = 1
     end)
 
     assert_toggle_icon_changes("file diff", icons.file_diff, function()
@@ -1051,13 +1039,9 @@ local function test_toggle_icons_reflect_state()
 
   vim.g.luanphan_live_grep_case_sensitive = old_case
   vim.g.luanphan_live_grep_regex = old_regex
-  vim.g.copilot_enabled = old_copilot
   vim.wo.wrap = old_wrap
   pcall(vim.cmd, "windo diffoff")
   vim.b[vim.api.nvim_get_current_buf()].luanphan_toggleterm = nil
-  if not had_copilot_cmd then
-    pcall(vim.api.nvim_del_user_command, "Copilot")
-  end
   local ok_gitsigns, gitsigns = pcall(require, "gitsigns")
   if ok_gitsigns then
     pcall(gitsigns.toggle_current_line_blame, false)

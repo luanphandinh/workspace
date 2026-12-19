@@ -20,10 +20,6 @@ function M.live_grep_regex()
   return icon((vim.g.luanphan_live_grep_regex or 0) ~= 0)
 end
 
-function M.copilot()
-  return icon(vim.fn.exists(":Copilot") == 2 and vim.g.copilot_enabled ~= 0)
-end
-
 function M.file_diff()
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_get_option_value("diff", { win = win }) then

@@ -34,7 +34,6 @@ return {
         { "<leader>-b", desc = "Line blame", icon = toggle_icons.line_blame, cond = function()
           return toggle_icons.mapping_exists("<leader>-b")
         end },
-        { "<leader>-c", desc = "Copilot", icon = toggle_icons.copilot },
         { "<leader>-d", desc = "File diff", icon = toggle_icons.file_diff },
         { "<leader>-D", desc = "Word diff", icon = toggle_icons.word_diff, cond = function()
           return toggle_icons.mapping_exists("<leader>-D")
