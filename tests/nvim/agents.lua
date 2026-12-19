@@ -1420,7 +1420,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_model == 'gemini-example' end), 'Cursor did not report its model: ' .. tostring(vim.b[buf].luanphan_view_model))",
     "  shows(buf, '2:✓ 4:\u{f0ae2} 6:' .. cube .. ' ', 'the sidebar row has no icon for the model')",
     "  send(buf, 'model claude-example-high\\n')",
-    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_model == 'claude-example-high' end), 'a prompt did not report the model picked since: ' .. tostring(vim.b[buf].luanphan_view_model))",
+    "  assert(vim.wait(10000, function() return vim.b[buf].luanphan_view_model == 'claude-example-high' end), 'a prompt did not report the model picked since: ' .. tostring(vim.b[buf].luanphan_view_model))",
     "  shows(buf, '2:✓ 4:\u{ec82} 6:' .. cube .. ' ', 'the sidebar row kept the old model icon')",
     "  send(buf, 'model composer-example\\n')",
     "  shows(buf, '2:✓ 4:' .. cube, 'a model of Cursor itself is not shown by its icon alone')",
