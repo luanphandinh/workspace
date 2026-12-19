@@ -6,18 +6,19 @@ local function integrated()
     settings = "terminal_split",
     augroup = "LuanphanIntegratedTerminal",
     docked = true,
+    -- A terminal buffer running `opts.cmd` (through the shell) or the shell itself, in `opts.dir`.
     spawn = function(cwd, opts)
       opts = opts or {}
-      local Terminal = require("toggleterm.terminal").Terminal
-      local term = Terminal:new({ dir = opts.dir or cwd, cmd = opts.cmd, display_name = opts.label,
-        direction = "vertical", close_on_exit = false })
-      term:spawn()
-      vim.bo[term.bufnr].bufhidden = "hide"
-      vim.b[term.bufnr].luanphan_persist_term = true
-      vim.b[term.bufnr].luanphan_toggleterm = true
-      vim.b[term.bufnr].luanphan_toggleterm_cwd = cwd
-      require("luanphan.view_container.terminal").set_reference_cwd(term.bufnr, opts.dir or cwd)
-      return { bufnr = term.bufnr, label = opts.label or "terminal", term = term }
+      local buf = vim.api.nvim_create_buf(false, false)
+      vim.api.nvim_buf_call(buf, function()
+        vim.fn.jobstart(opts.cmd or vim.o.shell, { term = true, cwd = opts.dir or cwd })
+      end)
+      vim.bo[buf].bufhidden = "hide"
+      vim.b[buf].luanphan_persist_term = true
+      vim.b[buf].luanphan_toggleterm = true
+      vim.b[buf].luanphan_toggleterm_cwd = cwd
+      require("luanphan.view_container.terminal").set_reference_cwd(buf, opts.dir or cwd)
+      return { bufnr = buf, label = opts.label or "terminal" }
     end,
   })
   return vim.luanphan_integrated_terminal
@@ -42,13 +43,10 @@ local function setup_terminal_autocmds()
 end
 
 function M.run_command(command, cwd, label)
-  require("lazy").load({ plugins = { "toggleterm.nvim" } })
-  local result = integrated().new_tab({ cmd = command, dir = cwd, label = label })
-  return result and result.term
+  return integrated().new_tab({ cmd = command, dir = cwd, label = label })
 end
 
 function M.toggle()
-  require("lazy").load({ plugins = { "toggleterm.nvim" } })
   require("luanphan.view_container").toggle_panel(integrated())
 end
 
@@ -56,24 +54,10 @@ M.spec = {
   {
     "luanphan-floating-terminal",
     virtual = true,
+    init = setup_terminal_autocmds,
     keys = {
       { "<leader>t", function() require("luanphan.view_container.floating").toggle() end, desc = "Floating terminal" },
     },
-  },
-  {
-    "akinsho/toggleterm.nvim",
-    lazy = true,
-    init = setup_terminal_autocmds,
-    config = function()
-      require("toggleterm").setup({
-        size = 100,
-        direction = "vertical",
-        shade_terminals = false,
-        start_in_insert = false,
-        persist_mode = false,
-        close_on_exit = false,
-      })
-    end,
   },
 }
 

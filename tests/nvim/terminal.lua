@@ -1509,9 +1509,7 @@ end
 local function test_terminal_view_container(repo)
   local old_cwd = vim.fn.getcwd()
   close_toggleterm_terminals()
-  require("lazy").load({ plugins = { "toggleterm.nvim" } })
-  local terminal_config = require("toggleterm.config").get()
-  local original_shell = terminal_config.shell
+  local original_shell = vim.o.shell
   local original_env = vim.env.ENV
   local original_settings = vim.g.luanphan_global_settings_path
   local original_sessions = vim.g.luanphan_terminal_sessions_dir
@@ -1519,7 +1517,7 @@ local function test_terminal_view_container(repo)
   vim.g.luanphan_global_settings_path = panel_settings
   vim.g.luanphan_terminal_sessions_dir = temp_root .. "/terminal-panel-agent-sessions"
   write(panel_settings, { "[terminal_split]", 'window_bar_style = "horizontal"', 'display_style = "tabs"' })
-  terminal_config.shell = "/bin/sh"
+  vim.o.shell = "/bin/sh"
   vim.env.ENV = nil
   local agent_buf
 
@@ -1750,7 +1748,7 @@ local function test_terminal_view_container(repo)
   close_toggleterm_terminals()
   vim.g.luanphan_global_settings_path = original_settings
   vim.g.luanphan_terminal_sessions_dir = original_sessions
-  terminal_config.shell = original_shell
+  vim.o.shell = original_shell
   vim.env.ENV = original_env
   if vim.fn.isdirectory(old_cwd) == 1 then
     pcall(vim.cmd, "cd " .. vim.fn.fnameescape(old_cwd))

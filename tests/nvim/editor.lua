@@ -662,7 +662,6 @@ local function test_go_test_runs_from_nested_module()
     "terminal.run_command = original_run_command",
     "assert_true(commands[1]:find('test -timeout 30s example.com/example-module -count=1 -v', 1, true), 'Go file test command is wrong')",
     "assert_true(commands[2]:find('test -timeout 60s example.com/example-module/... -count=1 -v', 1, true), 'Go package test command is wrong')",
-    "require('lazy').load({ plugins = { 'toggleterm.nvim' } })",
     "vim.fn.maparg('<leader>-t', 'n', false, true).callback()",
     "local shell_buf = vim.api.nvim_get_current_buf()",
     "vim.api.nvim_set_current_win(vim.fn.bufwinid(editor_buf))",
@@ -1500,7 +1499,6 @@ local function test_nvim_tree_keeps_width_with_terminal(repo)
     vim.wo.winfixwidth = true
     vim.wo.winfixheight = true
 
-    require("lazy").load({ plugins = { "toggleterm.nvim" } })
     invoke_map("<leader>-t")
     wait_until("tree width beside narrow terminal", function()
       return visible_toggleterm_window_count() == 1
