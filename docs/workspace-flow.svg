@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="680" viewBox="0 0 920 680" role="img" aria-labelledby="title description">
+  <title id="title">Workspace flow</title>
+  <desc id="description">kitty runs Neovim on the host, this machine or a remote one over SSH. kitty and Neovim only render; herdr-core and tmux keep the processes. In Neovim, view_container draws the agents panel and the floating terminal. Agents panes attach to herdr-core terminals that run Codex through mcodex, Cursor, and Claude through launch; Codex connects to a shared app-server. The herdr app on macOS and on a phone connect to the same herdr-core over SSH. The floating terminal shows the default tmux server through tmux control mode. The local tunnel connects to remote tunnel commands over reverse SSH, so Neovim opens URLs and pastes files locally.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#555b67"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, sans-serif; font-size: 15px; fill: #1f2937; text-anchor: middle; }
+      .heading { font-weight: 650; }
+      .detail { font-size: 12.5px; fill: #414956; }
+      .area { fill: #f5f7fb; stroke: #adb6c8; }
+      .nvim { fill: #e8eefc; stroke: #7893cd; }
+      .component { fill: #ffffff; stroke: #adb6c8; }
+      .agent { fill: #efe9fb; stroke: #a18bc9; }
+      .terminal { fill: #e5f4ef; stroke: #75a999; }
+      .device { fill: #fff6e0; stroke: #d0a94a; }
+      .link { fill: none; stroke: #555b67; stroke-width: 1.5; marker-end: url(#arrow); }
+      .join { fill: none; stroke: #555b67; stroke-width: 1.5; }
+      .both { marker-start: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="918" height="678" rx="12" fill="#fcfcfd" stroke="#d3d8e0"/>
+
+  <!-- Devices -->
+  <rect class="area" x="16" y="16" width="230" height="648" rx="10"/>
+  <text class="heading" x="131" y="44">Your devices</text>
+  <rect class="device" x="41" y="140" width="180" height="44" rx="8"/>
+  <text x="131" y="167">kitty</text>
+  <rect class="device" x="41" y="200" width="180" height="44" rx="8"/>
+  <text x="131" y="227">herdr app · macOS</text>
+  <rect class="device" x="41" y="265" width="180" height="44" rx="8"/>
+  <text x="131" y="292">herdr app · phone</text>
+  <rect class="device" x="41" y="490" width="180" height="50" rx="8"/>
+  <text x="131" y="511">Browser /</text>
+  <text x="131" y="530">clipboard</text>
+  <rect class="device" x="41" y="598" width="180" height="44" rx="8"/>
+  <text x="131" y="625">tunnel connect</text>
+
+  <!-- Host -->
+  <rect class="area" x="372" y="16" width="532" height="648" rx="10"/>
+  <text class="heading" x="638" y="44">Host · this machine, or remote over SSH</text>
+  <text class="detail" x="638" y="64">kitty + Neovim render · herdr-core + tmux persist</text>
+
+  <rect class="nvim" x="392" y="129" width="492" height="196" rx="10"/>
+  <text class="heading" x="638" y="152">Neovim · view_container · front end</text>
+  <rect class="agent" x="408" y="168" width="226" height="54" rx="8"/>
+  <text class="heading" x="521" y="190">Agents · &lt;leader&gt;a</text>
+  <text class="detail" x="521" y="208">Codex, Cursor, Claude plugins</text>
+  <rect class="terminal" x="650" y="168" width="218" height="54" rx="8"/>
+  <text class="heading" x="759" y="190">Floating terminal</text>
+  <text class="detail" x="759" y="208">&lt;leader&gt;t</text>
+  <path class="link" d="M 521 222 V 248"/>
+  <path class="link" d="M 759 222 V 248"/>
+  <rect class="agent" x="408" y="249" width="226" height="40" rx="8"/>
+  <text x="521" y="274">hc attach · one per pane</text>
+  <rect class="terminal" x="650" y="249" width="218" height="40" rx="8"/>
+  <text x="759" y="274">tmux control mode</text>
+
+  <rect x="392" y="345" width="492" height="234" rx="10" fill="none" stroke="#a18bc9" stroke-dasharray="5 4"/>
+  <text class="heading" x="638" y="366">back end · persistent</text>
+  <path class="link both" d="M 521 289 V 380"/>
+  <path class="link both" d="M 759 289 V 380"/>
+  <rect class="agent" x="408" y="381" width="226" height="54" rx="8"/>
+  <text class="heading" x="521" y="403">herdr-core session</text>
+  <text class="detail" x="521" y="421">agents outlive Neovim</text>
+  <rect class="terminal" x="650" y="381" width="218" height="54" rx="8"/>
+  <text class="heading" x="759" y="403">Default tmux server</text>
+  <text class="detail" x="759" y="421">reuses or creates a session</text>
+  <path class="link" d="M 521 435 V 460"/>
+  <path class="link" d="M 759 435 V 460"/>
+  <rect class="component" x="400" y="461" width="242" height="42" rx="8"/>
+  <text x="521" y="487">mcodex · cursor-agent · claude</text>
+  <rect class="component" x="650" y="461" width="218" height="42" rx="8"/>
+  <text x="759" y="487">Shells and other jobs</text>
+  <path class="link both" d="M 460 503 V 534"/>
+  <text class="detail" x="508" y="523">Unix socket</text>
+  <rect class="component" x="400" y="535" width="180" height="38" rx="8"/>
+  <text x="490" y="559">Codex app-server</text>
+  <rect class="component" x="650" y="598" width="218" height="44" rx="8"/>
+  <text x="759" y="625">tunnel open / paste</text>
+
+  <!-- Links between devices and host -->
+  <path class="link both" d="M 221 162 H 392"/>
+  <text class="detail" x="306" y="152">local, or ssh</text>
+  <text class="detail" x="306" y="178">OSC 52 copy</text>
+  <path class="join" d="M 221 287 H 310"/>
+  <path class="link both" d="M 221 222 H 310 V 408 H 408"/>
+  <text class="detail" x="352" y="340">ssh ·</text>
+  <text class="detail" x="352" y="356">hc connect</text>
+  <path class="link both" d="M 221 620 H 650"/>
+  <text class="detail" x="435" y="612">reverse SSH forwarding</text>
+  <path class="link both" d="M 131 540 V 598"/>
+  <text class="detail" x="176" y="574">URLs /</text>
+  <text class="detail" x="176" y="590">clipboard</text>
+  <path class="link both" d="M 884 300 H 894 V 620 H 868"/>
+  <text class="detail" x="846" y="593">URLs / paste</text>
+</svg>
