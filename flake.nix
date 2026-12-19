@@ -104,8 +104,8 @@
             systemPackages
             ++ codingPackages
             ++ terminalPackages
-            ++ pkgs.lib.optionals pkgs.stdenv.isLinux linuxPackages
-            ++ pkgs.lib.optionals pkgs.stdenv.isDarwin darwinPackages;
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux linuxPackages
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin darwinPackages;
         in
         allPackages;
     in

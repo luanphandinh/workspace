@@ -25,6 +25,9 @@ done
 	elapsed=0
 	while [ "$elapsed" -lt "$limit" ]; do sleep 1; elapsed=$((elapsed + 1)); done
 	for pid in $pids; do kill "$pid" 2>/dev/null && echo "$pid" >>"$tmp/stopped"; done
+	# Neovim handles SIGTERM in its event loop, which a stuck test never returns to.
+	sleep 5
+	for pid in $pids; do kill -KILL "$pid" 2>/dev/null; done
 ) &
 watchdog=$!
 status=0
