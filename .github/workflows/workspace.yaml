@@ -4,7 +4,8 @@ on:
   push:
 
 jobs:
-  workspace:
+  # The pinned versions: what `make setup` installs. A failure here fails the run.
+  lockfile:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -29,11 +30,37 @@ jobs:
       - name: Setup from lockfile
         run: make setup-runtime
 
-      - name: Neovim smoke tests after lockfile setup
+      - name: Neovim smoke tests
         run: make nvim-test
 
-      - name: Update latest plugins
+  # The latest versions: what `make update` would bring. A failure here is only a warning, a sign
+  # to fix things before the next lockfile update.
+  latest:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      IS_CI_WORKSPACE: ${{ startsWith(matrix.os, 'macos-') && '1' || '0' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Update to the latest deps and plugins
         run: make update
 
-      - name: Neovim smoke tests after latest update
+      - name: Neovim smoke tests
         run: make nvim-test
+
+      - name: Warn
+        if: failure()
+        run: echo "::warning title=Latest deps (${{ matrix.os }})::Fails on the latest deps. Run make update locally and fix it before updating the lockfile."
