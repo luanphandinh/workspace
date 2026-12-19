@@ -600,8 +600,14 @@ local shard, shards = (vim.env.SHARD or ""):match("^(%d+)/(%d+)$")
 shard, shards = tonumber(shard) or 1, tonumber(shards) or 1
 local first, last = math.floor((shard - 1) * #tests / shards) + 1, math.floor(shard * #tests / shards)
 
+-- The runner names the test that was running when it stops a shard that took too long.
+local function progress(name)
+  if vim.env.SMOKE_PROGRESS then vim.fn.writefile({ name }, vim.env.SMOKE_PROGRESS) end
+end
+
 local failed = {}
 for _, item in ipairs({ unpack(tests, first, last) }) do
+  progress(item.name)
   local started = uv.hrtime()
   local ok, err = xpcall(item.fn, debug.traceback)
   local took = string.format(" (%.1fs)", (uv.hrtime() - started) / 1e9)
@@ -612,6 +618,7 @@ for _, item in ipairs({ unpack(tests, first, last) }) do
   end
 end
 
+progress("the cleanup after the last test")
 vim.cmd("stopinsert")
 close_agent_terminals()
 for _, buf in ipairs(vim.api.nvim_list_bufs()) do

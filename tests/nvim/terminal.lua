@@ -25,12 +25,13 @@ local function test_tmux_floating_terminal()
   -- The fixtures put the terminal back as they found it when they end: a shell without line
   -- editing (dash, /bin/sh on Linux) reads a raw terminal's Enter as no end of line.
   write(root .. "/redraw.py", {
-    "import atexit, os, termios, tty",
+    "import atexit, os, subprocess, termios, tty",
     "atexit.register(termios.tcsetattr, 0, termios.TCSADRAIN, termios.tcgetattr(0))",
     "tty.setraw(0)",
-    "width = os.get_terminal_size(0).columns",
     [[os.write(1, b"\033[38;2;255;80;20mBEFORE_CLEAR\033[0m plain\r\n" + b"OLD_OUTPUT\r\n" * 10)]],
     [[if os.read(0, 1) == b"\x0c":]],
+    -- The pane's width as tmux has it: tmux gives the pty a new size a moment after the pane.
+    [[    width = int(subprocess.check_output(["tmux", "display-message", "-p", "-t", os.environ["TMUX_PANE"], "#{pane_width}"]))]],
     [[    os.write(1, b"\033[H\033[2J\033[38;2;255;80;20mAFTER_CLEAR\033[0m plain")]],
     [[    os.write(1, f"\033[7;{width - 14}HCURSOR_TEST_ROW\033[H".encode())]],
     [[if os.read(0, 1) == b"x":]],
