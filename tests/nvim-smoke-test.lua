@@ -48,6 +48,7 @@ local agent_tests = {
   workspaces_resume = T.test_agent_workspaces_resume,
   repeat_at_edge = T.test_terminal_repeat_at_edge,
   refused_quit_all = T.test_refused_quit_all_keeps_agent,
+  running_command_reopen = T.test_running_command_status_after_reopen,
   default_setting = T.test_default_agent_setting,
   keys = T.test_agent_keys_invoke_cli_commands,
   lifecycle = T.test_agent_terminal_lifecycle,
@@ -416,6 +417,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("a refused :qa in an agent pane keeps the agent on tmux", function()
     agent_tests.refused_quit_all(repo)
+  end)
+  test("a command still running in a terminal pane shows working after Neovim reopens on herdr-core", function()
+    agent_tests.running_command_reopen(repo)
   end)
   test("Claude panes of three workspaces resume after herdr-core stops", function()
     agent_tests.workspaces_resume(repo, "claude", "herdr")

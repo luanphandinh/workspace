@@ -1659,6 +1659,101 @@ local function test_refused_quit_all_keeps_agent(repo, backend)
   assert_true(ok, table.concat(output, "\n"))
 end
 
+-- A command still running in a terminal pane keeps its working status and names the pane when
+-- Neovim quits and comes back: the new Neovim never saw the command start. A command that ended
+-- while no Neovim watched leaves the pane's own label.
+local function test_running_command_status_after_reopen(repo)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if vim.fn.executable(hc) ~= 1 then return end
+  -- Its own hc session: the default one is the user's running work.
+  local hc_session = "rc" .. uv.os_getpid()
+  local root = temp_root .. "/running-command-reopen-hc"
+  local script = root .. "/session.lua"
+  local setup = {
+    "local root = " .. string.format("%q", root),
+    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
+    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
+    "vim.g.luanphan_recent_paths_file = root .. '/recent'",
+    "vim.o.shell = '/bin/sh'",
+    "vim.o.columns, vim.o.lines = 120, 40",
+    "vim.cmd.cd(root)",
+    "local api = vim.api",
+    "local agents = require('luanphan.agents.main')",
+    "local hc, hc_env = vim.env.LUANPHAN_HC_BINARY, { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }",
+    "local tab_label = require('luanphan.view_container').tab_label",
+    "local function foreground(address)",
+    "  local info = vim.json.decode(vim.system({ hc, 'get', address, '--json' }, { text = true, env = hc_env }):wait().stdout)",
+    "  return info.foreground and info.foreground.name",
+    "end",
+    "local function reopened_pane()",
+    "  agents.toggle()",
+    "  local buf",
+    "  assert(vim.wait(5000, function()",
+    "    for _, b in ipairs(api.nvim_list_bufs()) do",
+    "      if vim.b[b].luanphan_view_kind == 'terminal' and vim.b[b].luanphan_hc_terminal then buf = b end",
+    "    end",
+    "    return buf ~= nil",
+    "  end, 50), 'the terminal pane did not come back')",
+    "  return buf",
+    "end",
+    "local function wait_label(buf, check, message)",
+    "  assert(vim.wait(5000, function() return check(tab_label(buf)) end, 50), message .. ': ' .. tab_label(buf))",
+    "end",
+  }
+  local function run(lines)
+    write(script, vim.list_extend(vim.list_slice(setup), lines))
+    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+      .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; "
+    local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+    return vim.v.shell_error == 0, table.concat(output, "\n")
+  end
+  local ok, output = run({
+    "local buf = assert(agents.new('terminal'))",
+    "local function text() return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\\n') end",
+    "assert(vim.wait(10000, function() return text():find('%$%s*$') ~= nil end, 50), 'no shell prompt')",
+    "local address = assert(vim.b[buf].luanphan_hc_terminal, 'the pane has no hc terminal')",
+    "require('luanphan.view_container.terminal').send(buf, 'sleep 300\\r')",
+    "assert(vim.wait(5000, function() return foreground(address) == 'sleep' end, 100), 'hc does not see the command running')",
+    "wait_label(buf, function(label) return label == 'sleep' end, 'the pane is not named after its command')",
+    "os.exit(0)",
+  })
+  if ok then
+    ok, output = run({
+      "local buf = reopened_pane()",
+      "local address = vim.b[buf].luanphan_hc_terminal",
+      "assert(vim.wait(5000, function() return vim.b[buf].luanphan_view_status == 'working' end, 50),",
+      "  'the running command has status ' .. tostring(vim.b[buf].luanphan_view_status) .. ' after reopening')",
+      "wait_label(buf, function(label) return label == 'sleep' end, 'the reopened pane is not named after its command')",
+      -- The command ends: this shell gives no marks, the pane's status follows hc's foreground.
+      "vim.system({ hc, 'keys', address, 'ctrl+c' }, { env = hc_env }):wait()",
+      "assert(vim.wait(5000, function() return vim.b[buf].luanphan_view_status ~= 'working' end, 50),",
+      "  'the pane still shows working after its command ended')",
+      "wait_label(buf, function(label) return label ~= 'sleep' and label ~= '' end, 'the pane kept the name of its ended command')",
+      -- Another command starts; it ends below while no Neovim runs.
+      "vim.system({ hc, 'send', address, 'sleep 300' }, { env = hc_env }):wait()",
+      "assert(vim.wait(5000, function() return foreground(address) == 'sleep' end, 100), 'the second command did not start')",
+      "wait_label(buf, function(label) return label == 'sleep' end, 'the pane is not named after its second command')",
+      "os.exit(0)",
+    })
+  end
+  if ok then
+    local listing = vim.system({ hc, "ls", "--json" }, { text = true, env = { HC_SESSION = hc_session } }):wait().stdout
+    local address = vim.json.decode(listing).terminals[1].address
+    vim.system({ hc, "keys", address, "ctrl+c" }, { env = { HC_SESSION = hc_session } }):wait()
+    ok, output = run({
+      "local buf = reopened_pane()",
+      "assert(vim.wait(5000, function() return foreground(vim.b[buf].luanphan_hc_terminal) ~= 'sleep' end, 100), 'the command did not end')",
+      "vim.wait(500)",
+      "assert(vim.b[buf].luanphan_view_status ~= 'working', 'a command that ended unseen still shows working')",
+      "wait_label(buf, function(label) return label ~= 'sleep' and label ~= '' end, 'a command that ended unseen still names the pane')",
+    })
+  end
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
+  vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
+  assert_true(ok, output)
+end
+
 -- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
 -- own workspace, in any order.
 local function test_agent_workspaces_resume(repo, agent, backend)
@@ -2976,6 +3071,7 @@ return {
   test_agent_workspaces_resume = test_agent_workspaces_resume,
   test_terminal_repeat_at_edge = test_terminal_repeat_at_edge,
   test_refused_quit_all_keeps_agent = test_refused_quit_all_keeps_agent,
+  test_running_command_status_after_reopen = test_running_command_status_after_reopen,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
 }

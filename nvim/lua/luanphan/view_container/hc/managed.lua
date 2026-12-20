@@ -433,6 +433,7 @@ function M.create(opts)
   -- terminal, so a pane's status is hc's own: right for panes that changed
   -- while hidden or while Neovim was closed, and the same as other hc clients show.
   local statuses, status_listener = {}, nil
+  local tell_command
 
   local function tell_status(pane, status)
     if status_listener then vim.schedule(function()
@@ -485,6 +486,31 @@ function M.create(opts)
     end
   end
 
+  -- A shell pane runs a command while another program holds its terminal's foreground. Its
+  -- shell marks (OSC 133) say so only to a Neovim that saw the command start: one opened since
+  -- takes it from hc. Panes whose program reports its own status keep that status.
+  local shows_commands
+  local function command_status(address)
+    local item, pane = known[address], pane_at(address)
+    if not item or not pane or statuses[address] or not item.pid or not item.foreground then return end
+    if not shows_commands or not shows_commands(pane.data.kind) then return end
+    return item.foreground.pid ~= item.pid and "working" or "clear"
+  end
+
+  -- running_only: hc listed the terminal, nothing changed. A command that ended unseen leaves
+  -- the pane's saved status, as tmux does. The command's name is the pane's label while it runs.
+  function tell_command(address, running_only)
+    local status, pane = command_status(address), pane_at(address)
+    if not status or (running_only and status ~= "working") then return end
+    local name = status == "working" and program_names({ foreground = known[address].foreground })[1] or nil
+    vim.schedule(function()
+      if state.buffers[pane.bufnr] == pane and api.nvim_buf_is_valid(pane.bufnr) then
+        vim.b[pane.bufnr].luanphan_view_command = name
+      end
+    end)
+    tell_status(pane, status)
+  end
+
   local function follow_program(address)
     local item, pane = known[address], pane_at(address)
     if not external or not item or not pane or not pane.data.external then return end
@@ -535,15 +561,20 @@ function M.create(opts)
     if whole then
       item.labels = type(data.labels) == "table" and data.labels or {}
       item.cwd, item.cols, item.rows, item.live = data.cwd, data.cols, data.rows, data.state == "live"
+      item.pid = data.pid
       item.foreground = type(data.foreground) == "table" and data.foreground or nil
       data = { status = data.status }
+      tell_command(address, true)
     end
     if data.status ~= nil then
       item.app = type(data.status) == "table" and data.status.app or nil
       set_status(address, data.status)
     end
     if type(data.labels) == "table" then item.labels = data.labels end
-    if type(data.argv) == "table" then item.foreground = data end
+    if type(data.argv) == "table" then
+      item.foreground = data
+      tell_command(address)
+    end
     consider(address)
     follow_program(address)
   end
@@ -612,6 +643,11 @@ function M.create(opts)
     watch_status()
   end
 
+  -- test(kind) tells whether that kind of pane is a shell whose running command is its status.
+  function backend.shows_commands(test)
+    shows_commands = test
+  end
+
   -- test(kind) tells whether that kind of program hides the cursor and paints its own.
   function backend.paints_cursor(test)
     paints_cursor = test
@@ -628,6 +664,7 @@ function M.create(opts)
     state.buffers[buf], state.pane_index = record, nil
     watch_status()
     if statuses[record.address] then tell_status(record, statuses[record.address]) end
+    tell_command(record.address, true)
     local vars = vim.b[buf]
     vars.luanphan_persist_term = true
     vars.luanphan_hc_terminal, vars.luanphan_view_kind, vars.luanphan_view_cwd = record.address, record.data.kind, record.data.cwd

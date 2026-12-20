@@ -46,6 +46,10 @@ function M.create(owner, opts)
   -- Owners may override the default kind lookup; it is read on every use.
   opts.default_kind = opts.default_kind or function() return panel.default_kind() end
 
+  local function is_shell(kind)
+    return providers[kind] ~= nil and providers[kind].shell == true
+  end
+
   function panel.display_title(kind, title)
     local provider = providers[kind]
     if provider and provider.display_title then return provider.display_title(title) end
@@ -54,6 +58,8 @@ function M.create(owner, opts)
 
   local function pane_title(buf, title)
     local vars = vim.b[buf]
+    -- A shell pane is named after the command it runs, as tmux names its windows.
+    if vars.luanphan_view_command and is_shell(vars.luanphan_view_kind) then return vars.luanphan_view_command end
     title = panel.display_title(vars.luanphan_view_kind, title)
     if type(title) ~= "string" or title == "" or title == vim.api.nvim_buf_get_name(buf) then
       return vars.luanphan_view_saved_label
@@ -137,10 +143,15 @@ function M.create(owner, opts)
 
   function panel.remember(buf)
     local vars = vim.b[buf]
+    local label = views.tab_label(buf, vars.luanphan_view_kind)
+    -- The name of a command running in a shell pane is not the pane's own label.
+    if vars.luanphan_view_command and is_shell(vars.luanphan_view_kind) then
+      label = (vars.luanphan_view_saved_label or "") ~= "" and vars.luanphan_view_saved_label or vars.luanphan_view_kind
+    end
     backend.update(buf, {
       thread_id = vars.luanphan_view_thread_id, status = vars.luanphan_view_status,
       used = vars.luanphan_view_last_used, used_at = vars.luanphan_view_used_at,
-      title = vars.term_title, label = views.tab_label(buf, vars.luanphan_view_kind),
+      title = vars.term_title, label = label,
       model = vars.luanphan_view_model,
     })
   end
@@ -232,6 +243,10 @@ function M.create(owner, opts)
     end
   end
 
+  if backend.shows_commands then
+    backend.shows_commands(is_shell)
+  end
+
   if backend.paints_cursor then
     backend.paints_cursor(function(kind) return providers[kind] ~= nil and providers[kind].paints_cursor == true end)
   end
@@ -243,7 +258,7 @@ function M.create(owner, opts)
       -- went, the pane shows that; a command still running leaves the pane without a status.
       local command = vim.b[bufnr].luanphan_view_command_status
       if status == "clear" and (command == "done" or command == "error") then status = command end
-      apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = status })
+      apply_event(bufnr, vim.b[bufnr].luanphan_view_kind, { status = status, refresh_title = true })
     end)
   end
 
