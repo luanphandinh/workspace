@@ -13,21 +13,19 @@ This session may run in a terminal kept by `hc` (herdr-core). Other agents run b
 echo "$HC_TERMINAL_ID"   # your own address; empty means no hc here, stop
 ```
 
-## Read the manual
+## Manual
 
-`hc` ships its own manual, matching the installed version. Read it before any other `hc` command:
+`hc --skill` prints the full manual for the installed version: about 6k tokens.
 
-```sh
-hc --skill
-```
-
-Follow that manual over anything remembered about `hc`.
+- Do not read it for the commands listed in this skill.
+- Read it only when a command here fails or you need one not listed. Search it instead of reading all of it: `hc --skill | grep -n -A5 "<topic>"`.
+- Where it disagrees with this skill on a command, follow the manual.
 
 ## Common needs
 
 ```sh
 hc ls --table              # every live terminal, with its folder and status
-hc read --lines 100 <t>    # another terminal's screen and history
+hc read --lines 30 <t>     # another terminal's screen and recent history
 hc send <t> "<message>"    # type a message to another agent
 hc wait <t>                # wait until it stops working
 ```
@@ -83,16 +81,18 @@ hc run --bg --name review-<topic> --cwd "$PWD" <agent-cli> --model <model> "<tas
   - the exact scope: files, design, or diff;
   - the skill to use;
   - "Do not start dedicated agents.";
-  - "Report with `hc send $HC_TERMINAL_ID` when done or stuck."
+  - "Report with `hc send $HC_TERMINAL_ID` when done or stuck, in at most 10 lines: done or blocked, files changed, checks run, open questions."
 
 ### Follow up
 
 ```sh
-hc wait dev-<topic>          # until it stops working
-hc read --lines 100 dev-<topic>
+hc wait --children all       # one wait for every dedicated agent; no polling loop
 hc send dev-<topic> "<reviewer findings to fix>"
 ```
 
+- Their `hc send` report arrives in this session. Use it; do not `hc read` their screens.
+- `hc read --lines 30 <t>` only when an agent is blocked or sent no report.
+- Check the result with `git diff` and the checks, not by reading their screens.
 - Pass reviewer findings to the coder yourself. Re-review after fixes.
 - Check the result before reporting it to the user.
 
