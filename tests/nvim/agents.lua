@@ -2073,6 +2073,25 @@ api.nvim_win_set_buf(main_win, main_buf)
 api.nvim_buf_delete(unnamed, {})
 agents.toggle()
 assert(not current_editor_tile(), 'a deleted unnamed buffer restored an editor tile')
+-- <leader>o goes from the agents to the editor, and from the editor back to the agents with its
+-- file in the editor tile; there it takes the file back to the editor.
+api.nvim_set_current_win(vim.fn.bufwinid(agent))
+press('<leader>o')
+assert(api.nvim_get_current_win() == main_win and vim.fn.bufwinid(agent) == -1, 'leader-o on the agent did not go to the editor')
+api.nvim_win_set_cursor(main_win, { 3, 0 })
+press('<leader>o')
+local swapped = current_editor_tile()
+assert(swapped and api.nvim_get_current_win() == swapped and api.nvim_win_get_buf(swapped) == main_buf
+  and api.nvim_win_get_cursor(swapped)[1] == 3, 'leader-o in the editor did not bring its file to the agents editor tile')
+press('<leader>o')
+assert(api.nvim_get_current_win() == main_win and vim.fn.bufwinid(agent) == -1 and api.nvim_win_get_buf(main_win) == main_buf,
+  'leader-o on the editor tile did not take the file back to the editor')
+agents.toggle()
+if current_editor_tile() then
+  api.nvim_set_current_win(current_editor_tile())
+  vim.cmd.quit()
+  vim.wait(30, function() return false end)
+end
 local sidebar = vim.w[views.group_anchor(vim.fn.bufwinid(agent))].luanphan_window_bar
 for _, text in ipairs(api.nvim_buf_get_lines(api.nvim_win_get_buf(sidebar), 0, -1, false)) do
   assert(vim.trim(text) ~= 'Editor', 'a deleted unnamed buffer left an editor row in the sidebar')

@@ -21,6 +21,7 @@ make help
   - Each panel: a backend for processes and history, plus its own commands and sidebar data.
 - `<leader>a`: workspace agents.
   - Visual mode: sends the selection to an agent.
+  - `<leader>o`: swaps between the editor and the panel; the file goes along into the panel's editor tile and back.
   - [Plugins](nvim/lua/luanphan/agents/plugins): Codex, Cursor, Claude launch and sessions.
   - Codex: [`mcodex`](bin/mcodex) connects its TUI to a shared app-server.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.

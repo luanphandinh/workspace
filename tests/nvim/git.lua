@@ -860,9 +860,15 @@ local function test_git_diff_previews(worktree)
   for _, lhs in ipairs({ "<leader>o", "<leader>e", "<leader>gc", "<leader>gp", "[r", "]r" }) do
     assert_true(not own_key(lhs), lhs .. " of the diff followed the file out of the diff")
   end
+  -- The editor's own <leader>o runs there (it goes back to the agents); the agents stay closed.
+  local views = require("luanphan.view_container")
+  local back_from_editor, went_back = views.back_from_editor, false
+  views.back_from_editor = function() went_back = true end
   vim.v.errmsg = ""
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>o", true, false, true), "mx", false)
+  views.back_from_editor = back_from_editor
   assert_true(vim.v.errmsg == "", "<leader>o failed outside the diff: " .. vim.v.errmsg)
+  assert_true(went_back, "<leader>o outside the diff did not run the editor's own key")
   assert_true(vim.api.nvim_get_current_tabpage() ~= diff_tab, "<leader>o outside the diff went to the diff")
   -- Same file on both sides: the tab switch fires no BufEnter.
   vim.api.nvim_set_current_tabpage(diff_tab)

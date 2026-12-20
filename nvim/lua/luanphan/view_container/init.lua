@@ -90,6 +90,9 @@ function M.toggle_overlay(name)
 	return overlays[name].show()
 end
 
+-- The floating view last left for the editor: M.back_from_editor goes back to it.
+local left_for_editor = "agents"
+
 -- Leaves the floating view in front (agents, floating terminal) for the editor behind it; the
 -- view keeps running. False when no floating view is in front.
 function M.focus_editor()
@@ -97,6 +100,18 @@ function M.focus_editor()
 	if not front or not overlays[front].hide then return false end
 	overlays[front].close()
 	uncover(front)
+	left_for_editor = front
+	return true
+end
+
+-- From the editor back to the floating view it left (the agents at first). A file shown in the
+-- editor comes along to the view's editor tile, as <leader>ne there would open it.
+function M.back_from_editor()
+	local view = overlays[left_for_editor]
+	if not view then return false end
+	local file = vim.bo.buftype == ""
+	if not view.visible() then M.toggle_overlay(left_for_editor) end
+	if file and editor.in_panel(vim.api.nvim_get_current_win()) then editor.open_current() end
 	return true
 end
 

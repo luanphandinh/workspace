@@ -1479,9 +1479,17 @@ assert(#floats() > 0 and vim.bo.buftype == 'terminal', 'panel did not come back'
 key('<leader>o')
 assert(#floats() == 0 and api.nvim_buf_get_name(0) == file, 'leader-o on a shell did not focus the editor')
 assert(vim.fn.jobwait({ vim.b[lower].terminal_job_id }, 0)[1] == -1, 'leader-o on a shell stopped it')
-key('<leader>o')
-assert(#floats() == 0 and api.nvim_buf_get_name(0) == file, 'leader-o in the editor moved away from it')
+-- In the editor, <leader>o goes back to the panel it left, the file in the panel's editor tile.
 local main = api.nvim_get_current_win()
+api.nvim_win_set_cursor(main, { 2, 1 })
+key('<leader>o')
+assert(#floats() > 0 and api.nvim_get_current_win() ~= main and vim.bo.buftype == '' and api.nvim_buf_get_name(0) == file,
+  'leader-o in the editor did not bring the file to the panel: floats ' .. #floats() .. ', name ' .. api.nvim_buf_get_name(0))
+assert(api.nvim_win_get_cursor(0)[1] == 2, 'the editor tile lost the cursor line')
+assert(vim.fn.jobwait({ vim.b[lower].terminal_job_id }, 0)[1] == -1, 'leader-o from the editor stopped a shell')
+key('<leader>o')
+assert(#floats() == 0 and api.nvim_get_current_win() == main and api.nvim_buf_get_name(0) == file,
+  'leader-o on the editor tile did not go back to the editor')
 key('<leader>t')
 local shown = #floats()
 key('<leader>nb')
