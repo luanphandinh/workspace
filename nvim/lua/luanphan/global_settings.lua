@@ -11,7 +11,10 @@ local DEFAULT_AGENT_FLOAT = {
   sidebar_width_percent = 31,
   terminal_width_percent = 69,
   backend = "herdr",
+  prioritize_finished_task = true,
 }
+local PRIORITIZE_COMMENT = "# An agent that finishes while you look elsewhere: highlighted, its workspace moved to the top."
+local PRIORITIZE_SETTING = "prioritize_finished_task = true"
 local BACKEND_COMMENT = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.'
 local BACKEND_SETTING = 'backend = "' .. DEFAULT_AGENT_FLOAT.backend .. '"'
 local BACKENDS = { [AGENT_FLOAT_SECTION] = { herdr = true, tmux = true }, floating_terminal = { tmux = true, shell = true } }
@@ -55,6 +58,7 @@ function M.ensure_config(path)
   }
   local headings, floating_widths = {}, {}
   local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, has_backend, floating_end
+  local has_prioritize
   for index, line in ipairs(lines) do
     local value = vim.trim(line:gsub("#.*$", ""))
     headings[value] = true
@@ -67,6 +71,7 @@ function M.ensure_config(path)
       has_bar_style = has_bar_style or value:match("^window_bar_style%s*=")
       has_tile_layout = has_tile_layout or value:match("^tile_layout%s*=")
       has_backend = has_backend or value:match("^backend%s*=")
+      has_prioritize = has_prioritize or value:match("^prioritize_finished_task%s*=")
     elseif section == "[floating_terminal]" and value ~= "" then
       floating_end = index
       local key = value:match("^([%w_]+)%s*=")
@@ -81,6 +86,7 @@ function M.ensure_config(path)
     if not has_bar_style then fields[#fields + 1] = 'window_bar_style = "vertical"' end
     if not has_tile_layout then fields[#fields + 1] = TILE_LAYOUT_SETTING end
     if not has_backend then vim.list_extend(fields, { BACKEND_COMMENT, BACKEND_SETTING }) end
+    if not has_prioritize then vim.list_extend(fields, { PRIORITIZE_COMMENT, PRIORITIZE_SETTING }) end
     additions[agent_float_line] = fields
   end
   if floating_end then additions[floating_end] = floating_width_lines(floating_widths) end
@@ -102,6 +108,8 @@ function M.ensure_config(path)
       TILE_LAYOUT_SETTING,
       BACKEND_COMMENT,
       BACKEND_SETTING,
+      PRIORITIZE_COMMENT,
+      PRIORITIZE_SETTING,
       "# Percentage of the editor width.",
       "total_width_percent = " .. DEFAULT_AGENT_FLOAT.total_width_percent,
       "# Percentages of the total float width. Unused width becomes the gap.",
@@ -192,6 +200,10 @@ function M.read(path)
       local percent = tonumber(raw)
       if type(settings[key]) == "number" and percent and percent >= 1 and percent <= 100 then
         settings[key] = percent
+      end
+      local flag_key, flag = value:match("^([%w_]+)%s*=%s*(%a+)$")
+      if type(settings[flag_key]) == "boolean" and (flag == "true" or flag == "false") then
+        settings[flag_key] = flag == "true"
       end
       local name, style = value:match('^([%w_]+)%s*=%s*"([%a]+)"$')
       if not name then name, style = value:match("^([%w_]+)%s*=%s*'([%a]+)'$") end

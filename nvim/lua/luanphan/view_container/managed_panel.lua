@@ -186,13 +186,20 @@ function M.create(owner, opts)
   local function apply_event(bufnr, kind, event)
     if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= kind then return end
     local status_changed = event.status and pane_status.update(bufnr, event.status)
+    -- A pane that finishes out of focus stays marked until it is looked at, and its workspace
+    -- moves to the top of the window bar. Any other status ends the mark.
+    local finished = status_changed and event.status == "done" and opts.prioritize_finished
+      and opts.prioritize_finished() and vim.api.nvim_get_current_buf() ~= bufnr
+    if status_changed then vim.b[bufnr].luanphan_view_finished = finished or nil end
     -- The model a pane runs, for a provider that shows it (`item_icon`).
     local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
     if changed_model then vim.b[bufnr].luanphan_view_model = event.model end
     local changed_id = sessions.update(bufnr, event)
     panel.remember(bufnr)
     local bar = container.opts.bar()
-    if changed_id or changed_model then
+    if finished then
+      bar:raise(bufnr)
+    elseif changed_id or changed_model then
       bar:refresh(true)
     else
       if event.refresh_title then bar:update_title(bufnr, views.tab_label(bufnr)) end
@@ -267,6 +274,15 @@ function M.create(owner, opts)
       group = group, callback = function() vim.schedule(function() restore_ui(opts.startup_flag) end) end,
     })
     vim.api.nvim_create_autocmd("TermRequest", { group = group, callback = term_request })
+    vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+      group = group,
+      callback = function()
+        local buf = vim.api.nvim_get_current_buf()
+        if not vim.b[buf].luanphan_view_finished then return end
+        vim.b[buf].luanphan_view_finished = nil
+        container.opts.bar():status_changed()
+      end,
+    })
     window.track_directory(group, function(cwd)
       local pane = panel.visible()
       if pane and container:current_context() == cwd then return pane end
@@ -556,6 +572,7 @@ function M.create(owner, opts)
         container:reorder_panes(vim.tbl_map(function(item) return item.thread end, items))
       end,
       status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
+      finished = function(item) return item.bufnr and vim.b[item.bufnr].luanphan_view_finished == true end,
       -- Each workspace heading shows what its repositories changed: "+120 −30".
       group_note = function(group, changed) return require("luanphan.workspace_changes").note(group.id, changed) end,
       dismiss = function(item)

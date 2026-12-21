@@ -308,6 +308,24 @@ function Bar:status_changed()
   self:animate()
 end
 
+-- Moves the workspace that holds `buf` to the top of the bar. Focus stays where it is.
+function Bar:raise(buf)
+  local groups = self:groups()
+  for index, group in ipairs(groups) do
+    if vim.iter(group.items):any(function(item) return item.bufnr == buf end) then
+      if index > 1 then
+        if self.opts.save_order and not self.saved_order then
+          self.saved_order = vim.tbl_map(function(candidate) return candidate.id end, groups)
+        end
+        table.insert(groups, 1, table.remove(groups, index))
+        self:update_order(groups)
+      end
+      break
+    end
+  end
+  if self:visible() then self:refresh(true, groups) else self:invalidate() end
+end
+
 function Bar:update_title(buf, label)
   for _, group in ipairs(self.cached_groups or {}) do
     local item = vim.iter(group.items):find(function(candidate) return candidate.bufnr == buf end)

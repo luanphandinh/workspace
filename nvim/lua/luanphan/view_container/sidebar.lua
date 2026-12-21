@@ -4,12 +4,18 @@ local editor = require("luanphan.view_container.editor")
 local ns = api.nvim_create_namespace("LuanphanWindowBar")
 local status_ns = api.nvim_create_namespace("LuanphanWindowBarStatus")
 local active_ns = api.nvim_create_namespace("LuanphanWindowBarActive")
+local finished_ns = api.nvim_create_namespace("LuanphanWindowBarFinished")
 local window_title = "LuanphanWindowBarTitle"
+local finished_row = "LuanphanWindowBarFinished"
 
 local function set_title_highlight()
   local directory = api.nvim_get_hl(0, { name = "Directory", link = false })
   directory.bold = true
   api.nvim_set_hl(0, window_title, directory)
+  -- A pane that finished out of focus: green background.
+  local ok = api.nvim_get_hl(0, { name = "DiagnosticOk", link = false })
+  local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
+  api.nvim_set_hl(0, finished_row, { bg = ok.fg, fg = normal.bg, bold = true })
 end
 
 set_title_highlight()
@@ -37,6 +43,16 @@ function M.statuses(bar)
   local buf = api.nvim_win_get_buf(bar.win)
   bar.animating = false
   for index, row in ipairs(bar.rows) do
+    local finished = row.item and bar.opts.finished and bar.opts.finished(row.item) or false
+    if row.item and finished ~= (row.finished or false) then
+      local id = row.item.bufnr or bufferless + index
+      if finished then
+        api.nvim_buf_set_extmark(buf, finished_ns, index - 1, 0, { id = id, line_hl_group = finished_row, priority = 4097 })
+      else
+        pcall(api.nvim_buf_del_extmark, buf, finished_ns, id)
+      end
+      row.finished = finished
+    end
     if row.status_col then
       local glyph, highlight, animated = bar.opts.status(row.item, bar.frame)
       if animated then bar.animating = true end
@@ -157,6 +173,7 @@ function M.render(bar, groups, active, offsets)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   api.nvim_buf_clear_namespace(buf, status_ns, 0, -1)
+  api.nvim_buf_clear_namespace(buf, finished_ns, 0, -1)
   for index, row in ipairs(rows) do
     if not row.item then
       local heading = { line_hl_group = window_title }

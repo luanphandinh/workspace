@@ -2427,6 +2427,11 @@ local function test_herdr_agents_panel(repo)
   assert_true(table.concat(vim.fn.readfile(root .. "/new.toml"), "\n"):find('backend = "herdr"', 1, true) ~= nil, "backend line not added")
   write(root .. "/tmux.toml", { "[agent_float]", 'backend = "tmux"' })
   assert_true(settings.read(root .. "/tmux.toml").agent_float.backend == "tmux", "tmux backend setting")
+  assert_true(settings.read(root .. "/new.toml").agent_float.prioritize_finished_task == true, "finished tasks first by default")
+  assert_true(table.concat(vim.fn.readfile(root .. "/tmux.toml"), "\n"):find("prioritize_finished_task = true", 1, true) ~= nil,
+    "the finished-task line was not added")
+  write(root .. "/off.toml", { "[agent_float]", "prioritize_finished_task = false" })
+  assert_true(settings.read(root .. "/off.toml").agent_float.prioritize_finished_task == false, "finished-task setting off")
   local ok, output = child([=[
 assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
@@ -2471,6 +2476,52 @@ wait("the status of a program in the command", function() return vim.b[buf].luan
 wait("the command's result after its program ended", function() return vim.b[buf].luanphan_view_status == "done" end)
 vim.wait(700)
 assert(vim.b[buf].luanphan_view_status == "done", "the command's result was lost: " .. tostring(vim.b[buf].luanphan_view_status))
+-- A pane that finishes while another window has focus: only its row turns green and its
+-- workspace moves to the top of the bar. Focus stays where it was; looking at the pane clears it.
+assert(not vim.b[buf].luanphan_view_finished, "a pane that finished in focus was marked")
+local bar = herdr.window_bar().bar
+local finished_dir = vim.fn.getcwd() .. "/finished-ws"
+vim.fn.mkdir(finished_dir, "p")
+vim.cmd.cd(finished_dir)
+assert(herdr.new("terminal"))
+local sibling_buf = vim.api.nvim_get_current_buf()
+assert(herdr.new("terminal"))
+local done_buf = vim.api.nvim_get_current_buf()
+assert(sibling_buf ~= done_buf, "the second pane is the first one")
+wait("the finishing pane's prompt", function() return text(done_buf):find("%$%s*$") ~= nil end)
+vim.cmd.cd("..")
+bar:refresh()
+wait("both workspaces in the bar", function()
+  return bar.rows[1] and bar.rows[1].group.id ~= finished_dir and bar.rows_by_buffer[done_buf] ~= nil
+end)
+vim.cmd.stopinsert()
+vim.api.nvim_set_current_win(bar.win)
+terminal.send(done_buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;0\\007'\r")
+wait("the out-of-focus pane marked finished", function() return vim.b[done_buf].luanphan_view_finished == true end)
+assert(vim.api.nvim_get_current_win() == bar.win, "finishing moved the focus")
+assert(bar.rows[1].group.id == finished_dir, "the finished pane's workspace is not on top: " .. bar.rows[1].group.id)
+local finished_ns = vim.api.nvim_create_namespace("LuanphanWindowBarFinished")
+local function green(pane)
+  local index = bar.rows_by_buffer[pane]
+  local marks = vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(bar.win), finished_ns,
+    { index - 1, 0 }, { index - 1, -1 }, { details = true })
+  return marks[1] ~= nil and marks[1][4].line_hl_group == "LuanphanWindowBarFinished"
+end
+assert(green(done_buf), "the finished pane's row is not highlighted")
+assert(not green(sibling_buf), "the other pane in the workspace is highlighted too")
+assert(not vim.b[sibling_buf].luanphan_view_finished, "the other pane in the workspace is marked")
+bar:select(bar.rows[bar.rows_by_buffer[done_buf]])
+wait("the finished pane focused", function() return vim.api.nvim_get_current_buf() == done_buf end)
+wait("the mark cleared once looked at", function() return not vim.b[done_buf].luanphan_view_finished and not green(done_buf) end)
+assert(bar.rows[1].group.id == finished_dir, "the workspace moved back after the mark cleared")
+for _, pane in ipairs({ sibling_buf, done_buf }) do
+  vim.system({ hc, "kill", vim.b[pane].luanphan_hc_terminal }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
+  vim.system({ hc, "rm", vim.b[pane].luanphan_hc_terminal }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
+end
+wait("the finished workspace's panes gone", function()
+  return not vim.api.nvim_buf_is_valid(done_buf) or not terminal.running(done_buf)
+end)
+vim.api.nvim_set_current_win(vim.fn.win_findbuf(buf)[1] or vim.api.nvim_get_current_win())
 -- A terminal the herdr app starts in a space joins the panel while Neovim runs. Its kind (and so
 -- its icon) is the program hc sees in it: a shell first, then the agent that reports itself.
 local app_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
