@@ -107,6 +107,18 @@ function P.create(opts)
     return M.panel.provider(name), target
   end
 
+  -- The running agent last used in `cwd`, as a window bar session.
+  function M.recent_agent(cwd)
+    local buf = M.container:recent_pane(vim.uv.fs_realpath(cwd) or cwd, nil, false, is_agent)
+    return buf and vim.iter(M.instances(false)):find(function(instance) return instance.bufnr == buf end)
+  end
+
+  -- Whether focus is in this panel's float: one of its panes or its window bar.
+  function M.has_focus()
+    local anchor = M.container:anchor()
+    return anchor ~= nil and require("luanphan.view_container.window").group_anchor(vim.api.nvim_get_current_win()) == anchor
+  end
+
   function M.send_selection(name)
     local provider, target = send_target(name)
     if not provider then return false end

@@ -1473,13 +1473,17 @@ local function setup()
     }):find()
   end
 
-  local function activate_folder(path)
+  -- `from_panel`: the agents panel that had focus when the picker opened. Its running agent in
+  -- the new folder takes the focus, as picking it in the window bar does.
+  local function activate_folder(path, from_panel)
     path = normalize_directory(path)
     if path == safe_getcwd() then
       recent_paths.touch(path)
       vim.notify("already in this folder", vim.log.levels.INFO)
       return
     end
+    local agent = from_panel and from_panel.recent_agent(path)
+    if agent and from_panel.window_bar().select_session(agent) then return end
     switch_to(path, "folder")
   end
 
@@ -1495,6 +1499,7 @@ local function setup()
       vim.notify("folder path not found: " .. current, vim.log.levels.ERROR)
       return
     end
+    local from_panel = vim.iter(require("luanphan.agents.panel").all()):find(function(panel) return panel.has_focus() end)
 
     local function folder_results(prompt)
       return folder_picker_entries(current, prompt)
@@ -1534,7 +1539,7 @@ local function setup()
             if input_path then
               actions.close(prompt_bufnr)
               vim.schedule(function()
-                activate_folder(input_path)
+                activate_folder(input_path, from_panel)
               end)
               return
             end
@@ -1547,7 +1552,7 @@ local function setup()
           if selection.value.current or selection.value.recent then
             actions.close(prompt_bufnr)
             vim.schedule(function()
-              activate_folder(selection.value.path)
+              activate_folder(selection.value.path, from_panel)
             end)
             return
           end
@@ -1998,6 +2003,7 @@ local function setup()
     switch_to = switch_to,
     pick_worktree = pick_worktree,
     pick_folder = pick_folder,
+    activate_folder = activate_folder,
     pick_add_repository = pick_add_repository,
     pick_remove_repository = pick_remove_repository,
     pick_project = pick_project,

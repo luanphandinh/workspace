@@ -1881,6 +1881,24 @@ local function test_agent_workspaces_resume(repo, agent, backend)
     "      .. table.concat(vim.fn.readfile(root .. '/invocations'), ', '))",
     "  end",
     "end",
+    -- A folder picked (<leader>wf) from inside the agents float: its running agent takes the focus.
+    -- A folder with no agent switches the editor as before.
+    "local worktree = require('luanphan.plugins.worktree').config()",
+    "vim.cmd.cd(layout[1].path)",
+    "agents.toggle()",
+    "assert(agents.has_focus(), 'the agents float does not have focus')",
+    "worktree.activate_folder(layout[2].path, agents)",
+    "local target = vim.uv.fs_realpath(layout[2].path)",
+    "assert(vim.wait(3000, function() return vim.fn.getcwd() == target end), 'did not switch to the folder: ' .. vim.fn.getcwd())",
+    "assert(vim.wait(3000, function()",
+    "  return vim.b.luanphan_view_kind == agent and vim.b.luanphan_view_thread_id == layout[2].ids[1]",
+    "end), 'the agent of the folder did not get the focus: ' .. tostring(vim.b.luanphan_view_kind) .. ' ' .. tostring(vim.b.luanphan_view_thread_id))",
+    "assert(agents.has_focus(), 'focus left the agents float')",
+    "local empty = root .. '/no-agents'",
+    "vim.fn.mkdir(empty, 'p')",
+    "worktree.activate_folder(empty, agents)",
+    "assert(vim.wait(3000, function() return vim.fn.getcwd() == vim.uv.fs_realpath(empty) end), 'did not switch to the folder without agents')",
+    "assert(not agents.has_focus() and vim.bo.buftype ~= 'terminal', 'a folder without agents kept the focus in the agents float')",
   })
   stop_backend()
 end
