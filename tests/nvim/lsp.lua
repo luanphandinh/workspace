@@ -114,10 +114,48 @@ local function assert_lsp_code_action_keymaps()
   assert_true(vim.fn.maparg("<leader>rn", "n") == "", "<leader>rn should be removed")
 end
 
+-- <leader>cd: the new name is typed in a box over the symbol, from its current name. Enter
+-- renames it; any other way out of the box renames nothing.
+local function assert_lsp_rename_box(buf)
+  local original = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local file_win = vim.api.nvim_get_current_win()
+  local usage = find_position(buf, "useTarget", "_ = useTarget()")
+  local function rename(keys)
+    vim.api.nvim_win_set_cursor(file_win, { usage.line + 1, usage.character })
+    local box
+    local group = vim.api.nvim_create_augroup("RenameBoxTest", { clear = true })
+    vim.api.nvim_create_autocmd("InsertEnter", { group = group, once = true, callback = function()
+      local win = vim.api.nvim_get_current_win()
+      box = { win = win, relative = vim.api.nvim_win_get_config(win).relative,
+        text = vim.api.nvim_buf_get_lines(0, 0, -1, false), top = vim.fn.win_screenpos(win)[1],
+        height = vim.api.nvim_win_get_height(win), line = vim.fn.screenpos(file_win, usage.line + 1, 1).row }
+    end })
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<leader>cd" .. keys, true, false, true), "mx", false)
+    vim.api.nvim_del_augroup_by_id(group)
+    assert_true(box and box.win ~= file_win and box.relative == "win", "<leader>cd opened no rename box")
+    vim.wait(1000, function() return not vim.api.nvim_win_is_valid(box.win) end)
+    assert_true(vim.deep_equal(box.text, { "useTarget" }), "the rename box did not start from the name: " .. vim.inspect(box.text))
+    assert_true(box.top + box.height + 1 < box.line, "the rename box is not over the symbol: " .. vim.inspect(box))
+    assert_true(vim.api.nvim_get_current_win() == file_win and not vim.api.nvim_win_is_valid(box.win), "the rename box stayed open")
+  end
+
+  rename("Dropped<Esc><Esc>")
+  vim.wait(300)
+  assert_true(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original), "a dropped rename changed the file")
+  rename("Renamed<CR>")
+  wait_until("rename through the box", function()
+    local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+    return text:find("func useTargetRenamed()", 1, true) and text:find("_ = useTargetRenamed()", 1, true)
+  end, 10000)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
+  vim.cmd("silent write")
+end
+
 local function test_lsp_definition_and_references(repo)
   vim.cmd("cd " .. vim.fn.fnameescape(repo))
   assert_lsp_navigation(repo .. "/main.go")
   assert_lsp_code_action_keymaps()
+  assert_lsp_rename_box(vim.api.nvim_get_current_buf())
 end
 
 local function test_typescript_server_matches_project_version()

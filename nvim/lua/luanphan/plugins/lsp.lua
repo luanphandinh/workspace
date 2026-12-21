@@ -231,7 +231,18 @@ return {
           vim.keymap.set(
             "n",
             "<leader>cd",
-            vim.lsp.buf.rename,
+            -- The new name is typed in a box over the symbol, starting from its current name.
+            function()
+              local word = vim.fn.expand("<cword>")
+              local line = vim.api.nvim_win_get_cursor(0)[1]
+              require("luanphan.inline_box").open({
+                first = line, last = line, title = " Rename ", text = word,
+                col = vim.fn.wincol() - 1, width = math.max(20, #word + 10),
+              }, function(name)
+                name = name and vim.trim(name) or ""
+                if name ~= "" and name ~= word then vim.lsp.buf.rename(name) end
+              end)
+            end,
             vim.tbl_extend("force", opts, { desc = "Change Definition" })
           )
           vim.keymap.set(

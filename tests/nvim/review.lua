@@ -197,7 +197,11 @@ local function test_review_notes_follow_edits_and_become_a_message()
       assert_true(opened.top > opened.last, "the note box near the top is not under the noted lines: " .. vim.inspect(opened))
       assert_true(notes.count() == 1, "the selection got no note")
       local marks = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("LuanphanReviewNotes"), 0, -1, { details = true })
-      assert_true(#marks == 1 and marks[1][4].virt_lines ~= nil, "the note is not shown under its lines")
+      assert_true(#marks == 1 and marks[1][4].virt_lines ~= nil, "the note is not shown with its lines")
+      -- Over the first noted line, on its own screen row: the line before it is 2 rows up.
+      local file_row = function(line) return vim.fn.screenpos(file_win, line, 1).row end
+      assert_true(file_row(3) - file_row(2) == 2 and file_row(4) - file_row(3) == 1,
+        "the note is not shown over its first line: rows " .. vim.inspect({ file_row(2), file_row(3), file_row(4) }))
       -- Lines added above move the note with its code.
       api.nvim_buf_set_lines(0, 1, 1, false, { "// one", "// two" })
       -- ]v / [v go from note to note; the picker lists each as its place and its text.
@@ -206,20 +210,12 @@ local function test_review_notes_follow_edits_and_become_a_message()
       note("rename this<CR>")
       -- The box with its border ends above the noted line.
       assert_true(opened.bottom < opened.first, "the note box is not over the noted line: " .. vim.inspect(opened))
-      -- A dropped note leaves nothing.
-      note("half<C-c>")
-      assert_true(notes.count() == 2, "Ctrl+C in the note box kept a note")
-      note("half<Esc>q")
-      assert_true(notes.count() == 2, "q in normal mode in the note box kept a note")
-      -- Any other way out keeps what was typed: Esc in normal mode, :q, another window.
+      -- Only Enter keeps a note: any other way out of the box drops it.
       api.nvim_win_set_cursor(0, { 1, 0 })
       for _, way in ipairs({ { "<Esc><Esc>", "Esc in normal mode" }, { "<Esc>:q<CR>", ":q" }, { "<Esc><C-w>p", "another window" } }) do
-        note("kept on leaving" .. way[1])
-        vim.wait(1000, function() return notes.count() == 3 end)
-        local texts = vim.tbl_map(function(entry) return entry.text end, notes.entries())
-        assert_true(notes.count() == 3 and vim.tbl_contains(texts, "kept on leaving"),
-          way[2] .. " out of the note box lost the note: " .. vim.inspect(texts))
-        assert_true(notes.delete_at_cursor(), way[2] .. ": the kept note is not on its line")
+        note("dropped" .. way[1])
+        vim.wait(100, function() return notes.count() ~= 2 end)
+        assert_true(notes.count() == 2, way[2] .. " out of the note box kept a note")
       end
       -- A note on two lines is edited and deleted whole, from either of its lines.
       local function texts() return vim.tbl_map(function(entry) return entry.text end, notes.entries()) end
@@ -233,7 +229,7 @@ local function test_review_notes_follow_edits_and_become_a_message()
       assert_true(#marks_now == 1 and marks_now[1][4].end_row == 1
         and marks_now[1][4].virt_lines[1][1][1]:find("two lines edited", 1, true) ~= nil,
         "the edited note is not shown over its two lines: " .. vim.inspect(marks_now))
-      note(" dropped<C-c>", "<leader>ve")
+      note(" dropped<Esc><Esc>", "<leader>ve")
       assert_true(vim.tbl_contains(texts(), "two lines edited"), "a dropped edit changed the note: " .. vim.inspect(texts()))
       invoke_map("<leader>vd", "n")
       assert_true(notes.count() == 2 and not vim.tbl_contains(texts(), "two lines edited"),
@@ -285,10 +281,11 @@ local function test_review_notes_follow_edits_and_become_a_message()
       -- Too tall for the 4 rows over line 7: it moved under the line, where all of it fits.
       assert_true(box_top > line_row, "the grown note box is not under the noted line")
       feed("<CR>")
+      vim.wait(1000, function() return notes.count() == 1 end)
       assert_true(notes.count() == 1 and notes.list()[1].note.text == "first line\nsecond line\n" .. long,
         "the note lost its lines: " .. vim.inspect(notes.list()[1] and notes.list()[1].note.text))
       local shown = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("LuanphanReviewNotes"), 0, -1, { details = true })
-      assert_true(#shown == 1 and #shown[1][4].virt_lines == 3, "the note is not shown as 3 lines under its code")
+      assert_true(#shown == 1 and #shown[1][4].virt_lines == 3, "the note is not shown as 3 lines over its code")
       assert_true(notes.entries()[1].text == "first line ↵ second line ↵ " .. long, "the picker row is not one line")
       sent = nil
       notes.send(function(text) sent = text end)

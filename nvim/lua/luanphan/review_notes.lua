@@ -1,5 +1,5 @@
 -- Review notes on an agent's changes: note lines in any file (the file side of a diff too), then
--- send them all to the agent as one message. The note shows under its lines and moves with edits.
+-- send them all to the agent as one message. The note shows over its lines and moves with edits.
 --   <leader>vc  note the current line, or the selected lines, in a box over them
 --   <leader>ve  edit the note at the cursor, in the same box: all of its lines
 --   <leader>vd  delete the note at the cursor: all of its lines
@@ -34,7 +34,7 @@ local function draw(note)
   end
   api.nvim_buf_set_extmark(note.buf, ns, note.first - 1, 0, {
     id = note.id, end_row = note.last - 1, sign_text = "󰅺", sign_hl_group = "DiagnosticInfo",
-    virt_lines = lines, virt_lines_above = false, invalidate = true, undo_restore = true,
+    virt_lines = lines, virt_lines_above = true, invalidate = true, undo_restore = true,
   })
 end
 
@@ -56,87 +56,12 @@ function M.add(first, last, text)
   return note
 end
 
--- The note is typed in a box over the noted lines (under them when there is no room above). It
--- grows with the note, up to M.box_rows, and wraps long lines. Enter keeps the note, Shift+Enter
--- (or Ctrl+J) starts a new line of it. Only <C-c>, or q in normal mode, drops it: any other way
--- out of the box (<Esc> in normal mode, :q, another window) keeps what was typed.
-M.box_rows = 10
-
+-- The note is typed in a box over the noted lines (luanphan.inline_box): Enter keeps it,
+-- Shift+Enter starts a new line of it, any other way out drops it.
 local function note_box(first, last, done, text)
-  local win = api.nvim_get_current_win()
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  if text then api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n", { plain = true })) end
-  -- Rows in the window. The box's border takes 2 more; its text lines up with the file's.
-  local win_top, info = vim.fn.win_screenpos(win)[1], vim.fn.getwininfo(win)[1]
-  local function offset(line)
-    local row = vim.fn.screenpos(win, line, 1).row
-    return row > 0 and row - win_top or nil
-  end
-  local over, under = offset(first), offset(last)
-  -- Room for the box's text: over the noted lines, up to the window's top, and under them, down to
-  -- its bottom. It goes over them while the note fits there, else where it has more room.
-  local room_over = over and over - 2 or 0
-  local start_under = (under or over or 0) + 1
-  local room_under = info.height - start_under - 2
-  local function placement(rows)
-    local fits_over = room_over >= rows
-    if fits_over or (room_over >= 1 and room_over >= room_under) then
-      rows = math.max(1, math.min(rows, room_over))
-      return over - rows - 2, rows
-    end
-    return start_under, math.max(1, math.min(rows, room_under))
-  end
-  local row, height = placement(1)
-  local box = api.nvim_open_win(buf, true, {
-    relative = "win", win = win, row = row, col = info.textoff,
-    width = math.max(20, math.min(80, info.width - info.textoff - 2)), height = height,
-    style = "minimal", border = "rounded", title = (" Note on %d-%d "):format(first, last),
-  })
-  vim.wo[box].wrap, vim.wo[box].linebreak = true, true
-  local function fit()
-    if not api.nvim_win_is_valid(box) then return end
-    local needed = api.nvim_win_text_height(box, {}).all
-    row, height = placement(math.min(needed, M.box_rows))
-    if height ~= api.nvim_win_get_height(box) then
-      api.nvim_win_set_config(box, { relative = "win", win = win, row = row, col = info.textoff, height = height })
-    end
-  end
-  -- After every change, typed or pasted: its events wait until no keys are queued.
-  api.nvim_buf_attach(buf, false, { on_lines = function() vim.schedule(fit) end })
-  fit()
-  local finished = false
-  local function typed() return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") end
-  local function finish(text)
-    if finished then return end
-    finished = true
-    vim.cmd.stopinsert()
-    if api.nvim_win_is_valid(box) then api.nvim_win_close(box, true) end
-    if api.nvim_win_is_valid(win) then api.nvim_set_current_win(win) end
-    done(text)
-  end
-  local function keep() finish(typed()) end
-  local function drop() finish(nil) end
-  vim.keymap.set({ "i", "n" }, "<CR>", keep, { buffer = buf })
-  vim.keymap.set("i", "<S-CR>", "<C-j>", { buffer = buf })
-  vim.keymap.set("n", "<Esc>", keep, { buffer = buf })
-  vim.keymap.set({ "i", "n" }, "<C-c>", drop, { buffer = buf })
-  vim.keymap.set("n", "q", drop, { buffer = buf })
-  -- Left another way: the note is kept on its file, and the focus stays where it went. The text
-  -- is read now, before a closed box wipes it.
-  api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = function()
-    local text = typed()
-    vim.schedule(function()
-      if finished then return end
-      finished = true
-      if api.nvim_win_is_valid(box) then api.nvim_win_close(box, true) end
-      if api.nvim_win_is_valid(win) then api.nvim_win_call(win, function() done(text) end) end
-    end)
-  end })
-  -- Typing goes on at the end of a note being edited.
-  local last_line = api.nvim_buf_line_count(buf)
-  api.nvim_win_set_cursor(box, { last_line, #api.nvim_buf_get_lines(buf, last_line - 1, last_line, false)[1] })
-  vim.cmd.startinsert({ bang = true })
+  require("luanphan.inline_box").open({
+    first = first, last = last, title = (" Note on %d-%d "):format(first, last), text = text, multiline = true,
+  }, done)
 end
 
 local function prompt(first, last)
