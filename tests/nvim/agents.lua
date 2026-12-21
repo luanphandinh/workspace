@@ -1210,6 +1210,25 @@ local function test_leader_a_sends_visual_selection_to_active_agent()
       local terminal_text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "")
       return terminal_text:find("tighten this line", 1, true) ~= nil
     end, 3000)
+
+    -- From a terminal there is no file to point at: the selected text itself goes over.
+    vim.cmd("stopinsert")
+    vim.cmd("botright new")
+    local term_buf = vim.api.nvim_get_current_buf()
+    local chan = vim.api.nvim_open_term(term_buf, {})
+    vim.api.nvim_chan_send(chan, "terminal picked line\r\nterminal skipped line\r\n")
+    wait_until("terminal output", function()
+      return vim.api.nvim_buf_get_lines(term_buf, 0, 1, false)[1] == "terminal picked line"
+    end, 3000)
+    vim.cmd("normal! ggV")
+    invoke_map("<leader>a", "x")
+    wait_until("terminal selection in the agent", function()
+      local terminal_text = table.concat(vim.api.nvim_buf_get_lines(agent_bufnr("codex"), 0, -1, false), "")
+      return terminal_text:find("terminal picked line", 1, true) ~= nil
+    end, 3000)
+    local terminal_text = table.concat(vim.api.nvim_buf_get_lines(agent_bufnr("codex"), 0, -1, false), "")
+    assert_true(not terminal_text:find("terminal skipped line", 1, true), "unselected terminal line was sent")
+    pcall(vim.api.nvim_buf_delete, term_buf, { force = true })
   end, debug.traceback)
 
   vim.env.PATH = old_path

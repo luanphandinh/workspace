@@ -1,4 +1,5 @@
 -- Sends the visual selection to an agent terminal as a file reference.
+-- From a terminal there is no file to point at, so the selected text itself is sent.
 --
 -- Send formats (config.send_mode):
 --   - lines_only (default): @relative/path:<start>-<end>
@@ -16,6 +17,13 @@ local function exit_visual_to_normal()
   vim.cmd.normal({ args = { vim.keycode("<Esc>") }, bang = true })
 end
 
+local function truncate(api, notify, body)
+  local max = api.config.max_send_chars
+  if #body <= max then return body end
+  notify("selection truncated", vim.log.levels.WARN)
+  return body:sub(1, max) .. "\n... [truncated after " .. max .. " chars]"
+end
+
 local function payload(api, notify, bufnr, lines, line_start, line_end)
   local name = vim.api.nvim_buf_get_name(bufnr)
   if name == "" then
@@ -26,12 +34,7 @@ local function payload(api, notify, bufnr, lines, line_start, line_end)
   local config = api.config
   -- No trailing newline: the terminal cursor stays after @path:start-end.
   if config.send_mode == "lines_only" then return header end
-  local body = table.concat(lines, "\n")
-  if #body > config.max_send_chars then
-    body = body:sub(1, config.max_send_chars) .. "\n... [truncated after " .. config.max_send_chars .. " chars]"
-    notify("selection truncated", vim.log.levels.WARN)
-  end
-  return header .. "\n\n" .. body .. "\n"
+  return header .. "\n\n" .. truncate(api, notify, table.concat(lines, "\n")) .. "\n"
 end
 
 -- Adds `send_selection(target_bufnr, opts)` to a terminal session API.
@@ -42,7 +45,8 @@ function M.attach(api, name)
 
   function api.send_selection(target_bufnr, opts)
     local bufnr = vim.api.nvim_get_current_buf()
-    if vim.bo[bufnr].buftype ~= "" then
+    local terminal = vim.bo[bufnr].buftype == "terminal"
+    if vim.bo[bufnr].buftype ~= "" and not terminal then
       notify("not supported in this buffer", vim.log.levels.WARN)
       exit_visual_to_normal()
       return
@@ -50,8 +54,10 @@ function M.attach(api, name)
     -- In Visual mode '< and '> still hold the previous selection; 'v' and '.' are the live one.
     local first, last = vim.fn.line("v"), vim.fn.line(".")
     local lines
-    if api.config.send_mode == "full" then
-      lines = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = vim.fn.visualmode() })
+    if terminal or api.config.send_mode == "full" then
+      -- The live mode: visualmode() is still the previous selection's. Select mode maps to its Visual type.
+      local mode = ({ s = "v", S = "V", ["\19"] = "\22" })[vim.fn.mode()] or vim.fn.mode()
+      lines = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
       if not lines or #lines == 0 then
         notify("empty selection")
         exit_visual_to_normal()
@@ -59,6 +65,10 @@ function M.attach(api, name)
       end
     end
     exit_visual_to_normal()
+    if terminal then
+      api.paste(truncate(api, notify, table.concat(lines, "\n")), target_bufnr, opts)
+      return
+    end
     local text = payload(api, notify, bufnr, lines, math.min(first, last), math.max(first, last))
     if text then api.paste(text, target_bufnr, opts) end
   end
