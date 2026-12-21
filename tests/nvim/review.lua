@@ -163,14 +163,36 @@ local function test_review_notes_follow_edits_and_become_a_message()
   notes.clear()
   local path = temp_root .. "/example-review.go"
   write(path, { "package main", "", "func a() {}", "func b() {}", "func c() {}" })
-  local real_input = vim.ui.input
-  vim.ui.input = function(_, done) done("rename this") end
+  -- <leader>vc as typed, then the note and Enter: the box opens in insert mode over the noted
+  -- lines. Where it opened is read as it opens.
+  local opened
+  local function note(keys)
+    opened = nil
+    local file_win = api.nvim_get_current_win()
+    local group = api.nvim_create_augroup("ReviewNoteBoxTest", { clear = true })
+    api.nvim_create_autocmd("InsertEnter", { group = group, once = true, callback = function()
+      local win = api.nvim_get_current_win()
+      -- Rows on screen: the box's border top and bottom, the noted lines' first and last.
+      local top = vim.fn.win_screenpos(win)[1]
+      local first, last = vim.fn.line("v", file_win), vim.fn.line(".", file_win)
+      opened = { win = win, top = top, bottom = top + api.nvim_win_get_height(win) + 1,
+        relative = api.nvim_win_get_config(win).relative,
+        first = vim.fn.screenpos(file_win, math.min(first, last), 1).row, last = vim.fn.screenpos(file_win, math.max(first, last), 1).row }
+    end })
+    api.nvim_feedkeys(api.nvim_replace_termcodes("<leader>vc" .. keys, true, false, true), "mx", false)
+    api.nvim_del_augroup_by_id(group)
+    assert_true(opened and opened.win ~= file_win and opened.relative == "win", "no note box opened")
+    assert_true(api.nvim_get_current_win() == file_win and not api.nvim_win_is_valid(opened.win), "the note box stayed open")
+  end
   local ok, err = xpcall(function()
     in_tab(function()
       vim.cmd("edit " .. vim.fn.fnameescape(path))
+      local file_win = api.nvim_get_current_win()
       api.nvim_win_set_cursor(0, { 3, 0 })
       feed("Vj")
-      invoke_map("<leader>vc", "x")
+      note("rename this<CR>")
+      -- No room over lines 3-4 at the top of the window: the box goes under them.
+      assert_true(opened.top > opened.last, "the note box near the top is not under the noted lines: " .. vim.inspect(opened))
       assert_true(notes.count() == 1, "the selection got no note")
       local marks = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("LuanphanReviewNotes"), 0, -1, { details = true })
       assert_true(#marks == 1 and marks[1][4].virt_lines ~= nil, "the note is not shown under its lines")
@@ -179,7 +201,12 @@ local function test_review_notes_follow_edits_and_become_a_message()
       -- ]v / [v go from note to note; the picker lists each as its place and its text.
       api.nvim_win_set_cursor(0, { 7, 0 })
       feed("V")
-      invoke_map("<leader>vc", "x")
+      note("rename this<CR>")
+      -- The box with its border ends above the noted line.
+      assert_true(opened.bottom < opened.first, "the note box is not over the noted line: " .. vim.inspect(opened))
+      -- A dropped note leaves nothing.
+      note("half<C-c>")
+      assert_true(notes.count() == 2, "Ctrl+C in the note box kept a note")
       api.nvim_win_set_cursor(0, { 1, 0 })
       feed("]v")
       assert_true(api.nvim_win_get_cursor(0)[1] == 5, "]v went to line " .. api.nvim_win_get_cursor(0)[1])
@@ -197,6 +224,8 @@ local function test_review_notes_follow_edits_and_become_a_message()
       local picker = require("telescope.actions.state").get_current_picker(api.nvim_get_current_buf())
       wait_until("note picker rows", function() return picker.manager and picker.manager:num_results() == 2 end, 3000)
       require("telescope.actions").close(api.nvim_get_current_buf())
+      -- The picker's prompt was in insert mode as the test closed it: the next key settles that.
+      feed("<Esc>")
       notes.delete_at_cursor()
       local sent
       assert_true(notes.send(function(text) sent = text end), "send failed")
@@ -205,14 +234,38 @@ local function test_review_notes_follow_edits_and_become_a_message()
       assert_true(sent:find("   > func a() {}", 1, true) and sent:find("   > func b() {}", 1, true),
         "the message does not quote the noted lines: " .. sent)
       assert_true(notes.count() == 0, "sending did not clear the notes")
+      -- A note of several lines: Shift+Enter starts the next one, a long line wraps, and the box
+      -- grows to show all of it.
+      api.nvim_win_set_cursor(0, { 7, 0 })
+      local long = vim.trim(string.rep("word ", 40))
+      local line_row = vim.fn.screenpos(api.nvim_get_current_win(), 7, 1).row
+      -- Typed, then left in normal mode: the box is still open to measure; Enter there keeps it.
+      api.nvim_feedkeys(api.nvim_replace_termcodes("<leader>vcfirst line<S-CR>second line<S-CR>" .. long, true, false, true), "mx", false)
+      local box = api.nvim_get_current_win()
+      assert_true(api.nvim_win_get_config(box).relative == "win", "no note box for the long note")
+      assert_true(#api.nvim_buf_get_lines(0, 0, -1, false) == 3, "Shift+Enter did not start new lines in the note")
+      vim.wait(1000, function() return api.nvim_win_get_height(box) >= 5 end)
+      local box_top, box_height = vim.fn.win_screenpos(box)[1], api.nvim_win_get_height(box)
+      assert_true(vim.wo[box].wrap and box_height >= 5, "the note box did not grow to its 3 lines, wrapped: height " .. box_height)
+      -- Too tall for the 4 rows over line 7: it moved under the line, where all of it fits.
+      assert_true(box_top > line_row, "the grown note box is not under the noted line")
+      feed("<CR>")
+      assert_true(notes.count() == 1 and notes.list()[1].note.text == "first line\nsecond line\n" .. long,
+        "the note lost its lines: " .. vim.inspect(notes.list()[1] and notes.list()[1].note.text))
+      local shown = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("LuanphanReviewNotes"), 0, -1, { details = true })
+      assert_true(#shown == 1 and #shown[1][4].virt_lines == 3, "the note is not shown as 3 lines under its code")
+      assert_true(notes.entries()[1].text == "first line ↵ second line ↵ " .. long, "the picker row is not one line")
+      sent = nil
+      notes.send(function(text) sent = text end)
+      assert_true(sent:find("— first line\n   second line\n   word", 1, true) ~= nil, "message: " .. tostring(sent))
       -- A file side of a diff only: a scratch buffer takes no note.
       vim.cmd("enew")
+      local scratch_win = api.nvim_get_current_win()
       invoke_map("<leader>vc", "n")
-      assert_true(notes.count() == 0, "a scratch buffer took a note")
+      assert_true(api.nvim_get_current_win() == scratch_win and notes.count() == 0, "a scratch buffer took a note")
       vim.cmd("bwipeout! " .. vim.fn.bufnr(path))
     end)
   end, debug.traceback)
-  vim.ui.input = real_input
   notes.clear()
   assert_true(ok, tostring(err))
 end
