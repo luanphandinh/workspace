@@ -166,7 +166,7 @@ local function test_review_notes_follow_edits_and_become_a_message()
   -- <leader>vc as typed, then the note and Enter: the box opens in insert mode over the noted
   -- lines. Where it opened is read as it opens.
   local opened
-  local function note(keys)
+  local function note(keys, map)
     opened = nil
     local file_win = api.nvim_get_current_win()
     local group = api.nvim_create_augroup("ReviewNoteBoxTest", { clear = true })
@@ -179,9 +179,11 @@ local function test_review_notes_follow_edits_and_become_a_message()
         relative = api.nvim_win_get_config(win).relative,
         first = vim.fn.screenpos(file_win, math.min(first, last), 1).row, last = vim.fn.screenpos(file_win, math.max(first, last), 1).row }
     end })
-    api.nvim_feedkeys(api.nvim_replace_termcodes("<leader>vc" .. keys, true, false, true), "mx", false)
+    api.nvim_feedkeys(api.nvim_replace_termcodes((map or "<leader>vc") .. keys, true, false, true), "mx", false)
     api.nvim_del_augroup_by_id(group)
     assert_true(opened and opened.win ~= file_win and opened.relative == "win", "no note box opened")
+    -- Left for another window, the box closes on the next tick: not while it is being left.
+    vim.wait(1000, function() return not api.nvim_win_is_valid(opened.win) end)
     assert_true(api.nvim_get_current_win() == file_win and not api.nvim_win_is_valid(opened.win), "the note box stayed open")
   end
   local ok, err = xpcall(function()
@@ -207,6 +209,39 @@ local function test_review_notes_follow_edits_and_become_a_message()
       -- A dropped note leaves nothing.
       note("half<C-c>")
       assert_true(notes.count() == 2, "Ctrl+C in the note box kept a note")
+      note("half<Esc>q")
+      assert_true(notes.count() == 2, "q in normal mode in the note box kept a note")
+      -- Any other way out keeps what was typed: Esc in normal mode, :q, another window.
+      api.nvim_win_set_cursor(0, { 1, 0 })
+      for _, way in ipairs({ { "<Esc><Esc>", "Esc in normal mode" }, { "<Esc>:q<CR>", ":q" }, { "<Esc><C-w>p", "another window" } }) do
+        note("kept on leaving" .. way[1])
+        vim.wait(1000, function() return notes.count() == 3 end)
+        local texts = vim.tbl_map(function(entry) return entry.text end, notes.entries())
+        assert_true(notes.count() == 3 and vim.tbl_contains(texts, "kept on leaving"),
+          way[2] .. " out of the note box lost the note: " .. vim.inspect(texts))
+        assert_true(notes.delete_at_cursor(), way[2] .. ": the kept note is not on its line")
+      end
+      -- A note on two lines is edited and deleted whole, from either of its lines.
+      local function texts() return vim.tbl_map(function(entry) return entry.text end, notes.entries()) end
+      feed("Vj")
+      note("two lines<CR>")
+      api.nvim_win_set_cursor(0, { 2, 0 })
+      note(" edited<CR>", "<leader>ve")
+      assert_true(notes.count() == 3 and vim.tbl_contains(texts(), "two lines edited"),
+        "<leader>ve on the note's second line did not edit it: " .. vim.inspect(texts()))
+      local marks_now = api.nvim_buf_get_extmarks(0, api.nvim_create_namespace("LuanphanReviewNotes"), { 0, 0 }, { 1, 0 }, { details = true })
+      assert_true(#marks_now == 1 and marks_now[1][4].end_row == 1
+        and marks_now[1][4].virt_lines[1][1][1]:find("two lines edited", 1, true) ~= nil,
+        "the edited note is not shown over its two lines: " .. vim.inspect(marks_now))
+      note(" dropped<C-c>", "<leader>ve")
+      assert_true(vim.tbl_contains(texts(), "two lines edited"), "a dropped edit changed the note: " .. vim.inspect(texts()))
+      invoke_map("<leader>vd", "n")
+      assert_true(notes.count() == 2 and not vim.tbl_contains(texts(), "two lines edited"),
+        "<leader>vd on the note's second line did not delete it: " .. vim.inspect(texts()))
+      -- Saved with no text left, an edited note goes.
+      note("short lived<CR>")
+      note("<Esc>ggdG<CR>", "<leader>ve")
+      assert_true(notes.count() == 2, "a note edited to nothing stayed: " .. vim.inspect(texts()))
       api.nvim_win_set_cursor(0, { 1, 0 })
       feed("]v")
       assert_true(api.nvim_win_get_cursor(0)[1] == 5, "]v went to line " .. api.nvim_win_get_cursor(0)[1])

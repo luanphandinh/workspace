@@ -1,7 +1,8 @@
 -- Review notes on an agent's changes: note lines in any file (the file side of a diff too), then
 -- send them all to the agent as one message. The note shows under its lines and moves with edits.
 --   <leader>vc  note the current line, or the selected lines, in a box over them
---   <leader>vd  delete the note at the cursor
+--   <leader>ve  edit the note at the cursor, in the same box: all of its lines
+--   <leader>vd  delete the note at the cursor: all of its lines
 --   <leader>vl  pick a note (Telescope: place, then text)
 --   ]v / [v     next / previous note, across files
 --   <leader>vs  paste every note into the agent's prompt (Enter is yours), then clear them
@@ -57,13 +58,15 @@ end
 
 -- The note is typed in a box over the noted lines (under them when there is no room above). It
 -- grows with the note, up to M.box_rows, and wraps long lines. Enter keeps the note, Shift+Enter
--- (or Ctrl+J) starts a new line of it, <C-c> or <Esc> in normal mode drops it.
+-- (or Ctrl+J) starts a new line of it. Only <C-c>, or q in normal mode, drops it: any other way
+-- out of the box (<Esc> in normal mode, :q, another window) keeps what was typed.
 M.box_rows = 10
 
-local function note_box(first, last, done)
+local function note_box(first, last, done, text)
   local win = api.nvim_get_current_win()
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
+  if text then api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, "\n", { plain = true })) end
   -- Rows in the window. The box's border takes 2 more; its text lines up with the file's.
   local win_top, info = vim.fn.win_screenpos(win)[1], vim.fn.getwininfo(win)[1]
   local function offset(line)
@@ -101,7 +104,9 @@ local function note_box(first, last, done)
   end
   -- After every change, typed or pasted: its events wait until no keys are queued.
   api.nvim_buf_attach(buf, false, { on_lines = function() vim.schedule(fit) end })
+  fit()
   local finished = false
+  local function typed() return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") end
   local function finish(text)
     if finished then return end
     finished = true
@@ -110,15 +115,28 @@ local function note_box(first, last, done)
     if api.nvim_win_is_valid(win) then api.nvim_set_current_win(win) end
     done(text)
   end
-  local function keep() finish(table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n")) end
+  local function keep() finish(typed()) end
   local function drop() finish(nil) end
   vim.keymap.set({ "i", "n" }, "<CR>", keep, { buffer = buf })
   vim.keymap.set("i", "<S-CR>", "<C-j>", { buffer = buf })
+  vim.keymap.set("n", "<Esc>", keep, { buffer = buf })
   vim.keymap.set({ "i", "n" }, "<C-c>", drop, { buffer = buf })
-  vim.keymap.set("n", "<Esc>", drop, { buffer = buf })
   vim.keymap.set("n", "q", drop, { buffer = buf })
-  api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = function() vim.schedule(drop) end })
-  vim.cmd.startinsert()
+  -- Left another way: the note is kept on its file, and the focus stays where it went. The text
+  -- is read now, before a closed box wipes it.
+  api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = function()
+    local text = typed()
+    vim.schedule(function()
+      if finished then return end
+      finished = true
+      if api.nvim_win_is_valid(box) then api.nvim_win_close(box, true) end
+      if api.nvim_win_is_valid(win) then api.nvim_win_call(win, function() done(text) end) end
+    end)
+  end })
+  -- Typing goes on at the end of a note being edited.
+  local last_line = api.nvim_buf_line_count(buf)
+  api.nvim_win_set_cursor(box, { last_line, #api.nvim_buf_get_lines(buf, last_line - 1, last_line, false)[1] })
+  vim.cmd.startinsert({ bang = true })
 end
 
 local function prompt(first, last)
@@ -152,18 +170,42 @@ function M.list()
   return ordered
 end
 
-function M.delete_at_cursor()
+-- The note over the cursor's line, whichever of its lines that is.
+local function note_at_cursor()
   local buf, line = api.nvim_get_current_buf(), api.nvim_win_get_cursor(0)[1]
   for index, note in ipairs(notes) do
     local first, last = range(note)
-    if note.buf == buf and line >= first and line <= last then
-      pcall(api.nvim_buf_del_extmark, buf, ns, note.id)
-      table.remove(notes, index)
-      return true
-    end
+    if note.buf == buf and line >= first and line <= last then return note, index end
   end
   vim.notify("No review note on this line", vim.log.levels.INFO)
-  return false
+end
+
+local function delete(note, index)
+  pcall(api.nvim_buf_del_extmark, note.buf, ns, note.id)
+  table.remove(notes, index)
+end
+
+function M.delete_at_cursor()
+  local note, index = note_at_cursor()
+  if not note then return false end
+  delete(note, index)
+  return true
+end
+
+-- Saved with no text left, the note is deleted; dropped (<C-c>, q), it stays as it was.
+function M.edit_at_cursor()
+  local note = note_at_cursor()
+  if not note then return end
+  local first, last = range(note)
+  note_box(first, last, function(text)
+    local index
+    for i, other in ipairs(notes) do if other == note then index = i end end
+    if not text or not index then return end
+    if vim.trim(text) == "" then return delete(note, index) end
+    note.text = vim.trim(text)
+    range(note)
+    draw(note)
+  end, note.text)
 end
 
 function M.clear()
@@ -282,6 +324,7 @@ function M.setup()
   local set = vim.keymap.set
   set("n", "<leader>vc", M.note_line, { desc = "Note this line" })
   set("x", "<leader>vc", M.note_selection, { desc = "Note these lines" })
+  set("n", "<leader>ve", M.edit_at_cursor, { desc = "Edit the note here" })
   set("n", "<leader>vd", M.delete_at_cursor, { desc = "Delete the note here" })
   set("n", "<leader>vl", M.pick, { desc = "Pick a note" })
   set("n", "]v", function() M.jump(1) end, { desc = "Next review note" })
