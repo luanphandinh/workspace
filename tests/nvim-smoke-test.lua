@@ -5,14 +5,10 @@ vim.env.LUANPHAN_AGENT_BACKEND = "tmux"
 vim.env.LUANPHAN_AGENT_HC_SESSION = "smoke-unused-" .. vim.uv.os_getpid()
 
 -- Saved sessions, the workspace order, logs and hc's own files go to a state folder of this run, for
--- this Neovim and every program it starts: the default one is the user's. hc keeps its socket there
--- and allows only a short path, so the folder is not under the long temp folder.
-local state_home = assert(vim.uv.fs_realpath(assert(vim.uv.fs_mkdtemp("/tmp/smoke-XXXXXX"))))
-vim.env.XDG_STATE_HOME = state_home
--- Added while leaving, so it runs last: netrw writes its history there on VimLeave.
-vim.api.nvim_create_autocmd("VimLeavePre", { callback = function()
-  vim.api.nvim_create_autocmd("VimLeave", { callback = function() vim.fn.delete(state_home, "rf") end })
-end })
+-- this Neovim and every program it starts: the default one is the user's. It is in the runner's
+-- folder, which the runner deletes, also when a test Neovim is killed. hc keeps its socket there
+-- and allows only a short path.
+vim.env.XDG_STATE_HOME = vim.uv.fs_realpath(assert(vim.uv.fs_mkdtemp((vim.env.SMOKE_TMP or "/tmp") .. "/state-XXXXXX")))
 
 -- Headless Neovim smoke tests. Test bodies live in tests/nvim/<area>.lua.
 -- Run one test or a group of tests with ONLY="<part of the test name>".

@@ -3,7 +3,13 @@ local uv = vim.uv or vim.loop
 
 local terminal_io = require("luanphan.view_container.terminal")
 
-local agent_socket_dir = assert(uv.fs_mkdtemp("/tmp/nvim-agent-tmux-XXXXXX"))
+-- A new folder with a short path, for sockets: their path length is limited. The runner deletes it
+-- when the test does not.
+local function short_temp(name)
+  return assert(uv.fs_mkdtemp((vim.env.SMOKE_TMP or "/tmp") .. "/" .. name .. "-XXXXXX"))
+end
+
+local agent_socket_dir = short_temp("nvim-agent-tmux")
 vim.env.LUANPHAN_AGENT_TMUX_SOCKET = agent_socket_dir .. "/main"
 -- Any tmux call without its own socket (the floating terminal, `-L <name>` servers) would reach the
 -- user's real servers, adopt their first session and kill its panes. Point tmux's default socket
@@ -462,6 +468,7 @@ return {
   cleanup_agent_servers = cleanup_agent_servers,
   load_agent_plugins = load_agent_plugins,
   temp_root = temp_root,
+  short_temp = short_temp,
   project_scope_fixture_id = project_scope_fixture_id,
   agent_cli_commands = agent_cli_commands,
   fail = fail,

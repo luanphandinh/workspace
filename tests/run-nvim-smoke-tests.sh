@@ -6,9 +6,30 @@ jobs=${JOBS:-4}
 # A shard still running after this many seconds is stopped: a hung test then fails the run and is
 # named, instead of the run going on until CI cancels it without any test output.
 limit=${SMOKE_TIMEOUT:-600}
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-pids=
+# Everything the tests make is in here: their temp and state folders and their sockets. The path is
+# short because a socket's path length is limited.
+tmp=$(mktemp -d /tmp/smoke-XXXXXX)
+pids= watchdog=
+
+# Runs however the tests end. A test Neovim that was killed or interrupted cleans up nothing itself.
+cleanup() {
+	trap '' INT TERM
+	for pid in $watchdog $pids; do kill -KILL "$pid" 2>/dev/null; done
+	find "$tmp" -type s ! -name 'nvim.*' ! -name '*.sock' 2>/dev/null | while read -r socket; do
+		tmux -S "$socket" kill-server 2>/dev/null
+	done
+	hc=$(command -v herdr-core || echo "$HOME/.local/bin/herdr-core")
+	for session in "$tmp"/state-*/herdr-core/*/; do
+		[ -d "$session" ] && [ -x "$hc" ] || continue
+		XDG_STATE_HOME=${session%/herdr-core/*} HC_SESSION=$(basename "$session") "$hc" server stop >/dev/null 2>&1
+	done
+	# A program that is still ending can write a file while its folder is deleted.
+	tries=0
+	until rm -rf "$tmp" 2>/dev/null || [ "$tries" -ge 25 ]; do sleep 0.2; tries=$((tries + 1)); done
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
 i=1
 while [ "$i" -le "$jobs" ]; do
 	# Its own cache folder too: Neovims sharing one compile Lua into the same cache files at once and
@@ -16,7 +37,7 @@ while [ "$i" -le "$jobs" ]; do
 	# -i NONE: no ShaDa, or every test Neovim writes its marks and history into the user's own file.
 	# NVIM_GLOBAL_SETTINGS_FILE: the config reads (and may rewrite) the settings file as it loads,
 	# in this Neovim and every child one, before a test can point it at its own temp file.
-	XDG_CACHE_HOME="$tmp/cache-$i" NVIM_RECENT_PATHS_FILE="$tmp/recent-paths-$i.json" GOWORK=off \
+	TMPDIR="$tmp" SMOKE_TMP="$tmp" XDG_CACHE_HOME="$tmp/cache-$i" NVIM_RECENT_PATHS_FILE="$tmp/recent-paths-$i.json" GOWORK=off \
 		NVIM_GLOBAL_SETTINGS_FILE="$tmp/settings-$i.toml" \
 		LUANPHAN_AGENT_BACKEND=tmux SHARD="$i/$jobs" SMOKE_PROGRESS="$tmp/progress-$i" \
 		nvim --headless -i NONE "+luafile tests/nvim-smoke-test.lua" +qa >"$tmp/out-$i" 2>&1 &
@@ -44,6 +65,7 @@ for pid in $pids; do
 	i=$((i + 1))
 done
 kill "$watchdog" 2>/dev/null
+pids= watchdog=
 # Repeat the failures last, so the end of a long log names them.
 if [ "$status" -ne 0 ]; then
 	printf '\nFailed:\n'

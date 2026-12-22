@@ -614,6 +614,18 @@ def cmd_add(args: list[str]) -> int:
     return 0
 
 
+def run_plugins(commands: list[str], home: Path) -> bool:
+    """Runs every command, then reports the ones that failed. True when none did."""
+    failed = []
+    for command in commands:
+        code = run_plugin(command, home)
+        if code != 0:
+            failed.append((command, code))
+    for command, code in failed:
+        print(f"skills-hub: failed ({code}): {command}", file=sys.stderr)
+    return not failed
+
+
 def cmd_pull() -> int:
     home = hub_home()
     path = cache_file(home)
@@ -622,16 +634,9 @@ def cmd_pull() -> int:
         print(f"skills-hub: no commands in {path}")
         return 0
 
-    failed = []
-    for command in commands:
-        code = run_plugin(command, home)
-        if code != 0:
-            failed.append((command, code))
-
+    succeeded = run_plugins(commands, home)
     write_commands(path, commands)
-    if failed:
-        for command, code in failed:
-            print(f"skills-hub: failed ({code}): {command}", file=sys.stderr)
+    if not succeeded:
         return 1
 
     print(f"skills-hub: pulled {len(commands)} command(s)")
@@ -661,15 +666,7 @@ def cmd_replay(args: list[str]) -> int:
         print("skills-hub: no command selected")
         return 0
 
-    failed = []
-    for command in selected:
-        code = run_plugin(command, home)
-        if code != 0:
-            failed.append((command, code))
-
-    if failed:
-        for command, code in failed:
-            print(f"skills-hub: failed ({code}): {command}", file=sys.stderr)
+    if not run_plugins(selected, home):
         return 1
 
     print(f"skills-hub: replayed {len(selected)} command(s)")

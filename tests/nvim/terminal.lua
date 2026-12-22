@@ -16,7 +16,7 @@ local worktree_test_api = H.worktree_test_api
 
 local function test_tmux_floating_terminal()
   if vim.fn.executable("tmux") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-XXXXXX")
+  local root = H.short_temp("nvim-tmux")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", {
     "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'",
@@ -746,7 +746,7 @@ end
 
 local function test_tmux_resize_rebuilds_inline_output()
   if vim.fn.executable("tmux") == 0 or vim.fn.executable("python3") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-resize-XXXXXX")
+  local root = H.short_temp("nvim-tmux-resize")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
   -- An inline TUI that repaints its bottom rows with relative cursor moves.
@@ -841,7 +841,7 @@ end
 
 local function test_tmux_paint_keeps_split_escape_sequence()
   if vim.fn.executable("tmux") == 0 or vim.fn.executable("python3") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-split-XXXXXX")
+  local root = H.short_temp("nvim-tmux-split")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
   -- The pause lets a resize repaint run while tmux still waits for the end of the color sequence.
@@ -880,7 +880,7 @@ end
 
 local function test_tmux_split_window_keeps_cursor()
   if vim.fn.executable("tmux") == 0 or vim.fn.executable("python3") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-splitwin-XXXXXX")
+  local root = H.short_temp("nvim-tmux-splitwin")
   local script = root .. "/test.lua"
   -- An inline prompt that parks the cursor between two full-width rules and redraws relative to it.
   write(root .. "/prompt.py", {
@@ -949,7 +949,7 @@ end
 
 local function test_tmux_repaint_recovers_under_output()
   if vim.fn.executable("tmux") == 0 or vim.fn.executable("python3") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-steady-XXXXXX")
+  local root = H.short_temp("nvim-tmux-steady")
   local script = root .. "/test.lua"
   write(root .. "/steady.py", {
     "import sys, time",
@@ -1194,7 +1194,7 @@ end
 
 local function test_terminal_record_dump()
   if vim.fn.executable("tmux") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-record-XXXXXX")
+  local root = H.short_temp("nvim-tmux-record")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
   write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 4" })
@@ -1252,7 +1252,7 @@ end
 
 local function test_terminal_record_traces_grid_change()
   if vim.fn.executable("tmux") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-tmux-trace-XXXXXX")
+  local root = H.short_temp("nvim-tmux-trace")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
   write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 4" })
@@ -1303,7 +1303,7 @@ end
 
 local function test_agent_tab_switch_keeps_terminal_grid()
   if vim.fn.executable("tmux") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-agent-switch-XXXXXX")
+  local root = H.short_temp("nvim-agent-switch")
   local script = root .. "/test.lua"
   write(root .. "/settings.toml", {
     "[agent_float]", 'display_style = "tabs"', 'window_bar_style = "vertical"',
@@ -1355,7 +1355,7 @@ end
 local function test_terminal_record_limits()
   local recorder = require("luanphan.view_container.tmux.recorder")
   local original = vim.g.luanphan_global_settings_path
-  local root = uv.fs_mkdtemp("/tmp/nvim-record-limit-XXXXXX")
+  local root = H.short_temp("nvim-record-limit")
   local ok, err = pcall(function()
     vim.g.luanphan_global_settings_path = root .. "/settings.toml"
     write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 1" })
@@ -1408,7 +1408,7 @@ end
 
 local function test_claude_title_reports_status()
   if vim.fn.executable("tmux") == 0 or vim.fn.executable("python3") == 0 then return end
-  local root = uv.fs_mkdtemp("/tmp/nvim-claude-title-XXXXXX")
+  local root = H.short_temp("nvim-claude-title")
   local script = root .. "/test.lua"
   -- Claude prefixes its terminal title with a spinner while working and "✳" when it rests.
   write(root .. "/titles.py", {
@@ -1445,7 +1445,7 @@ end
 local function test_agent_icon_colors()
   if vim.fn.executable("tmux") == 0 then return end
   for _, style in ipairs({ "vertical", "horizontal" }) do
-    local root = uv.fs_mkdtemp("/tmp/nvim-agent-icons-XXXXXX")
+    local root = H.short_temp("nvim-agent-icons")
     local script = root .. "/test.lua"
     write(root .. "/settings.toml", { "[agent_float]", 'display_style = "tile"', 'window_bar_style = "' .. style .. '"' })
     write(script, vim.list_extend({

@@ -1,10 +1,8 @@
 #!/bin/sh
 set -eu
 
-die() {
-	printf 'error: %s\n' "$1" >&2
-	exit 1
-}
+modes="from to"
+tool=jq
 
 usage() {
 	case "$mode" in
@@ -27,59 +25,7 @@ EOF
 	esac
 }
 
-read_clipboard() {
-	if command -v pbpaste >/dev/null 2>&1; then
-		pbpaste
-		return
-	fi
-	if command -v wl-paste >/dev/null 2>&1; then
-		wl-paste --no-newline
-		return
-	fi
-	if command -v xclip >/dev/null 2>&1; then
-		xclip -selection clipboard -o
-		return
-	fi
-	if command -v xsel >/dev/null 2>&1; then
-		xsel --clipboard --output
-		return
-	fi
-	if command -v powershell.exe >/dev/null 2>&1; then
-		powershell.exe -NoProfile -Command 'Get-Clipboard -Raw'
-		return
-	fi
-	die "no supported clipboard command found"
-}
-
-[ "$#" -ge 1 ] || die "missing transform mode"
-mode="$1"
-shift
-
-case "$mode" in
-	from|to) ;;
-	*) die "unknown transform mode: $mode" ;;
-esac
-
-case "${1:-}" in
-	-h|--help)
-		usage
-		exit 0
-		;;
-	--)
-		shift
-		;;
-esac
-
-[ "$#" -le 1 ] || die "expected one quoted value"
-command -v jq >/dev/null 2>&1 || die "jq is required"
-
-tmp=$(mktemp "${TMPDIR:-/tmp}/json-transform.XXXXXX")
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
-if [ "$#" -eq 1 ]; then
-	printf '%s' "$1" > "$tmp"
-else
-	read_clipboard > "$tmp"
-fi
+. "$(dirname "$0")/.transform-common"
 
 case "$mode" in
 	from)
@@ -96,7 +42,7 @@ def parse_json($text):
   else
     $outer.value
   end
-' < "$tmp"
+' < "$input"
 		;;
 	to)
 		jq -Rs '
@@ -113,6 +59,6 @@ def parse_json($text):
   else
     $raw
   end
-' < "$tmp"
+' < "$input"
 		;;
 esac

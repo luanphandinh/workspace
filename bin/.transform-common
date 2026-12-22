@@ -1,0 +1,52 @@
+# Sourced by .base64-transform and .json-transform, which set $modes and $tool and define usage().
+# Takes the caller's arguments: sets $mode, and $input, a file with the value or the clipboard's text.
+die() {
+	printf 'error: %s\n' "$1" >&2
+	exit 1
+}
+
+read_clipboard() {
+	if command -v pbpaste >/dev/null 2>&1; then
+		pbpaste
+	elif command -v wl-paste >/dev/null 2>&1; then
+		wl-paste --no-newline
+	elif command -v xclip >/dev/null 2>&1; then
+		xclip -selection clipboard -o
+	elif command -v xsel >/dev/null 2>&1; then
+		xsel --clipboard --output
+	elif command -v powershell.exe >/dev/null 2>&1; then
+		powershell.exe -NoProfile -Command 'Get-Clipboard -Raw'
+	else
+		die "no supported clipboard command found"
+	fi
+}
+
+[ "$#" -ge 1 ] || die "missing transform mode"
+mode=$1
+shift
+case " $modes " in
+	*" $mode "*) ;;
+	*) die "unknown transform mode: $mode" ;;
+esac
+
+case "${1:-}" in
+	-h|--help)
+		usage
+		exit 0
+		;;
+	--)
+		shift
+		;;
+esac
+
+[ "$#" -le 1 ] || die "expected one quoted value"
+command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/transform.XXXXXX")
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+input=$work/input
+if [ "$#" -eq 1 ]; then
+	printf '%s' "$1" > "$input"
+else
+	read_clipboard > "$input"
+fi

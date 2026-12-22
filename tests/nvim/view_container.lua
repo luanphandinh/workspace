@@ -551,7 +551,7 @@ local function test_agent_view_container(repo)
     assert_true(repo_row > 0, "sidebar fixture missing repository workspace")
     focus_sidebar_row(repo_row + 1)
     invoke_map("<C-S-j>")
-    require("luanphan.agents.window_bar").bar:refresh(true)
+    require("luanphan.agents.main").window_bar().bar:refresh(true)
     local swapped = vim.deepcopy(original_rows)
     swapped[repo_row + 1], swapped[repo_row + 2] = swapped[repo_row + 2], swapped[repo_row + 1]
     assert_true(vim.deep_equal(read_sidebar(), swapped), "session order did not survive sidebar refresh")
@@ -789,7 +789,7 @@ local function test_agent_view_container(repo)
     local moved, move_error = pcall(invoke_map, "<C-l>")
     assert_true(moved, tostring(move_error))
     assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "focus did not move to the visible agent tile")
-    local bar = require("luanphan.agents.window_bar").bar
+    local bar = require("luanphan.agents.main").window_bar().bar
     local sidebar_buf = vim.api.nvim_win_get_buf(bar.win)
     local function sidebar_lines() return vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false) end
     local incremental = sidebar_lines()
@@ -1090,7 +1090,7 @@ assert(vim.fn.bufwinid(away) == -1 and vim.fn.bufwinid(away_peer) == -1,
 choose_workspace(away_peer)
 assert(vim.fn.bufwinid(home) == -1 and vim.fn.bufwinid(home_peer) == -1,
   'agent window picker left tiles on the return switch')
-local window_bar = require('luanphan.agents.window_bar')
+local window_bar = require('luanphan.agents.main').window_bar()
 assert(window_bar.select_session({ kind = 'codex', bufnr = home, path = vim.b[home].luanphan_view_cwd }, { view_mode = true }),
   'sidebar could not select an individual agent session')
 

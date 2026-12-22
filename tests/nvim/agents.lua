@@ -3016,7 +3016,7 @@ end
 -- home, and forwards a socket by linking it.
 local function test_remote_window()
   local root = temp_root .. "/remote-window"
-  local remote_home = uv.fs_realpath(uv.fs_mkdtemp("/tmp/rw-XXXXXX"))
+  local remote_home = uv.fs_realpath(H.short_temp("rw"))
   vim.fn.mkdir(root .. "/bin", "p")
   write(root .. "/bin/fake-ssh", {
     "#!/bin/sh",
