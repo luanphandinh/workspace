@@ -1326,7 +1326,6 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
     if vim.v.shell_error ~= 0 and backend == "herdr" then
       vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
-      vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
     end
     assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
   end
@@ -1508,7 +1507,6 @@ local function test_agent_sidebar_restore(repo, agent, backend)
       "assert(vim.wait(5000, function() return #require('luanphan.agents.main').sessions.list() == 0 end), 'an agent that exited is still saved')",
     })
     vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
-    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
     return
   end
   if agent == "cursor" then
@@ -1614,7 +1612,6 @@ local function test_terminal_repeat_at_edge(repo, backend)
   local ok = vim.v.shell_error == 0
   if backend == "herdr" then
     vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
-    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
   else
     vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
   end
@@ -1682,7 +1679,6 @@ local function test_refused_quit_all_keeps_agent(repo, backend)
   local ok = vim.v.shell_error == 0
   if backend == "herdr" then
     vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
-    vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
   else
     vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
   end
@@ -1780,7 +1776,6 @@ local function test_running_command_status_after_reopen(repo)
     })
   end
   vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
-  vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
   assert_true(ok, output)
 end
 
@@ -1841,7 +1836,6 @@ local function test_agent_workspaces_resume(repo, agent, backend)
   local function stop_backend()
     if backend == "herdr" then
       vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
-      vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
     else
       vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
     end
@@ -2407,7 +2401,6 @@ local function test_herdr_agents_panel(repo)
     return
   end
   local root = temp_root .. "/herdr-panel"
-  -- hc keeps its socket under its state folder, whose path length is limited.
   local session = "smk" .. uv.os_getpid()
   local script = root .. "/session.lua"
   local setup = {
@@ -2415,7 +2408,6 @@ local function test_herdr_agents_panel(repo)
     "vim.g.luanphan_global_settings_path = " .. string.format("%q", root .. "/settings.toml"),
     "vim.o.shell = '/bin/sh'",
     "vim.o.columns, vim.o.lines = 120, 40",
-    "vim.env.XDG_STATE_HOME = nil",
     "vim.env.FROM_NVIM = 'nvim-env'",
     "vim.cmd.cd(" .. string.format("%q", root) .. ")",
     "local herdr = require('luanphan.agents.main')",
@@ -2431,8 +2423,7 @@ local function test_herdr_agents_panel(repo)
   }
   local function child(body)
     write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
-    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc)
-      .. " XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state") .. "; "
+    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; "
     local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
     return vim.v.shell_error == 0, table.concat(output, "\n")
   end
@@ -3015,8 +3006,7 @@ assert(not list.stdout:find('"' .. address .. '"', 1, true), "hc terminal still 
 assert(not app_layout():find('"terminal":"' .. address .. '"', 1, true), "stopped terminal still in the app layout")
 ]=])
   end
-  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session, XDG_STATE_HOME = vim.env.XDG_STATE_HOME } }):wait()
-  vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. session, "rf")
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
   assert_true(ok, output)
   assert_true(adopted_ok, adopted)
 end

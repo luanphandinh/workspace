@@ -17,27 +17,6 @@ function M.config_path()
     or (vim.fn.stdpath("data") .. "/search-rules.conf")
 end
 
-function M.legacy_config_path()
-  return vim.g.luanphan_search_deprioritize_path
-    or (vim.fn.stdpath("data") .. "/search-deprioritize")
-end
-
-local function pattern_lines(path)
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if not ok then
-    return nil, lines
-  end
-
-  local patterns = {}
-  for _, line in ipairs(lines) do
-    local pattern = vim.trim(line)
-    if pattern ~= "" and not vim.startswith(pattern, "#") then
-      patterns[#patterns + 1] = pattern
-    end
-  end
-  return patterns
-end
-
 local function config_lines(deprioritize)
   local lines = { "[deprioritize]" }
   vim.list_extend(lines, deprioritize)
@@ -45,29 +24,14 @@ local function config_lines(deprioritize)
   return lines
 end
 
-function M.ensure_config(path, legacy_path)
-  local default_path = path == nil
+function M.ensure_config(path)
   path = path or M.config_path()
   if vim.fn.filereadable(path) == 1 then
     return path
   end
 
-  if legacy_path == nil and default_path then
-    legacy_path = M.legacy_config_path()
-  end
-
-  local deprioritize = default_deprioritize
-  if legacy_path and vim.fn.filereadable(legacy_path) == 1 then
-    local migrated, err = pattern_lines(legacy_path)
-    if migrated then
-      deprioritize = migrated
-    else
-      vim.notify("Could not migrate search settings: " .. tostring(err), vim.log.levels.WARN)
-    end
-  end
-
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local ok, err = pcall(vim.fn.writefile, config_lines(deprioritize), path)
+  local ok, err = pcall(vim.fn.writefile, config_lines(default_deprioritize), path)
   if not ok then
     vim.notify("Could not create search settings file: " .. tostring(err), vim.log.levels.WARN)
   end
@@ -81,8 +45,8 @@ local function compile_pattern(pattern)
   }
 end
 
-function M.read_rules(path, legacy_path)
-  path = M.ensure_config(path, legacy_path)
+function M.read_rules(path)
+  path = M.ensure_config(path)
   local ok, lines = pcall(vim.fn.readfile, path)
   if not ok then
     vim.notify("Could not read search settings file: " .. tostring(lines), vim.log.levels.WARN)

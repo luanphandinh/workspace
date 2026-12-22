@@ -270,14 +270,6 @@ local function test_search_rules()
   assert_true(defaults.deprioritize[3].glob == "*_gen.go", "generated Go is not the third deprioritized group")
   assert_true(#defaults.ignore == 0, "search settings should start without custom ignores")
 
-  local legacy_path = temp_root .. "/search-rules/legacy"
-  local migrated_path = temp_root .. "/search-rules/migrated.conf"
-  write(legacy_path, { "*.txt", "", "# ignored comment", "*_test.go" })
-  local migrated = priority.read_rules(migrated_path, legacy_path)
-  assert_true(#migrated.deprioritize == 2, "legacy search priority patterns were not migrated")
-  assert_true(migrated.deprioritize[1].glob == "*.txt", "migration changed the first priority pattern")
-  assert_true(#migrated.ignore == 0, "migration should create an empty ignore section")
-
   write(path, {
     "[deprioritize]",
     "*.md",

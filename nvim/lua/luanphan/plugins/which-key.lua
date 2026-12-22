@@ -20,7 +20,7 @@ return {
         { "<leader>e", desc = "Focus file tree", icon = { icon = "󰙅 ", color = "green" } },
         { "<leader>f", group = "Files" },
         { "<leader>g", group = "Git" },
-        { "<leader>h", group = "Flow", icon = { icon = "󰛢 ", color = "azure" } },
+        { "<leader>h", group = "Flow / git hunks", icon = { icon = "󰛢 ", color = "azure" } },
         { "<leader>k", group = "Editor" },
         { "<leader>r", group = "Run", icon = { icon = " ", color = "green" } },
         { "<leader>s", group = "Settings", icon = { icon = " ", color = "yellow" } },
