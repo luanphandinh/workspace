@@ -4,22 +4,6 @@
 
 local M = {}
 
---- True if this buffer is a normal editable file buffer we may close.
-local function is_closable_file_buffer(bufnr)
-  if not vim.api.nvim_buf_is_valid(bufnr) then
-    return false
-  end
-  local bo = vim.bo[bufnr]
-  -- Only "normal" buffers (actual file / [No Name] editing), not terminal/help/qf/nofile.
-  if bo.buftype ~= "" then
-    return false
-  end
-  if not bo.buflisted then
-    return false
-  end
-  return true
-end
-
 ---@param opts? { force?: boolean } force=true discards unsaved changes in closed buffers (like :bd!).
 function M.close_other_file_buffers(opts)
   opts = opts or {}
@@ -30,7 +14,8 @@ function M.close_other_file_buffers(opts)
   local to_close = {}
 
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if buf ~= cur and is_closable_file_buffer(buf) then
+    -- Only listed files, not terminal/help/quickfix buffers.
+    if buf ~= cur and vim.bo[buf].buftype == "" and vim.bo[buf].buflisted then
       to_close[#to_close + 1] = buf
     end
   end

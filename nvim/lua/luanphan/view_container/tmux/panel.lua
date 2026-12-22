@@ -22,7 +22,6 @@ function M.create(opts)
   local shown = false
   local creating, focus_on_render, selection, closing_pane
   local focus_sidebar
-  local layout_path, layout_stat, layout_options
 
   local refresh, render, open
   local events = api.nvim_create_augroup("LuanphanTmuxTerminal", { clear = true })
@@ -32,15 +31,7 @@ function M.create(opts)
   end
 
   local function geometry()
-    local path = settings.config_path()
-    local stat = vim.uv.fs_stat(path)
-    if not layout_options or layout_path ~= path or not stat or not layout_stat
-      or stat.ino ~= layout_stat.ino or stat.size ~= layout_stat.size
-      or stat.mtime.sec ~= layout_stat.mtime.sec or stat.mtime.nsec ~= layout_stat.mtime.nsec then
-      layout_options = settings.read(path)[opts.settings]
-      layout_path, layout_stat = path, vim.uv.fs_stat(path)
-    end
-    return views.layout(layout_options)
+    return views.layout(settings.read()[opts.settings])
   end
 
   local function run(args, after, failed)

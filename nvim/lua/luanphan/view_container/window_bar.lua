@@ -13,13 +13,9 @@ local bars = vim.luanphan_window_bars or setmetatable({}, { __mode = "k" })
 vim.luanphan_window_bars = bars
 local order_save_delay = 300
 
-local geometry = require("luanphan.view_container.geometry")
-
 local function valid(win)
   return win and api.nvim_win_is_valid(win)
 end
-
-M.divide, M.float_geometry = geometry.divide, geometry.float_geometry
 
 function Bar:visible()
   return valid(self.win) and not api.nvim_win_get_config(self.win).hide

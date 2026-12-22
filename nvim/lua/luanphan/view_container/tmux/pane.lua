@@ -9,6 +9,7 @@ local screen = require("luanphan.view_container.tmux.screen")
 local view = require("luanphan.view_container.tmux.view")
 local recorder = require("luanphan.view_container.tmux.recorder")
 local terminal_repeat = require("luanphan.view_container.terminal_repeat")
+local terminal_size = require("luanphan.view_container.backend_panes").terminal_size
 -- Agent buffers can outlive a config reload.
 local panes_by_buffer = vim.luanphan_tmux_panes_by_buffer or setmetatable({}, { __mode = "v" })
 vim.luanphan_tmux_panes_by_buffer = panes_by_buffer
@@ -20,25 +21,14 @@ local cursor_format = "#{cursor_x}\t#{cursor_y}\t#{alternate_on}\t#{cursor_flag}
   .. "\t#{scroll_region_upper}\t#{scroll_region_lower}"
 local saved_cursor_field = 17
 
-M.is_visible, M.live_topline, M.save_view, M.hide_view, M.apply_view =
-  view.is_visible, view.live_topline, view.save_view, view.hide_view, view.apply_view
+M.is_visible, M.save_view = view.is_visible, view.save_view
 
 function M.for_buffer(buf)
   return panes_by_buffer[buf]
 end
 
--- Neovim sizes a terminal to the smallest window showing it. A new width rewraps lines,
--- and a new height moves lines between the screen and scrollback differently from tmux.
-local function terminal_size(buf)
-  local width, height
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    local info = vim.fn.getwininfo(win)[1]
-    width = math.min(width or math.huge, info.width - info.textoff)
-    height = math.min(height or math.huge, info.height)
-  end
-  return width, height
-end
-
+-- A new width rewraps lines, and a new height moves lines between the screen and scrollback
+-- differently from tmux.
 local function mark_resized(pane, width, height)
   if pane.width and width ~= pane.width then
     pane.rebuild = true
@@ -101,13 +91,12 @@ function M.input(pane, data)
   return true
 end
 
-function M.open(pane, on_input)
+function M.open(pane)
   pane.term = api.nvim_open_term(pane.bufnr, {
     force_crlf = false,
     on_input = function(_, _, _, data)
       -- tmux owns focus reporting for its panes.
       if pane.receiving or data == "\27[I" or data == "\27[O" then return end
-      if on_input then on_input(data) end
       M.input(pane, data)
     end,
   })

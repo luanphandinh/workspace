@@ -355,7 +355,6 @@ return {
       "hrsh7th/cmp-nvim-lsp",     -- LSP source
       "hrsh7th/cmp-buffer",       -- buffer words
       "hrsh7th/cmp-path",         -- filesystem paths
-      "hrsh7th/cmp-cmdline",      -- command-line completion
       "L3MON4D3/LuaSnip",         -- snippets engine
       "saadparwaiz1/cmp_luasnip", -- LuaSnip completion source
     },

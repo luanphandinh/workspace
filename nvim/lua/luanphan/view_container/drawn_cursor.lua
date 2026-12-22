@@ -17,7 +17,9 @@ local reverse = "\27[7m"
 local position_request = "\27[6n"
 
 -- The last value a mode has in a chunk of output (true: set, false: reset), nil when untouched.
-local function last_switch(chunk, mode)
+-- A plain search from the left: a pattern with a leading `.*` takes time that grows with the
+-- square of the chunk, which froze Neovim for seconds on a whole screen with history.
+function M.last_switch(chunk, mode)
   local value
   local from = chunk:find(mode, 1, true)
   while from do
@@ -131,7 +133,7 @@ function M.write(self, term, chunk, enabled)
       if chunk == "" then return end
     end
   end
-  local shown, alternate = last_switch(chunk, "\27[?25"), last_switch(chunk, "\27[?1049")
+  local shown, alternate = M.last_switch(chunk, "\27[?25"), M.last_switch(chunk, "\27[?1049")
   if shown ~= nil then self.hidden = not shown end
   if alternate ~= nil then self.alternate = alternate end
   local watching = enabled and self.hidden and not self.alternate

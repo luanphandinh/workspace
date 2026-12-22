@@ -32,36 +32,11 @@ local function dependency_window()
 end
 
 local function editor_file()
-  local function from_window(win)
-    if not win or not vim.api.nvim_win_is_valid(win) then
-      return nil
-    end
-    local buf = vim.api.nvim_win_get_buf(win)
-    if vim.bo[buf].buftype ~= "" then
-      return nil
-    end
-    local file = normalize(vim.api.nvim_buf_get_name(buf))
-    if not file or vim.fn.filereadable(file) ~= 1 then
-      return nil
-    end
-    return file, win, buf
-  end
-
-  local current = vim.api.nvim_get_current_win()
-  local file, win, buf = from_window(current)
-  if file then
-    return file, win, buf
-  end
-
-  local previous = vim.fn.win_getid(vim.fn.winnr("#"))
-  file, win, buf = from_window(previous)
-  if file then
-    return file, win, buf
-  end
-
-  for _, candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    file, win, buf = from_window(candidate)
-    if file then
+  local windows = { vim.api.nvim_get_current_win(), vim.fn.win_getid(vim.fn.winnr("#")) }
+  for _, win in ipairs(vim.list_extend(windows, vim.api.nvim_tabpage_list_wins(0))) do
+    local buf = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win)
+    local file = buf and vim.bo[buf].buftype == "" and normalize(vim.api.nvim_buf_get_name(buf))
+    if file and vim.fn.filereadable(file) == 1 then
       return file, win, buf
     end
   end

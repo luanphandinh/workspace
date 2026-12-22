@@ -5,7 +5,6 @@ local probe_interval_ms = 2000
 local probe_timeout_ms = 2000
 local probe_timer = nil
 local cancel_probe = nil
-local probe_in_flight = false
 local setup_complete = false
 local status_text = ""
 local probe_window_size = math.floor(60000 / probe_interval_ms)
@@ -132,7 +131,7 @@ local function close_handle(handle)
 end
 
 local function probe_latency()
-  if probe_in_flight then
+  if cancel_probe then
     return
   end
 
@@ -146,7 +145,6 @@ local function probe_latency()
     reset_probe_samples(port, token)
   end
 
-  probe_in_flight = true
   local started = uv.hrtime()
   local response = ""
   local socket = uv.new_tcp()
@@ -158,7 +156,6 @@ local function probe_latency()
       return
     end
     completed = true
-    probe_in_flight = false
     cancel_probe = nil
     pcall(socket.read_stop, socket)
     close_handle(socket)
@@ -252,7 +249,6 @@ function M.setup_url_opener()
       call v:lua.workspace_remote_tunnel_open(a:url)
     endfunction
   ]])
-  return "WorkspaceRemoteTunnelOpen"
 end
 
 function M.clipboard_reference(output)
@@ -267,8 +263,7 @@ function M.clipboard_reference(output)
   return reference, kind, path
 end
 
-function M.paste_clipboard_item(opts)
-  opts = opts or {}
+function M.paste_clipboard_item()
   local bufnr = current_codex_terminal()
   if not bufnr then
     return false
@@ -276,24 +271,14 @@ function M.paste_clipboard_item(opts)
 
   local command = helper()
   if vim.fn.executable(command) ~= 1 then
-    if opts.fallback then
-      opts.fallback()
-    else
-      vim.notify("tunnel is not installed", vim.log.levels.ERROR)
-    end
+    vim.notify("tunnel is not installed", vim.log.levels.ERROR)
     return true
   end
 
-  if not opts.quiet then
-    vim.notify("Reading from the client clipboard...")
-  end
+  vim.notify("Reading from the client clipboard...")
   vim.system({ command, "paste" }, { text = true }, function(result)
     vim.schedule(function()
       if result.code ~= 0 then
-        if opts.fallback then
-          opts.fallback()
-          return
-        end
         local message = vim.trim(result.stderr or "")
         log("Error", "clipboard request failed with exit status " .. result.code)
         vim.notify(message ~= "" and message or "Could not paste the clipboard item", vim.log.levels.ERROR)
@@ -314,9 +299,7 @@ function M.paste_clipboard_item(opts)
         return
       end
       log("Success", "saved clipboard " .. kind .. " to " .. path)
-      if not opts.quiet then
-        vim.notify("Clipboard item copied to the Codex prompt")
-      end
+      vim.notify("Clipboard item copied to the Codex prompt")
     end)
   end)
   return true

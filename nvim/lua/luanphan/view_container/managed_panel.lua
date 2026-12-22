@@ -39,7 +39,7 @@ function M.create(owner, opts)
   end
   define_icon_highlights()
   vim.api.nvim_create_autocmd("ColorScheme", { callback = define_icon_highlights })
-  local sessions = opts.sessions or require("luanphan.view_container.session_store").create({
+  local sessions = require("luanphan.view_container.session_store").create({
     valid_id = require("luanphan.view_container.uuid").is_valid, directory = opts.session_dir,
   })
   local panel, apis, restored = { sessions = sessions }, {}, {}

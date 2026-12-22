@@ -2,13 +2,14 @@ local api, uv = vim.api, vim.uv
 local pty = require("luanphan.view_container.tmux.pane")
 local client = require("luanphan.view_container.tmux.client")
 local connection = require("luanphan.view_container.tmux.connection")
+local backend_panes = require("luanphan.view_container.backend_panes")
 
 local M = {}
 
 function M.create(opts)
   local server = client.new(opts.server)
   -- `state_key` keeps the live state on `vim` so attached panes survive a config reload.
-  local state = (opts.state_key and vim[opts.state_key]) or opts.state or { groups = {}, buffers = {} }
+  local state = (opts.state_key and vim[opts.state_key]) or { groups = {}, buffers = {} }
   if opts.state_key then vim[opts.state_key] = state end
   local backend = { state = state }
   local metadata = opts.metadata
@@ -289,32 +290,7 @@ function M.create(opts)
     return pane ~= nil and pane.group.panes[pane.id] == pane
   end
 
-  function backend.panes(kind, cwd)
-    local index = state.pane_index
-    if not index then
-      index = { all = {}, by_cwd = {} }
-      for _, pane in pairs(state.buffers) do index.all[#index.all + 1] = pane end
-      table.sort(index.all, function(a, b) return a.bufnr < b.bufnr end)
-      for _, pane in ipairs(index.all) do
-        local path = pane.data.cwd
-        local group = index.by_cwd[path] or {}
-        index.by_cwd[path] = group
-        group[#group + 1] = pane
-      end
-      state.pane_index = index
-    end
-    local candidates = index.all
-    if cwd then candidates = index.by_cwd[cwd] or {} end
-    local panes = {}
-    for _, pane in ipairs(candidates) do
-      local buf = pane.bufnr
-      if (not kind or pane.data.kind == kind) and api.nvim_buf_is_valid(buf)
-        and api.nvim_get_option_value("buftype", { buf = buf }) == "terminal" then
-        panes[#panes + 1] = pane
-      end
-    end
-    return panes
-  end
+  function backend.panes(kind, cwd) return backend_panes.list(state, kind, cwd) end
 
   function backend.on_exit(buf, callback)
     local pane = state.buffers[buf]

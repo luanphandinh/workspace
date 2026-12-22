@@ -12,61 +12,25 @@ local function prepend_nix_parser_runtime()
   end
 end
 
-local function window_folds_configured(buf)
+-- Folds are set once per window and buffer, so a fold method picked by hand is kept.
+local function configure_folds(buf, use_treesitter)
   local configured = vim.w.luanphan_treesitter_folds_configured
-  return type(configured) == "table" and configured[buf] == true
-end
-
-local function mark_window_folds_configured(buf)
-  local configured = vim.w.luanphan_treesitter_folds_configured
-  if type(configured) ~= "table" then
-    configured = {}
+  if type(configured) ~= "table" then configured = {} end
+  if vim.api.nvim_get_current_buf() ~= buf or vim.wo.diff or configured[buf] == true then
+    return
   end
   configured[buf] = true
   vim.w.luanphan_treesitter_folds_configured = configured
-end
 
-local function should_configure_window_folds(buf)
-  return vim.api.nvim_get_current_buf() == buf and not vim.wo.diff and not window_folds_configured(buf)
-end
-
-local function set_manual_folds(buf)
-  vim.api.nvim_buf_call(buf, function()
-    vim.opt_local.foldmethod = "manual"
-    vim.opt_local.foldexpr = ""
-  end)
-end
-
-local function configure_manual_folds(buf)
-  if not should_configure_window_folds(buf) then
-    return
-  end
-
-  set_manual_folds(buf)
-  mark_window_folds_configured(buf)
-end
-
-local function set_treesitter_folds(buf)
-  if vim.api.nvim_buf_line_count(buf) > fold_manual_line_threshold then
-    set_manual_folds(buf)
-    return
-  end
-
-  vim.api.nvim_buf_call(buf, function()
+  if use_treesitter and vim.api.nvim_buf_line_count(buf) <= fold_manual_line_threshold then
     vim.opt_local.foldmethod = "expr"
     vim.opt_local.foldexpr = "v:lua.vim.treesitter.foldexpr()"
     vim.opt_local.foldtext = ""
     vim.opt_local.foldlevel = 99
-  end)
-end
-
-local function configure_treesitter_folds(buf)
-  if not should_configure_window_folds(buf) then
-    return
+  else
+    vim.opt_local.foldmethod = "manual"
+    vim.opt_local.foldexpr = ""
   end
-
-  set_treesitter_folds(buf)
-  mark_window_folds_configured(buf)
 end
 
 local function start_native_treesitter(ev)
@@ -77,22 +41,9 @@ local function start_native_treesitter(ev)
 
   local lang = vim.treesitter.language.get_lang(ft) or ft
 
-  if lang == "" then
-    configure_manual_folds(ev.buf)
-    return
-  end
-
-  if vim.treesitter.highlighter.active[ev.buf] ~= nil then
-    configure_treesitter_folds(ev.buf)
-    return
-  end
-
-  if not pcall(vim.treesitter.start, ev.buf, lang) then
-    configure_manual_folds(ev.buf)
-    return
-  end
-
-  configure_treesitter_folds(ev.buf)
+  local highlighted = lang ~= ""
+    and (vim.treesitter.highlighter.active[ev.buf] ~= nil or pcall(vim.treesitter.start, ev.buf, lang))
+  configure_folds(ev.buf, highlighted)
 end
 
 local function setup()
@@ -113,12 +64,8 @@ local function setup()
   vim.api.nvim_create_autocmd("BufReadPost", {
     group = vim.api.nvim_create_augroup("luanphan_native_treesitter_large_buffers", { clear = true }),
     callback = function(ev)
-      if not should_configure_window_folds(ev.buf) then
-        return
-      end
       if vim.api.nvim_buf_line_count(ev.buf) > fold_manual_line_threshold then
-        set_manual_folds(ev.buf)
-        mark_window_folds_configured(ev.buf)
+        configure_folds(ev.buf, false)
       end
     end,
   })

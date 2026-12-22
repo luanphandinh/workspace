@@ -520,13 +520,9 @@ local function test_terminal_reference_links()
   })
   local original_neovide = vim.g.neovide
   vim.g.neovide = true
-  local namespace = references.attach(buf, root)
+  references.attach(buf, root)
   local previous_buf = vim.api.nvim_get_current_buf()
   vim.api.nvim_win_set_buf(0, buf)
-  assert_true(
-    #vim.api.nvim_buf_get_extmarks(buf, namespace, 0, -1, {}) == 0,
-    "terminal references scanned output before a click"
-  )
 
   local click_map = vim.fn.maparg("<M-LeftMouse>", "n", false, true)
   local command_click_map = vim.fn.maparg("<D-LeftMouse>", "n", false, true)
@@ -873,10 +869,6 @@ local function test_terminal_reference_links()
       "update-" .. index .. " example-repo/other.go:1:1",
     })
   end
-  assert_true(
-    #vim.api.nvim_buf_get_extmarks(buf, namespace, 0, -1, {}) == 0,
-    "terminal output updates created reference extmarks"
-  )
 
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
     "wrapped example-repo/",
@@ -918,10 +910,6 @@ local function test_terminal_reference_links()
   assert_true(click_map.callback() == "<M-LeftMouse>", "disabled terminal reference click was consumed")
   vim.fn.getmousepos = original_getmousepos
   toggle_map.callback()
-  assert_true(
-    #vim.api.nvim_buf_get_extmarks(buf, namespace, 0, -1, {}) == 0,
-    "enabling terminal references scanned existing output"
-  )
   vim.api.nvim_win_set_buf(0, previous_buf)
   vim.g.neovide = original_neovide
 

@@ -1,0 +1,35 @@
+-- What the pane backends (tmux and herdr-core) share about their panes.
+local M = {}
+
+-- Neovim sizes a terminal to the smallest window showing it; nil when no window does.
+function M.terminal_size(buf)
+  local width, height
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    local info = vim.fn.getwininfo(win)[1]
+    width = math.min(width or math.huge, info.width - info.textoff)
+    height = math.min(height or math.huge, info.height)
+  end
+  return width, height
+end
+
+-- The live panes in state.buffers, oldest buffer first; of one kind or folder when given.
+-- The backend clears state.pane_index when a pane comes, goes or moves to another folder.
+function M.list(state, kind, cwd)
+  local index = state.pane_index
+  if not index then
+    index = { all = vim.tbl_values(state.buffers), by_cwd = {} }
+    table.sort(index.all, function(a, b) return a.bufnr < b.bufnr end)
+    for _, pane in ipairs(index.all) do
+      local group = index.by_cwd[pane.data.cwd] or {}
+      index.by_cwd[pane.data.cwd] = group
+      group[#group + 1] = pane
+    end
+    state.pane_index = index
+  end
+  return vim.tbl_filter(function(pane)
+    return (not kind or pane.data.kind == kind) and vim.api.nvim_buf_is_valid(pane.bufnr)
+      and vim.bo[pane.bufnr].buftype == "terminal"
+  end, cwd and (index.by_cwd[cwd] or {}) or index.all)
+end
+
+return M

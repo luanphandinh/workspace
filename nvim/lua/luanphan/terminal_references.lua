@@ -1,6 +1,5 @@
 local M = {}
 
-local namespace = vim.api.nvim_create_namespace("LuanphanTerminalReferences")
 local max_wrapped_lines = 32
 local path_pattern = "[@~%w%._%-%+/]+"
 local position_pattern = "^(:[Ll]?(%d+):?(%d*))"
@@ -61,69 +60,33 @@ local function is_web_url(value)
   return type(value) == "string" and (value:match("^http://") or value:match("^https://"))
 end
 
-local trailing_url_punctuation = {
-  ["."] = true,
-  [","] = true,
-  [";"] = true,
-  [":"] = true,
-  ["!"] = true,
-  ["]"] = true,
-  ["}"] = true,
-}
-
+-- Punctuation after a URL is not part of it, nor is a `)` that nothing in it opened.
 local function trim_url(value)
-  local last = #value
-  while last > 0 do
-    local character = value:sub(last, last)
-    if trailing_url_punctuation[character] then
-      last = last - 1
-    elseif character == ")" then
-      local candidate = value:sub(1, last)
-      local _, opening_count = candidate:gsub("%(", "")
-      local _, closing_count = candidate:gsub("%)", "")
-      if closing_count > opening_count then
-        last = last - 1
-      else
-        break
-      end
-    else
-      break
-    end
+  while true do
+    local last = value:sub(-1)
+    local unopened = last == ")" and select(2, value:gsub("%)", "")) > select(2, value:gsub("%(", ""))
+    if not unopened and not last:find("[.,;:!%]}]") then return value end
+    value = value:sub(1, -2)
   end
-  return value:sub(1, last)
 end
 
 local function urls_in_line(text)
   local result = {}
   local offset = 1
-  while offset <= #text do
-    local http_first, http_last = text:find("http://[^%s%z<>\"']+", offset)
-    local https_first, https_last = text:find("https://[^%s%z<>\"']+", offset)
-    local first, last = http_first, http_last
-    if https_first and (not first or https_first < first) then
-      first, last = https_first, https_last
-    end
-    if not first then
-      break
-    end
-
-    local scan_end = last
-    local raw_url = text:sub(first, scan_end)
+  while true do
+    local first, last = text:find("https?://[^%s%z<>\"']+", offset)
+    if not first then return result end
+    local raw_url = text:sub(first, last)
     local url = trim_url(raw_url)
-    last = first + #url - 1
-
-    if last >= first then
-      result[#result + 1] = {
-        first_col = first - 1,
-        last_col = last,
-        raw_last_col = scan_end,
-        raw_url = raw_url,
-        url = url,
-      }
-    end
-    offset = scan_end + 1
+    result[#result + 1] = {
+      first_col = first - 1,
+      last_col = first + #url - 1,
+      raw_last_col = last,
+      raw_url = raw_url,
+      url = url,
+    }
+    offset = last + 1
   end
-  return result
 end
 
 local function leading_url_fragment(text)
@@ -288,7 +251,7 @@ local function target_at(bufnr, row, column, text_width)
   end
 
   local function line_at(index)
-    if index < 0 or index >= line_count then
+    if index < 0 then
       return nil
     end
     return vim.api.nvim_buf_get_lines(bufnr, index, index + 1, false)[1]
@@ -298,15 +261,6 @@ local function target_at(bufnr, row, column, text_width)
     return reference
       and column >= reference.first_col
       and column < reference.last_col
-  end
-
-  local function target(reference)
-    return {
-      path = reference.path,
-      choices = reference.choices,
-      line = reference.line,
-      column = reference.column,
-    }
   end
 
   local current = line_at(row) or ""
@@ -321,7 +275,7 @@ local function target_at(bufnr, row, column, text_width)
   end
   for _, reference in ipairs(references_in_line(cwd, current)) do
     if contains(reference) then
-      return target(reference)
+      return reference
     end
   end
 
@@ -467,28 +421,19 @@ end
 
 function M.attach(bufnr, cwd)
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
-    return nil
+    return
   end
   vim.b[bufnr].luanphan_terminal_reference_cwd = vim.fs.normalize(cwd)
   if not mapped then
     set_click_keymaps()
     mapped = true
   end
-  return namespace
-end
-
-function M.set_enabled(value, silent)
-  local enabled = value == true
-  vim.g.luanphan_terminal_reference_links_enabled = enabled
-
-  if not silent then
-    vim.notify("Terminal reference links " .. (enabled and "enabled" or "disabled"))
-  end
-  return enabled
 end
 
 function M.toggle()
-  return M.set_enabled(not enabled())
+  local on = not enabled()
+  vim.g.luanphan_terminal_reference_links_enabled = on
+  vim.notify("Terminal reference links " .. (on and "enabled" or "disabled"))
 end
 
 function M.open_url(url)

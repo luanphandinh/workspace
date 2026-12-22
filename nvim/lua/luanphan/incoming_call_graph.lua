@@ -212,14 +212,8 @@ local function create_view(source_win, encoding)
     vim.api.nvim_buf_clear_namespace(self.buf, graph_highlight_ns, 0, -1)
     for line, highlights in pairs(line_highlights or {}) do
       for _, highlight in ipairs(highlights) do
-        vim.api.nvim_buf_add_highlight(
-          self.buf,
-          graph_highlight_ns,
-          highlight.group,
-          line - 1,
-          highlight.start_col,
-          highlight.end_col
-        )
+        vim.hl.range(self.buf, graph_highlight_ns, highlight.group,
+          { line - 1, highlight.start_col }, { line - 1, highlight.end_col })
       end
     end
     self.line_targets = line_targets or {}
@@ -398,40 +392,18 @@ local function render(view, root_key, nodes, failed_requests)
     lines[#lines + 1] = rendered_prefix .. label
     line_targets[#lines] = targets_for(key, children)
     local highlights = {}
-    if rendered_prefix ~= "" then
-      highlights[#highlights + 1] = {
-        group = "IncomingCallGraphConnector",
-        start_col = 0,
-        end_col = #rendered_prefix,
-      }
+    local function highlight(group, start_col, end_col)
+      highlights[#highlights + 1] = { group = group, start_col = start_col, end_col = end_col }
     end
-    highlights[#highlights + 1] = {
-      group = marker == "" and "Special" or "Function",
-      start_col = #rendered_prefix,
-      end_col = #rendered_prefix + #name,
-    }
+    local label_col = #rendered_prefix
+    if label_col > 0 then highlight("IncomingCallGraphConnector", 0, label_col) end
+    highlight(marker == "" and "Special" or "Function", label_col, label_col + #name)
     local location_colon = base_label:find(":%d+$")
     if location_colon then
-      highlights[#highlights + 1] = {
-        group = "IncomingCallGraphPath",
-        start_col = #rendered_prefix + #name + 2,
-        end_col = #rendered_prefix + location_colon - 1,
-      }
-      highlights[#highlights + 1] = {
-        group = "Number",
-        start_col = #rendered_prefix + location_colon,
-        end_col = #rendered_prefix + #base_label,
-      }
+      highlight("IncomingCallGraphPath", label_col + #name + 2, label_col + location_colon - 1)
+      highlight("Number", label_col + location_colon, label_col + #base_label)
     end
-    local rendered_line = lines[#lines]
-    local cycle_start, cycle_end = rendered_line:find("%[cycle%]")
-    if cycle_start then
-      highlights[#highlights + 1] = {
-        group = "DiagnosticWarn",
-        start_col = cycle_start - 1,
-        end_col = cycle_end,
-      }
-    end
+    if is_cycle then highlight("DiagnosticWarn", #lines[#lines] - #"[cycle]", #lines[#lines]) end
     line_highlights[#lines] = highlights
     local has_children = not is_cycle and #children > 0
     local fold_level = ancestor_folds
@@ -473,7 +445,7 @@ local function render(view, root_key, nodes, failed_requests)
     lines[#lines + 1] = string.format("[%d incoming-call request(s) failed]", failed_requests)
     fold_levels[#lines] = 0
     line_highlights[#lines] = {
-      { group = "DiagnosticWarn", start_col = 0, end_col = -1 },
+      { group = "DiagnosticWarn", start_col = 0, end_col = #lines[#lines] },
     }
   end
   view:set_lines(lines, line_targets, fold_levels, line_highlights)
@@ -493,7 +465,7 @@ local function load_graph(client, bufnr, root, view)
       return
     end
     visited[key] = true
-    nodes[key] = nodes[key] or { item = item, callers = {}, caller_set = {}, caller_ranges = {} }
+    nodes[key] = nodes[key] or { item = item, callers = {}, caller_ranges = {} }
     pending = pending + 1
 
     local accepted = client:request(incoming_method, { item = item }, function(err, result)
@@ -505,10 +477,8 @@ local function load_graph(client, bufnr, root, view)
           local caller = call.from
           if not is_go_test_item(caller) then
             local caller_key = item_key(caller)
-            nodes[caller_key] = nodes[caller_key]
-              or { item = caller, callers = {}, caller_set = {}, caller_ranges = {} }
-            if not nodes[key].caller_set[caller_key] then
-              nodes[key].caller_set[caller_key] = true
+            nodes[caller_key] = nodes[caller_key] or { item = caller, callers = {}, caller_ranges = {} }
+            if not nodes[key].caller_ranges[caller_key] then
               nodes[key].callers[#nodes[key].callers + 1] = caller_key
               nodes[key].caller_ranges[caller_key] = call.fromRanges or {}
             end

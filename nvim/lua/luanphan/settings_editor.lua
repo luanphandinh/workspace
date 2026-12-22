@@ -1,5 +1,7 @@
 local M = {}
 
+-- Edits a file in a centered popup, saved when it closes. opts: title, filetype, width, height.
+-- Returns the function that saves and closes it (false when it could not save).
 function M.open(path, opts)
   opts = opts or {}
   local buf = vim.fn.bufadd(path)
@@ -11,10 +13,9 @@ function M.open(path, opts)
     return
   end
 
-  local width = math.max(40, math.floor(vim.o.columns * 0.5))
-  local height = math.max(8, math.floor(vim.o.lines * 0.4))
-  width = math.min(width, vim.o.columns - 4)
-  height = math.min(height, vim.o.lines - 4)
+  local title = opts.title or "Settings"
+  local width = math.min(opts.width or math.max(40, math.floor(vim.o.columns * 0.5)), vim.o.columns - 4)
+  local height = math.min(opts.height or math.max(8, math.floor(vim.o.lines * 0.4)), vim.o.lines - 4)
 
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
@@ -24,7 +25,7 @@ function M.open(path, opts)
     col = math.max(0, math.floor((vim.o.columns - width) / 2)),
     style = "minimal",
     border = "single",
-    title = " " .. (opts.title or "Settings") .. " ",
+    title = " " .. title .. " ",
     title_pos = "center",
   })
 
@@ -37,17 +38,15 @@ function M.open(path, opts)
 
   local closing = false
   local function save_and_close()
-    if closing then
-      return
-    end
+    if closing then return true end
 
     if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].modified then
       local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
         vim.cmd("silent write")
       end)
       if not ok then
-        vim.notify("Could not save settings: " .. tostring(err), vim.log.levels.ERROR)
-        return
+        vim.notify("Could not save " .. title .. ": " .. tostring(err), vim.log.levels.ERROR)
+        return false
       end
     end
 
@@ -55,6 +54,7 @@ function M.open(path, opts)
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
     end
+    return true
   end
 
   vim.keymap.set("n", "q", save_and_close, { buffer = buf, silent = true })
@@ -62,7 +62,6 @@ function M.open(path, opts)
   vim.api.nvim_create_autocmd("WinLeave", {
     group = vim.api.nvim_create_augroup("LuanphanSettingsEditor", { clear = false }),
     buffer = buf,
-    once = true,
     callback = function()
       vim.schedule(function()
         if not closing and vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() ~= win then
@@ -71,6 +70,7 @@ function M.open(path, opts)
       end)
     end,
   })
+  return save_and_close
 end
 
 return M

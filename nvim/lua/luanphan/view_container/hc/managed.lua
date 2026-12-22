@@ -3,6 +3,7 @@
 -- handles titles, modes, mouse and scrollback itself, as with tmux control mode. Other hc clients
 -- (the herdr app) can attach to the same terminals. Pane metadata lives in an hc label.
 local api, uv = vim.api, vim.uv
+local backend_panes = require("luanphan.view_container.backend_panes")
 local drawn_cursor = require("luanphan.view_container.drawn_cursor")
 local terminal_repeat = require("luanphan.view_container.terminal_repeat")
 
@@ -245,14 +246,8 @@ function M.create(opts)
   -- for a moment during a layout switch, and hc never learns of it. So once the layout settles at
   -- a new size, the pane attaches again at that size and gets a whole screen. A new attach also
   -- takes the size back from another client (the herdr app).
-  -- Neovim sizes a terminal to the smallest window showing it (as tmux/pane.lua measures it).
   local function window_size(pane)
-    local width, height
-    for _, win in ipairs(vim.fn.win_findbuf(pane.bufnr)) do
-      local info = vim.fn.getwininfo(win)[1]
-      width = math.min(width or math.huge, info.width - info.textoff)
-      height = math.min(height or math.huge, info.height)
-    end
+    local width, height = backend_panes.terminal_size(pane.bufnr)
     if width and width >= 2 and height >= 2 then return width, height end
   end
 
@@ -267,28 +262,13 @@ function M.create(opts)
     vim.schedule(function() detached(pane) end)
   end
 
-  -- Whether a chunk of output ends on the alternate screen, or nil when it does not switch.
-  -- A plain search from the left: a pattern with a leading `.*` takes time that grows with the
-  -- square of the chunk, which froze Neovim for seconds on a whole screen with history.
-  local alt_switch = "\27[?1049"
-  local function ends_on_alt_screen(chunk)
-    local alt
-    local from = chunk:find(alt_switch, 1, true)
-    while from do
-      local mode = chunk:sub(from + #alt_switch, from + #alt_switch)
-      if mode == "h" then alt = true elseif mode == "l" then alt = false end
-      from = chunk:find(alt_switch, from + #alt_switch, true)
-    end
-    return alt
-  end
-
   -- Feeds attach output to the terminal. A program that paints its own cursor gets the
   -- terminal's real one put on it (see drawn_cursor.lua).
   local function show_output(pane, job, chunk)
     chunk = terminal_repeat.expand(chunk)
     drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
     require("luanphan.terminal_references").record_links(pane.bufnr, chunk)
-    local alt = ends_on_alt_screen(chunk)
+    local alt = drawn_cursor.last_switch(chunk, "\27[?1049")
     if alt ~= nil then
       -- The attach's first screen is whole; a later return to the main screen after an
       -- attach during a full-screen program shows Neovim's stale copy, so attach again.
@@ -381,7 +361,6 @@ function M.create(opts)
       attach_ended(pane, nil)
     end
   end
-  backend.refresh = refresh
 
   local function settle_then_refresh(pane)
     if pane.settle then vim.fn.timer_stop(pane.settle) end
@@ -700,7 +679,6 @@ function M.create(opts)
         if state.buffers[buf] ~= record then return true end
         if new_last < last and first > 0 and not record.dirty and record.painted == record.job then
           record.dirty = true
-          record.rewraps = (record.rewraps or 0) + 1
           vim.schedule(function() check_size(record) end)
         end
       end,
@@ -809,28 +787,7 @@ function M.create(opts)
     return pane ~= nil and pane.job ~= nil
   end
 
-  function backend.panes(kind, cwd)
-    local index = state.pane_index
-    if not index then
-      index = { all = {}, by_cwd = {} }
-      for _, pane in pairs(state.buffers) do index.all[#index.all + 1] = pane end
-      table.sort(index.all, function(a, b) return a.bufnr < b.bufnr end)
-      for _, pane in ipairs(index.all) do
-        local group = index.by_cwd[pane.data.cwd] or {}
-        index.by_cwd[pane.data.cwd] = group
-        group[#group + 1] = pane
-      end
-      state.pane_index = index
-    end
-    local panes = {}
-    for _, pane in ipairs(cwd and (index.by_cwd[cwd] or {}) or index.all) do
-      if (not kind or pane.data.kind == kind) and api.nvim_buf_is_valid(pane.bufnr)
-        and vim.bo[pane.bufnr].buftype == "terminal" then
-        panes[#panes + 1] = pane
-      end
-    end
-    return panes
-  end
+  function backend.panes(kind, cwd) return backend_panes.list(state, kind, cwd) end
 
   function backend.on_exit(buf, callback)
     local pane = state.buffers[buf]

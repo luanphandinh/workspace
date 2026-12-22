@@ -124,34 +124,9 @@ function M.pick()
     return
   end
 
-  local pickers = require("telescope.pickers")
-  local finders = require("telescope.finders")
-  local conf = require("telescope.config").values
-  local actions = require("telescope.actions")
-  local action_state = require("telescope.actions.state")
-
-  pickers.new({}, {
-    prompt_title = "Run Action",
-    layout_strategy = "center",
-    layout_config = { width = 0.3, height = 0.25 },
-    finder = finders.new_table({
-      results = configured,
-      entry_maker = function(action)
-        return { value = action, display = action.name, ordinal = action.name }
-      end,
-    }),
-    sorter = conf.generic_sorter({}),
-    attach_mappings = function(prompt_bufnr)
-      actions.select_default:replace(function()
-        local selection = action_state.get_selected_entry()
-        actions.close(prompt_bufnr)
-        if selection then
-          M.run(selection.value)
-        end
-      end)
-      return true
-    end,
-  }):find()
+  local items = vim.tbl_map(function(action) return { label = action.name, action = action } end, configured)
+  require("luanphan.view_container.picker").select("Run Action", items, function(item) M.run(item.action) end,
+    { layout_strategy = "center", layout_config = { width = 0.3, height = 0.25 } })
 end
 
 function M.open_editor()

@@ -40,23 +40,23 @@ end
 
 ---@return string
 local function go_bin()
-  local p = vim.fn.exepath("go")
-  if p ~= "" then
-    return p
-  end
-  if vim.fn.executable("/usr/local/go/bin/go") == 1 then
-    return "/usr/local/go/bin/go"
-  end
-  return "go"
+  local path = vim.fn.exepath("go")
+  if path == "" then path = vim.fn.exepath("/usr/local/go/bin/go") end
+  return path ~= "" and path or "go"
 end
 
----Run the command in a persistent workspace terminal tab.
----@param shell_cmd string full shell command (passed to &shell like |:terminal|)
----@param cwd string directory containing the tested Go package
-local function run_in_test_terminal(shell_cmd, cwd)
-  local line = "$ " .. shell_cmd
-  local full = string.format("printf '%%s\\n\\n' %s && %s", vim.fn.shellescape(line), shell_cmd)
-  require("luanphan.terminal").run_command(full, cwd, "Go test")
+---Run `go test` on the current package in a persistent workspace terminal tab.
+---@param arguments string format of what follows `go test`; its %s is the import path
+local function run_go_tests(arguments)
+  local import_path, package_dir = M.get_current_import_path()
+  if not import_path then
+    vim.notify("Could not resolve import path (is `go list` valid here?)", vim.log.levels.ERROR)
+    return
+  end
+
+  local command = vim.fn.shellescape(go_bin()) .. " test " .. arguments:format(import_path)
+  local full = string.format("printf '%%s\\n\\n' %s && %s", vim.fn.shellescape("$ " .. command), command)
+  require("luanphan.terminal").run_command(full, package_dir, "Go test")
 end
 
 ---Run the Go test / example function name under (or above) the cursor.
@@ -66,49 +66,17 @@ function M.run_go_test_at_cursor()
     vim.notify("No test function found near cursor", vim.log.levels.WARN)
     return
   end
-
-  local import_path, package_dir = M.get_current_import_path()
-  if not import_path then
-    vim.notify("Could not resolve import path (is `go list` valid here?)", vim.log.levels.ERROR)
-    return
-  end
-
-  local cmd = string.format(
-    "%s test -timeout 30s -run ^%s$ %s -count=1 -v",
-    vim.fn.shellescape(go_bin()),
-    test_name,
-    import_path
-  )
-
-  run_in_test_terminal(cmd, package_dir)
-end
-
-local function run_go_tests(timeout, package_suffix)
-  local import_path, package_dir = M.get_current_import_path()
-  if not import_path then
-    vim.notify("Could not resolve import path (is `go list` valid here?)", vim.log.levels.ERROR)
-    return
-  end
-
-  local cmd = string.format(
-    "%s test -timeout %ds %s%s -count=1 -v",
-    vim.fn.shellescape(go_bin()),
-    timeout,
-    import_path,
-    package_suffix
-  )
-
-  run_in_test_terminal(cmd, package_dir)
+  run_go_tests("-timeout 30s -run ^" .. test_name .. "$ %s -count=1 -v")
 end
 
 ---Run all tests in the current package.
 function M.run_go_test_file()
-  run_go_tests(30, "")
+  run_go_tests("-timeout 30s %s -count=1 -v")
 end
 
 ---Run all tests in the current package and its subpackages.
 function M.run_go_test_package()
-  run_go_tests(60, "/...")
+  run_go_tests("-timeout 60s %s/... -count=1 -v")
 end
 
 return M

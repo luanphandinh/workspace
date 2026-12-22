@@ -27,13 +27,6 @@ function M.create(profile)
     terminal_pane.focus_input(win, buf, opts and opts.view_mode)
   end
 
-  local function apply_scrollback(buf)
-    local n = config.scrollback
-    if type(n) == "number" and n >= 1 and n <= 100000 and vim.api.nvim_buf_is_valid(buf) then
-      vim.bo[buf].scrollback = n
-    end
-  end
-
   local function quit_action(buf)
     local cwd = profile.cwd(buf)
     if not cwd then return end
@@ -53,7 +46,6 @@ function M.create(profile)
     if profile.on_register then profile.on_register(buf, launched) end
     if launched and container.opts.snapshot then pane_state.save({ bufnr = buf }, container.opts.snapshot) end
     container:invalidate_sidebar()
-    apply_scrollback(buf)
     terminal_pane.set_reference_cwd(buf, cwd)
     local group = vim.api.nvim_create_augroup(augroup_name .. "_Window_" .. buf, { clear = true })
     vim.api.nvim_create_autocmd("BufWipeout", {
@@ -81,7 +73,7 @@ function M.create(profile)
     pane_order.set(buf, position)
     local ok, err = backend.launch(buf, command, data, width, math.max(1, height - 1), position)
     if not ok then
-      nx("could not launch tmux pane: " .. (err or "attach failed"), vim.log.levels.ERROR)
+      nx("could not launch the terminal: " .. (err or "attach failed"), vim.log.levels.ERROR)
       vim.api.nvim_buf_delete(buf, { force = true })
       return false
     end
@@ -118,7 +110,6 @@ function M.create(profile)
     -- one of several tiles gets another size from it.
     local tiled = fit and container.opts.layout().display_style == "tile" and #container:tabs(container:context()) > 1
     local win = mount_terminal(bufnr, opts, fit, tiled)
-    apply_scrollback(bufnr)
     profile.mark_used(bufnr)
     pcall(show, bufnr, win)
     if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= bufnr then
@@ -188,7 +179,7 @@ function M.create(profile)
       local buf = destination()
       if not terminal_pane.running(buf) then
         if attempt == 3 then return nx("terminal not ready", vim.log.levels.ERROR) end
-        return vim.defer_fn(function() deliver(attempt + 1) end, config.defer_send_ms or 200)
+        return vim.defer_fn(function() deliver(attempt + 1) end, 200)
       end
       if not win_for_buf(buf) then API.focus(buf, opts) end
       if not terminal_pane.send(buf, "\27[200~" .. payload .. "\27[201~") then
@@ -202,14 +193,10 @@ function M.create(profile)
     end
     if terminal_pane.running(destination()) then return deliver(1) end
     target = open_terminal(opts)
-    vim.defer_fn(function() deliver(1) end, config.defer_send_ms or 200)
+    vim.defer_fn(function() deliver(1) end, 200)
   end
 
-  function API.setup(options)
-    for key in pairs(config) do config[key] = nil end
-    for key, value in pairs(vim.tbl_extend("force", vim.deepcopy(profile.defaults), options or {})) do
-      config[key] = value
-    end
+  function API.setup()
     -- Rebind surviving panes after a config reload.
     for _, pane in ipairs(container:panes(nil, profile.name)) do
       register_terminal(pane.bufnr, pane.data.cwd)

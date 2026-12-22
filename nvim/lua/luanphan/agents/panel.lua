@@ -14,23 +14,16 @@ function P.all()
   return vim.list_slice(panels)
 end
 
--- opts: name (overlay name), key, backend (module name), noun, label (key descriptions), suffix
--- (keeps plugin names, augroups and saved-session folders apart; "" for the first panel),
--- extra_keys, restore_at_startup.
+-- opts: name (overlay name), key, backend (module name), noun, label (key descriptions),
+-- extra_keys.
 function P.create(opts)
   local M = {}
-  local suffix = opts.suffix or ""
   local agent_key = opts.key
 
   local providers = {}
   for _, name in ipairs(agent_order) do
-    local provider = name == "terminal" and require("luanphan.view_container.shell")
+    providers[name] = name == "terminal" and require("luanphan.view_container.shell")
       or require("luanphan.agents.plugins." .. name .. "." .. name)
-    -- Own plugin names, so lazy.nvim keeps each panel's specs apart.
-    if suffix ~= "" and provider.plugin then
-      provider = vim.tbl_extend("force", provider, { plugin = provider.plugin .. suffix })
-    end
-    providers[name] = provider
   end
 
   local function is_agent(name)
@@ -42,16 +35,12 @@ function P.create(opts)
     return view_container.toggle_overlay(opts.name)
   end
 
-  local startup_flag = "luanphan_agent" .. suffix:gsub("%-", "_") .. "_startup_restored"
-  if opts.restore_at_startup == false then vim.g[startup_flag] = true end
-  local group = "LuanphanAgent" .. suffix:gsub("%-(%l)", string.upper)
-
   M.panel = require("luanphan.view_container.managed_panel").create(M, {
     backend = require(opts.backend),
     providers = providers, kinds = agent_order, noun = opts.noun, default_title = "Default Agent",
     session_dir = function(kind)
-      if suffix == "" and vim.g["luanphan_" .. kind .. "_sessions_dir"] then return vim.g["luanphan_" .. kind .. "_sessions_dir"] end
-      return vim.fn.stdpath("state") .. "/workspace" .. suffix .. "-" .. kind .. "-sessions"
+      return vim.g["luanphan_" .. kind .. "_sessions_dir"]
+        or vim.fn.stdpath("state") .. "/workspace-" .. kind .. "-sessions"
     end,
     default_kind_file = function()
       return vim.g.luanphan_default_agent_file or (vim.fn.stdpath("data") .. "/default-agent")
@@ -64,7 +53,8 @@ function P.create(opts)
       return require("luanphan.global_settings").read().agent_float.prioritize_agent_task
     end,
     workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
-    group = group .. "Panel", startup_group = group .. "Startup", startup_flag = startup_flag,
+    group = "LuanphanAgentPanel", startup_group = "LuanphanAgentStartup",
+    startup_flag = "luanphan_agent_startup_restored",
     view = {
       layout = function()
         return view_container.layout(require("luanphan.global_settings").read().agent_float,
@@ -73,8 +63,8 @@ function P.create(opts)
       bar = function() return M.window_bar().bar end,
       highlights = "NormalFloat:Normal,EndOfBuffer:,WinBar:Normal,WinBarNC:Normal,"
         .. "TabLineSel:Title,TabLine:LineNr,TabLineFill:Normal",
-      editor = { key = function(cwd) return "agent" .. suffix .. ":" .. cwd end },
-      picker_title = opts.picker_title or "Terminal Agents",
+      editor = { key = function(cwd) return "agent:" .. cwd end },
+      picker_title = "Terminal Agents",
       picker_opts = { layout_strategy = "center", layout_config = { width = 0.3, height = 0.25 } },
       empty_message = "no terminal agents registered",
       cycle_desc = "Next agent session",

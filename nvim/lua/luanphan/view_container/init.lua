@@ -56,9 +56,7 @@ local function front_overlay()
 end
 
 local function uncover(name)
-	for index = #covered, 1, -1 do
-		if covered[index] == name then table.remove(covered, index) end
-	end
+	covered = vim.tbl_filter(function(other) return other ~= name end, covered)
 end
 
 function M.panel_painted(panel)
@@ -115,9 +113,9 @@ function M.back_from_editor()
 	return true
 end
 
-function M.toggle_panel(panel, open)
+function M.toggle_panel(panel)
 	local source = not panel.docked and editor.main_window()
-	if not panel.hide() then return (open or panel.open)() end
+	if not panel.hide() then return panel.open() end
 	if source and vim.api.nvim_win_is_valid(source) then vim.api.nvim_set_current_win(source) end
 end
 
@@ -164,13 +162,6 @@ function M.navigate(win, direction, activate, bar, cycle_tabs)
 	if cycle_tabs and cycle_tabs(direction) then return true end
 	return bar:focus_towards(direction)
 end
-
-function M.replacement_tab(items, buf)
-	for index, item in ipairs(items) do
-		if item.bufnr == buf then return items[index > 1 and index - 1 or index + 1] end
-	end
-end
-
 
 function M.has_room(layout, count)
 	return layout.display_style ~= "tile" or tiles.can_tile(layout.body, count, layout.tile_layout)
@@ -614,10 +605,7 @@ function Container:cycle(context, step)
 	local active = self:active(context, tabs)
 	local index = 1
 	for current, tab in ipairs(tabs) do
-		if active and tab.id == active.id and tab.bufnr == active.bufnr then
-			index = current
-			break
-		end
+		if tab == active then index = current end
 	end
 	local next_tab = tabs[((index - 1 + (step or 1)) % #tabs) + 1]
 	if next_tab.separate_window then
@@ -681,7 +669,10 @@ function Container:remove_tab(bufnr, context, on_close)
 end
 
 function Container:replacement(context, buf)
-	return M.replacement_tab(self:pane_tabs(context, buf), buf)
+	local tabs = self:pane_tabs(context, buf)
+	for index, tab in ipairs(tabs) do
+		if tab.bufnr == buf then return tabs[index > 1 and index - 1 or index + 1] end
+	end
 end
 
 function Container:focus_replacement(tab)
