@@ -13,7 +13,6 @@ from pathlib import Path
 
 INFO_FILE = "info.yml"
 REGISTRY_FILE = "registry.yml"
-LEGACY_WORKSTATIONS_FILE = "workstations.yml"
 WORKSTATION_FILE = "workstation.yml"
 WORKSPACE_FILE = "workspace.yml"
 WS_CONTAINER = "local_workspaces"
@@ -87,59 +86,8 @@ def meta_home() -> Path:
     return Path.home() / ".meta-hub"
 
 
-def legacy_meta_home() -> Path:
-    return Path.home() / ".meta-sync"
-
-
 def info_path() -> Path:
     return meta_home() / INFO_FILE
-
-
-def local_legacy_registry_path() -> Path:
-    return meta_home() / REGISTRY_FILE
-
-
-def legacy_registry_path() -> Path:
-    return legacy_meta_home() / REGISTRY_FILE
-
-
-def parse_registry_file(yml: Path) -> list:
-    entries = []
-    remotes = []
-    current = None
-    section = ""
-    for line in yml.read_text().splitlines():
-        if line.startswith("  - root:"):
-            current = {
-                "root": parse_yml_scalar(line.split(":", 1)[1]),
-                "repo": "",
-                "clone": "",
-            }
-            entries.append(current)
-            section = "entries"
-        elif current is not None and line.startswith("    repo:"):
-            current["repo"] = parse_yml_scalar(line.split(":", 1)[1])
-        elif current is not None and line.startswith("    clone:"):
-            current["clone"] = parse_yml_scalar(line.split(":", 1)[1])
-        elif line.startswith("  - remote:"):
-            current = {
-                "repo": parse_yml_scalar(line.split(":", 1)[1]),
-                "clone": "",
-                "roots": [],
-            }
-            remotes.append(current)
-            section = "remotes"
-        elif section == "remotes" and current is not None and line.startswith("    clone:"):
-            current["clone"] = parse_yml_scalar(line.split(":", 1)[1])
-        elif section == "remotes" and current is not None and line.startswith("      - path:"):
-            current["roots"].append(parse_yml_scalar(line.split(":", 1)[1]))
-    if remotes:
-        out = []
-        for remote in remotes:
-            for root in remote["roots"]:
-                out.append({"root": root, "repo": remote["repo"], "clone": remote["clone"]})
-        return [e for e in out if e.get("root") and e.get("repo") and e.get("clone")]
-    return [e for e in entries if e.get("root") and e.get("repo") and e.get("clone")]
 
 
 def parse_info_file(yml: Path) -> list:
@@ -163,38 +111,9 @@ def parse_info_file(yml: Path) -> list:
     return out
 
 
-def migrate_legacy_registry() -> list:
-    old_yml = legacy_registry_path()
-    if info_path().is_file() or local_legacy_registry_path().is_file() or not old_yml.is_file():
-        return []
-    migrated = []
-    for entry in parse_registry_file(old_yml):
-        clone = clone_path_for_repo(entry["repo"])
-        old_clone = Path(entry["clone"]).expanduser()
-        if old_clone.is_dir() and not clone.exists():
-            clone.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(old_clone, clone)
-        migrated.append({"root": entry["root"], "repo": entry["repo"], "clone": str(clone)})
-    if migrated:
-        write_registry(migrated)
-    return migrated
-
-
 def read_registry() -> list:
     yml = info_path()
-    if yml.is_file():
-        old_yml = local_legacy_registry_path()
-        if old_yml.is_file() or old_yml.is_symlink():
-            old_yml.unlink()
-        return parse_info_file(yml)
-    old_yml = local_legacy_registry_path()
-    if old_yml.is_file():
-        entries = parse_registry_file(old_yml)
-        if entries:
-            write_registry(entries)
-            return parse_info_file(info_path())
-        return migrate_legacy_registry()
-    return migrate_legacy_registry()
+    return parse_info_file(yml) if yml.is_file() else []
 
 
 def write_registry(entries: list) -> None:
@@ -210,9 +129,6 @@ def write_registry(entries: list) -> None:
         lines.append(f"  - path: {quote_yml_scalar(root)}")
         lines.append(f"    clone: {quote_yml_scalar(clone)}")
     info_path().write_text("\n".join(lines) + "\n")
-    old_yml = local_legacy_registry_path()
-    if old_yml.is_file() or old_yml.is_symlink():
-        old_yml.unlink()
 
 
 def repo_basename(repo: str) -> str:
@@ -823,14 +739,6 @@ def merge_write_text(dest: Path, rel_path: Path, text: str) -> dict:
     return metadata_file_record(rel_path, dest, "created")
 
 
-def remove_legacy_workstations_file(clone: Path) -> None:
-    legacy = clone / LEGACY_WORKSTATIONS_FILE
-    if legacy.is_symlink() or legacy.is_file():
-        legacy.unlink()
-    elif legacy.exists():
-        warn(f"{legacy} exists and is not a file, skipping legacy cleanup")
-
-
 def merge_copy_path(src: Path, dest: Path, rel_path: Path) -> list:
     if not src.exists():
         return []
@@ -1056,7 +964,6 @@ def index_entry_path(path: str) -> bool:
         workstations,
     )
     write_indexed_workstations(entry, workstations)
-    remove_legacy_workstations_file(clone)
     extra_records = copy_extra_metadata(clone)
     print_resolved_metadata_records(extra_records)
 
@@ -1132,7 +1039,6 @@ def index_entry(entry: dict) -> bool:
         workspace_count += workspaces
 
     write_indexed_workstations(entry, workstations)
-    remove_legacy_workstations_file(clone)
     extra_records = copy_extra_metadata(clone)
     print_resolved_metadata_records(extra_records)
     changed = commit_metadata_changes(clone)

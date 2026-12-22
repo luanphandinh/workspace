@@ -780,7 +780,6 @@ test_meta_hub() {
 	info_yml="$HOME/.meta-hub/info.yml"
 	clone="$HOME/.meta-hub/metadata"
 	assert_exists "$info_yml"
-	assert_not_exists "$HOME/.meta-hub/registry.yml"
 	assert_exists "$clone/.git"
 	assert_contains "$info_yml" "version: v3"
 	assert_contains "$info_yml" "path: \"$root\""
@@ -814,8 +813,6 @@ test_meta_hub() {
 	assert_contains "$TMP/meta-index-all.out" "=== summary ==="
 	assert_contains "$TMP/meta-index-all.out" "workspace file: station-b/local_workspaces/feature-b/workspace.yml"
 	assert_exists "$clone/registry.yml"
-	assert_not_exists "$clone/workstations.yml"
-	assert_not_exists "$root/workstations.yml"
 	assert_not_exists "$root/station-a/workstation.yml"
 	assert_not_exists "$root/station-b/workstation.yml"
 	assert_contains "$clone/registry.yml" "station-a/workstation.yml"
@@ -845,16 +842,6 @@ test_meta_hub() {
 	assert_contains "$clone/.skills-hub/execute_plugins" "plugin-base"
 	assert_contains "$clone/.cmds-hub/cmd_history" "cmd-base"
 	assert_contains "$HOME/.local/share/tmux/resurrect/last" "base-session"
-
-	cat > "$clone/workstations.yml" <<EOF
-version: v1
-name: "legacy"
-workstations: []
-EOF
-	git -C "$clone" add workstations.yml
-	git -C "$clone" commit -q -m "legacy workstations"
-	meta_hub index -p "$root/station-a" >/dev/null
-	assert_not_exists "$clone/workstations.yml"
 
 	mkdir -p "$root/station-c"
 	init_repo "$root/station-c/repo-c"
@@ -1021,68 +1008,6 @@ EOF
 		printf 'expected meta-hub push to create main or master in empty remote\n' >&2
 		exit 1
 	fi
-
-	rm -rf "$HOME/.meta-hub" "$HOME/.meta-sync"
-	old_root="$TMP/meta-hub-old-root"
-	mkdir -p "$old_root/station-old"
-	old_root=$(cd "$old_root" && pwd -P)
-	init_repo "$old_root/station-old/repo-old"
-	cat > "$old_root/station-old/workstation.yml" <<EOF
-version: v1
-name: "station-old"
-repos:
-EOF
-	old_remote="$TMP/old-metadata.git"
-	old_clone="$HOME/.meta-hub/old-metadata"
-	mkdir -p "$HOME/.meta-hub"
-	git init -q --bare "$old_remote"
-	git clone -q "$old_remote" "$old_clone"
-	git -C "$old_clone" config user.name "Example User"
-	git -C "$old_clone" config user.email "user@example.com"
-	cat > "$HOME/.meta-hub/registry.yml" <<EOF
-version: v2
-remotes:
-  - remote: "$old_remote"
-    clone: "$old_clone"
-    roots:
-      - path: "$old_root"
-EOF
-	meta_hub pull >/dev/null
-	assert_exists "$HOME/.meta-hub/info.yml"
-	assert_not_exists "$HOME/.meta-hub/registry.yml"
-	assert_contains "$HOME/.meta-hub/info.yml" "clone: \"$old_clone\""
-	assert_not_contains "$HOME/.meta-hub/info.yml" "remote:"
-
-	rm -rf "$HOME/.meta-hub" "$HOME/.meta-sync"
-	legacy_root="$TMP/meta-hub-legacy-root"
-	mkdir -p "$legacy_root/station-c"
-	legacy_root=$(cd "$legacy_root" && pwd -P)
-	init_repo "$legacy_root/station-c/repo-c"
-	cat > "$legacy_root/station-c/workstation.yml" <<EOF
-version: v1
-name: "station-c"
-repos:
-EOF
-	legacy_remote="$TMP/legacy-metadata.git"
-	legacy_clone="$HOME/.meta-sync/legacy-metadata"
-	mkdir -p "$HOME/.meta-sync"
-	git init -q --bare "$legacy_remote"
-	git clone -q "$legacy_remote" "$legacy_clone"
-	git -C "$legacy_clone" config user.name "Example User"
-	git -C "$legacy_clone" config user.email "user@example.com"
-	cat > "$HOME/.meta-sync/registry.yml" <<EOF
-version: v1
-entries:
-  - root: "$legacy_root"
-    repo: "$legacy_remote"
-    clone: "$legacy_clone"
-EOF
-	meta_hub pull >/dev/null
-	assert_exists "$HOME/.meta-hub/info.yml"
-	assert_not_exists "$HOME/.meta-hub/registry.yml"
-	assert_exists "$HOME/.meta-hub/legacy-metadata/.git"
-	assert_contains "$HOME/.meta-hub/info.yml" "clone: \"$HOME/.meta-hub/legacy-metadata\""
-	assert_not_contains "$HOME/.meta-hub/info.yml" "remote:"
 
 	pass "meta-hub"
 }
