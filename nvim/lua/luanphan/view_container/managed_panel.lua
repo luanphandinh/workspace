@@ -186,13 +186,14 @@ function M.create(owner, opts)
   local function apply_event(bufnr, kind, event)
     if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= kind then return end
     local status_changed = event.status and pane_status.update(bufnr, event.status)
-    -- A pane that finishes moves its workspace to the top of the window bar and stays marked
-    -- (green) until it is entered. Expected: one that finishes in focus is marked too, and stays
-    -- marked until you leave it and come back; the mark says "something finished", not "unseen".
-    -- Any other status ends the mark.
-    local raise = status_changed and event.status == "done" and opts.prioritize_finished
-      and opts.prioritize_finished()
-    if status_changed then vim.b[bufnr].luanphan_view_finished = raise or nil end
+    -- A pane that starts working or finishes moves its workspace to the top of the window bar,
+    -- so the latest event wins: B starts (B, A), A starts (A, B), B finishes (B, A).
+    -- One that finishes also stays marked (green) until it is entered. Expected: one that
+    -- finishes in focus is marked too, and stays marked until you leave it and come back; the
+    -- mark says "something finished", not "unseen". Any other status ends the mark.
+    local prioritize = status_changed and opts.prioritize_agent_task and opts.prioritize_agent_task()
+    local raise = prioritize and (event.status == "working" or event.status == "done")
+    if status_changed then vim.b[bufnr].luanphan_view_finished = (prioritize and event.status == "done") or nil end
     -- The model a pane runs, for a provider that shows it (`item_icon`).
     local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
     if changed_model then vim.b[bufnr].luanphan_view_model = event.model end
@@ -281,8 +282,13 @@ function M.create(owner, opts)
       callback = function()
         local buf = vim.api.nvim_get_current_buf()
         if not vim.b[buf].luanphan_view_finished then return end
-        vim.b[buf].luanphan_view_finished = nil
-        container.opts.bar():status_changed()
+        -- Opening a workspace's tiles passes through each pane's window before focusing the
+        -- picked one: only a pane still focused afterwards was looked at.
+        vim.schedule(function()
+          if vim.api.nvim_get_current_buf() ~= buf or not vim.b[buf].luanphan_view_finished then return end
+          vim.b[buf].luanphan_view_finished = nil
+          container.opts.bar():status_changed()
+        end)
       end,
     })
     window.track_directory(group, function(cwd)

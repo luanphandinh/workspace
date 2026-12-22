@@ -11,10 +11,12 @@ local DEFAULT_AGENT_FLOAT = {
   sidebar_width_percent = 31,
   terminal_width_percent = 69,
   backend = "herdr",
-  prioritize_finished_task = true,
+  prioritize_agent_task = true,
 }
-local PRIORITIZE_COMMENT = "# An agent that finishes: highlighted until you go back to it, its workspace moved to the top."
-local PRIORITIZE_SETTING = "prioritize_finished_task = true"
+local PRIORITIZE_COMMENT =
+  "# An agent that starts working or finishes moves its workspace to the top; one that finishes is highlighted until you go back to it."
+local PRIORITIZE_SETTING = "prioritize_agent_task = true"
+local OLD_PRIORITIZE_KEY = "prioritize_finished_task"
 local BACKEND_COMMENT = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.'
 local BACKEND_SETTING = 'backend = "' .. DEFAULT_AGENT_FLOAT.backend .. '"'
 local BACKENDS = { [AGENT_FLOAT_SECTION] = { herdr = true, tmux = true }, floating_terminal = { tmux = true, shell = true } }
@@ -45,8 +47,37 @@ local function floating_width_lines(configured)
   return lines
 end
 
+-- The setting's old name: renamed, keeping its value, and its old comment replaced. Dropped
+-- instead when the new name is there too: a Neovim still running the old code adds it back.
+local function migrate_prioritize(lines)
+  local section, has_new, old = nil, false, {}
+  for index, line in ipairs(lines) do
+    local value = vim.trim(line:gsub("#.*$", ""))
+    if value:match("^%[") then
+      section = value
+    elseif section == "[" .. AGENT_FLOAT_SECTION .. "]" then
+      has_new = has_new or value:match("^prioritize_agent_task%s*=") ~= nil
+      if value:match("^" .. OLD_PRIORITIZE_KEY .. "%s*=") then old[#old + 1] = index end
+    end
+  end
+  for n = #old, 1, -1 do
+    local index = old[n]
+    local drop = has_new or n > 1
+    if drop then
+      table.remove(lines, index)
+    else
+      lines[index] = lines[index]:gsub(OLD_PRIORITIZE_KEY, "prioritize_agent_task", 1)
+    end
+    if index > 1 and lines[index - 1]:match("^# An agent that finishes") then
+      if drop then table.remove(lines, index - 1) else lines[index - 1] = PRIORITIZE_COMMENT end
+    end
+  end
+  return #old > 0
+end
+
 function M.config_path()
   return vim.g.luanphan_global_settings_path
+    or (vim.env.NVIM_GLOBAL_SETTINGS_FILE ~= "" and vim.env.NVIM_GLOBAL_SETTINGS_FILE)
     or (vim.fn.stdpath("data") .. "/global-settings.toml")
 end
 
@@ -56,6 +87,7 @@ function M.ensure_config(path)
   local lines = exists and vim.fn.readfile(path) or {
     "[recent_folder]", "max_cache_entry = " .. DEFAULT_MAX_CACHE_ENTRY,
   }
+  local migrated = migrate_prioritize(lines)
   local headings, floating_widths = {}, {}
   local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, has_backend, floating_end
   local has_prioritize
@@ -71,14 +103,14 @@ function M.ensure_config(path)
       has_bar_style = has_bar_style or value:match("^window_bar_style%s*=")
       has_tile_layout = has_tile_layout or value:match("^tile_layout%s*=")
       has_backend = has_backend or value:match("^backend%s*=")
-      has_prioritize = has_prioritize or value:match("^prioritize_finished_task%s*=")
+      has_prioritize = has_prioritize or value:match("^prioritize_agent_task%s*=")
     elseif section == "[floating_terminal]" and value ~= "" then
       floating_end = index
       local key = value:match("^([%w_]+)%s*=")
       if key then floating_widths[key] = true end
     end
   end
-  local changed = not exists
+  local changed = not exists or migrated
   local additions = {}
   if agent_float_line then
     local fields = {}

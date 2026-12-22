@@ -60,8 +60,8 @@ function P.create(opts)
     defaults = selection.defaults,
     extend_api = selection.attach,
     hint_open = agent_key, toggle = M.toggle,
-    prioritize_finished = function()
-      return require("luanphan.global_settings").read().agent_float.prioritize_finished_task
+    prioritize_agent_task = function()
+      return require("luanphan.global_settings").read().agent_float.prioritize_agent_task
     end,
     workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
     group = group .. "Panel", startup_group = group .. "Startup", startup_flag = startup_flag,

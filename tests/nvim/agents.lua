@@ -2445,11 +2445,25 @@ local function test_herdr_agents_panel(repo)
   assert_true(table.concat(vim.fn.readfile(root .. "/new.toml"), "\n"):find('backend = "herdr"', 1, true) ~= nil, "backend line not added")
   write(root .. "/tmux.toml", { "[agent_float]", 'backend = "tmux"' })
   assert_true(settings.read(root .. "/tmux.toml").agent_float.backend == "tmux", "tmux backend setting")
-  assert_true(settings.read(root .. "/new.toml").agent_float.prioritize_finished_task == true, "finished tasks first by default")
-  assert_true(table.concat(vim.fn.readfile(root .. "/tmux.toml"), "\n"):find("prioritize_finished_task = true", 1, true) ~= nil,
-    "the finished-task line was not added")
-  write(root .. "/off.toml", { "[agent_float]", "prioritize_finished_task = false" })
-  assert_true(settings.read(root .. "/off.toml").agent_float.prioritize_finished_task == false, "finished-task setting off")
+  assert_true(settings.read(root .. "/new.toml").agent_float.prioritize_agent_task == true, "agent tasks first by default")
+  assert_true(table.concat(vim.fn.readfile(root .. "/tmux.toml"), "\n"):find("prioritize_agent_task = true", 1, true) ~= nil,
+    "the agent-task line was not added")
+  write(root .. "/off.toml", { "[agent_float]", "prioritize_agent_task = false" })
+  assert_true(settings.read(root .. "/off.toml").agent_float.prioritize_agent_task == false, "agent-task setting off")
+  -- The setting's old name is renamed in place, keeping its value.
+  write(root .. "/old.toml", { "[agent_float]", "# An agent that finishes while you look elsewhere: highlighted.",
+    "prioritize_finished_task = false" })
+  assert_true(settings.read(root .. "/old.toml").agent_float.prioritize_agent_task == false, "old setting's value lost")
+  local old_text = table.concat(vim.fn.readfile(root .. "/old.toml"), "\n")
+  assert_true(not old_text:find("finished", 1, true), "old setting name or comment left: " .. old_text)
+  assert_true(select(2, old_text:gsub("prioritize_agent_task", "")) == 1, "setting not renamed once: " .. old_text)
+  -- A Neovim still on the old code adds the old line back next to the new one: it is dropped.
+  write(root .. "/both.toml", { "[agent_float]", "# An agent that finishes: highlighted.", "prioritize_finished_task = true",
+    "prioritize_agent_task = false" })
+  assert_true(settings.read(root .. "/both.toml").agent_float.prioritize_agent_task == false, "new setting's value lost")
+  local both = table.concat(vim.fn.readfile(root .. "/both.toml"), "\n")
+  assert_true(not both:find("finished", 1, true) and select(2, both:gsub("prioritize_agent_task", "")) == 1,
+    "old line kept: " .. both)
   local ok, output = child([=[
 assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
@@ -2528,10 +2542,31 @@ end
 assert(green(done_buf), "the finished pane's row is not highlighted")
 assert(not green(sibling_buf), "the other pane in the workspace is highlighted too")
 assert(not vim.b[sibling_buf].luanphan_view_finished, "the other pane in the workspace is marked")
+-- Going to the workspace through its other pane keeps the mark: only entering the pane clears it.
+bar:select(bar.rows[bar.rows_by_buffer[sibling_buf]])
+wait("the other pane focused", function() return vim.api.nvim_get_current_buf() == sibling_buf end)
+vim.wait(300)
+assert(vim.b[done_buf].luanphan_view_finished and green(done_buf), "focusing the other pane cleared the mark")
 bar:select(bar.rows[bar.rows_by_buffer[done_buf]])
 wait("the finished pane focused", function() return vim.api.nvim_get_current_buf() == done_buf end)
 wait("the mark cleared once looked at", function() return not vim.b[done_buf].luanphan_view_finished and not green(done_buf) end)
 assert(bar.rows[1].group.id == finished_dir, "the workspace moved back after the mark cleared")
+-- Starting to work moves a workspace to the top too, without the mark; the latest start or
+-- finish wins. B starts (B, A), A starts (A, B), B finishes (B, A).
+local root_dir = vim.fn.getcwd()
+terminal.send(done_buf, "printf '\\033]133;C\\007'; sleep 2; printf '\\033]133;D;0\\007'\r")
+wait("B working", function() return vim.b[done_buf].luanphan_view_status == "working" end)
+assert(bar.rows[1].group.id == finished_dir, "B's workspace left the top")
+terminal.send(buf, "printf '\\033]133;C\\007'; sleep 4; printf '\\033]133;D;0\\007'\r")
+wait("A's workspace on top once working", function()
+  return vim.b[buf].luanphan_view_status == "working" and bar.rows[1].group.id == root_dir
+end)
+assert(not vim.b[buf].luanphan_view_finished and not green(buf), "a working pane is marked")
+wait("B's workspace back on top once finished", function()
+  return vim.b[done_buf].luanphan_view_status == "done" and bar.rows[1].group.id == finished_dir
+end)
+assert(vim.b[buf].luanphan_view_status == "working", "A finished before B")
+wait("A finished", function() return vim.b[buf].luanphan_view_status == "done" end)
 for _, pane in ipairs({ sibling_buf, done_buf }) do
   vim.system({ hc, "kill", vim.b[pane].luanphan_hc_terminal }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
   vim.system({ hc, "rm", vim.b[pane].luanphan_hc_terminal }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()

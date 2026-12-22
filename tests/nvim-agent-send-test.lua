@@ -3,6 +3,8 @@ vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/nvim")
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp, "p")
+-- The panel reads (and may rewrite) the settings file: never the user's own.
+vim.g.luanphan_global_settings_path = temp .. "/global-settings.toml"
 local old_cwd = vim.fn.getcwd()
 vim.fn.chdir(temp)
 local received = temp .. "/received"
