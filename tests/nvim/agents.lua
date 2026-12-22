@@ -2496,7 +2496,7 @@ vim.wait(700)
 assert(vim.b[buf].luanphan_view_status == "done", "the command's result was lost: " .. tostring(vim.b[buf].luanphan_view_status))
 -- A pane that finishes while another window has focus: only its row turns green and its
 -- workspace moves to the top of the bar. Focus stays where it was; looking at the pane clears it.
-assert(not vim.b[buf].luanphan_view_finished, "a pane that finished in focus was marked")
+assert(vim.b[buf].luanphan_view_finished, "a pane that finished in focus was not marked")
 local bar = herdr.window_bar().bar
 local finished_dir = vim.fn.getcwd() .. "/finished-ws"
 vim.fn.mkdir(finished_dir, "p")
@@ -2540,6 +2540,43 @@ wait("the finished workspace's panes gone", function()
   return not vim.api.nvim_buf_is_valid(done_buf) or not terminal.running(done_buf)
 end)
 vim.api.nvim_set_current_win(vim.fn.win_findbuf(buf)[1] or vim.api.nvim_get_current_win())
+-- The same for an agent whose status hc reports, while focus is in another pane's tile.
+local agent_dir = vim.fn.getcwd() .. "/agent-ws"
+vim.fn.mkdir(agent_dir, "p")
+local agent_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
+local function hc_pane(address)
+  for _, candidate in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[candidate].luanphan_hc_terminal == address then return candidate end
+  end
+end
+local reporter = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", agent_dir,
+  "--", "/bin/sh", "-c", "printf '\\033]7501;app=codex:state=working\\007'; read line; printf '\\033]7501;app=codex:state=done\\007'; sleep 30" },
+  { text = true, env = agent_env }):wait().stdout)
+wait("the reporting agent as a pane", function() return hc_pane(reporter.address) ~= nil end)
+local agent_buf = hc_pane(reporter.address)
+wait("the reporting agent working", function() return vim.b[agent_buf].luanphan_view_status == "working" end)
+herdr.toggle()
+if not vim.fn.win_findbuf(buf)[1] then herdr.toggle() end
+wait("the first pane's tile", function() return vim.fn.win_findbuf(buf)[1] ~= nil end)
+vim.api.nvim_set_current_win(vim.fn.win_findbuf(buf)[1])
+terminal.send(agent_buf, "\r")
+wait("the reporting agent marked finished", function() return vim.b[agent_buf].luanphan_view_finished == true end)
+assert(vim.api.nvim_get_current_buf() == buf, "finishing moved the focus")
+wait("the reporting agent's workspace on top", function() return bar.rows[1] and bar.rows[1].group.id == agent_dir end)
+assert(green(agent_buf), "the reporting agent's row is not highlighted")
+-- A pane that finishes in focus is marked and moved to the top too; the mark stays until focus
+-- leaves the pane and comes back.
+terminal.send(buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;0\\007'\r")
+wait("the focused pane's workspace on top", function() return bar.rows[1] and bar.rows[1].group.id == vim.fn.getcwd() end)
+wait("the focused pane marked", function() return vim.b[buf].luanphan_view_finished == true and green(buf) end)
+local buf_win = vim.api.nvim_get_current_win()
+vim.cmd.stopinsert()
+vim.api.nvim_set_current_win(bar.win)
+assert(vim.b[buf].luanphan_view_finished and green(buf), "leaving the pane cleared its mark")
+vim.api.nvim_set_current_win(buf_win)
+wait("the mark cleared on coming back", function() return not vim.b[buf].luanphan_view_finished and not green(buf) end)
+vim.system({ hc, "kill", reporter.address }, { env = agent_env }):wait()
+vim.system({ hc, "rm", reporter.address }, { env = agent_env }):wait()
 -- A terminal the herdr app starts in a space joins the panel while Neovim runs. Its kind (and so
 -- its icon) is the program hc sees in it: a shell first, then the agent that reports itself.
 local app_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }

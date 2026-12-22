@@ -186,18 +186,20 @@ function M.create(owner, opts)
   local function apply_event(bufnr, kind, event)
     if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= kind then return end
     local status_changed = event.status and pane_status.update(bufnr, event.status)
-    -- A pane that finishes out of focus stays marked until it is looked at, and its workspace
-    -- moves to the top of the window bar. Any other status ends the mark.
-    local finished = status_changed and event.status == "done" and opts.prioritize_finished
-      and opts.prioritize_finished() and vim.api.nvim_get_current_buf() ~= bufnr
-    if status_changed then vim.b[bufnr].luanphan_view_finished = finished or nil end
+    -- A pane that finishes moves its workspace to the top of the window bar and stays marked
+    -- (green) until it is entered. Expected: one that finishes in focus is marked too, and stays
+    -- marked until you leave it and come back; the mark says "something finished", not "unseen".
+    -- Any other status ends the mark.
+    local raise = status_changed and event.status == "done" and opts.prioritize_finished
+      and opts.prioritize_finished()
+    if status_changed then vim.b[bufnr].luanphan_view_finished = raise or nil end
     -- The model a pane runs, for a provider that shows it (`item_icon`).
     local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
     if changed_model then vim.b[bufnr].luanphan_view_model = event.model end
     local changed_id = sessions.update(bufnr, event)
     panel.remember(bufnr)
     local bar = container.opts.bar()
-    if finished then
+    if raise then
       bar:raise(bufnr)
     elseif changed_id or changed_model then
       bar:refresh(true)

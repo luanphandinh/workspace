@@ -13,7 +13,7 @@ local DEFAULT_AGENT_FLOAT = {
   backend = "herdr",
   prioritize_finished_task = true,
 }
-local PRIORITIZE_COMMENT = "# An agent that finishes while you look elsewhere: highlighted, its workspace moved to the top."
+local PRIORITIZE_COMMENT = "# An agent that finishes: highlighted until you go back to it, its workspace moved to the top."
 local PRIORITIZE_SETTING = "prioritize_finished_task = true"
 local BACKEND_COMMENT = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.'
 local BACKEND_SETTING = 'backend = "' .. DEFAULT_AGENT_FLOAT.backend .. '"'
