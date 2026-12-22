@@ -1,27 +1,7 @@
 local M = {}
 
-local uv = vim.uv or vim.loop
+local paths = require("luanphan.paths")
 local width = 40
-
-local function normalize(path)
-  if not path or path == "" then
-    return nil
-  end
-
-  local absolute = vim.fn.fnamemodify(path, ":p")
-  local resolved = uv.fs_realpath(absolute) or vim.fs.normalize(absolute)
-  if resolved ~= "/" then
-    resolved = resolved:gsub("/+$", "")
-  end
-  return resolved
-end
-
-local function is_within(path, root)
-  if root == "/" then
-    return path:sub(1, 1) == "/"
-  end
-  return path == root or path:sub(1, #root + 1) == root .. "/"
-end
 
 local function dependency_window()
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -35,7 +15,7 @@ local function editor_file()
   local windows = { vim.api.nvim_get_current_win(), vim.fn.win_getid(vim.fn.winnr("#")) }
   for _, win in ipairs(vim.list_extend(windows, vim.api.nvim_tabpage_list_wins(0))) do
     local buf = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win)
-    local file = buf and vim.bo[buf].buftype == "" and normalize(vim.api.nvim_buf_get_name(buf))
+    local file = buf and vim.bo[buf].buftype == "" and paths.real(vim.api.nvim_buf_get_name(buf))
     if file and vim.fn.filereadable(file) == 1 then
       return file, win, buf
     end
@@ -44,7 +24,7 @@ end
 
 local function open_selected_dependency(win)
   local selected = vim.fn["netrw#Call"]("NetrwGetWord")
-  local path = normalize(vim.fn["netrw#Call"]("NetrwBrowseChgDir", 1, selected, 1, 1))
+  local path = paths.real(vim.fn["netrw#Call"]("NetrwBrowseChgDir", 1, selected, 1, 1))
   if not path then
     return
   end
@@ -93,7 +73,7 @@ local function focus_dependency_file(win, buf, file)
 end
 
 local function open_dependency_tree(file, editor_win)
-  local root = normalize(vim.fn.fnamemodify(file, ":h"))
+  local root = paths.real(vim.fn.fnamemodify(file, ":h"))
   if not root then
     return
   end
@@ -109,7 +89,7 @@ local function open_dependency_tree(file, editor_win)
 
   vim.w[win].luanphan_dependency_tree = true
   vim.w[win].luanphan_dependency_editor_win = editor_win
-  if not buf or normalize(vim.w[win].luanphan_dependency_root) ~= root then
+  if not buf or paths.real(vim.w[win].luanphan_dependency_root) ~= root then
     vim.cmd("silent noautocmd keepalt Explore " .. vim.fn.fnameescape(root))
     buf = vim.api.nvim_get_current_buf()
     vim.w[win].luanphan_dependency_root = root
@@ -129,7 +109,7 @@ local function filter_enabled(name)
 end
 
 local function has_dot_component(file, root)
-  if not root or not is_within(file, root) then
+  if not root or not paths.is_within(file, root) then
     return false
   end
   for component in file:sub(#root + 2):gmatch("[^/]+") do
@@ -153,7 +133,7 @@ end
 
 local function selected_file(tree_api, file)
   local node = tree_api.tree.get_node_under_cursor()
-  return node and normalize(node.absolute_path) == file
+  return node and paths.real(node.absolute_path) == file
 end
 
 local function focus_workspace_file(tree_api, file, buf, workspace)
@@ -202,8 +182,8 @@ function M.focus(tree_api)
   end
 
   local file, editor_win, editor_buf = editor_file()
-  local workspace = normalize(vim.fn.getcwd())
-  if file and workspace and not is_within(file, workspace) then
+  local workspace = paths.real(vim.fn.getcwd())
+  if file and workspace and not paths.is_within(file, workspace) then
     open_dependency_tree(file, editor_win)
     return
   end

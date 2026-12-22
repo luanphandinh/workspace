@@ -1,23 +1,6 @@
 local M = {}
 
-local function git_lines(repo, args)
-  local command = { "git", "-C", repo }
-  vim.list_extend(command, args)
-  local output = vim.fn.systemlist(command)
-  if vim.v.shell_error ~= 0 then
-    return nil
-  end
-  return output
-end
-
-local function git_first(repo, args)
-  local output = git_lines(repo, args)
-  if not output or not output[1] then
-    return nil
-  end
-  local value = vim.trim(output[1])
-  return value ~= "" and value or nil
-end
+local git = require("luanphan.git")
 
 local function remote_url(repo, branch)
   local candidates = {}
@@ -30,15 +13,15 @@ local function remote_url(repo, branch)
   end
 
   if branch then
-    add(git_first(repo, { "config", "--get", "branch." .. branch .. ".remote" }))
+    add(git.first(repo, { "config", "--get", "branch." .. branch .. ".remote" }))
   end
   add("origin")
-  for _, name in ipairs(git_lines(repo, { "remote" }) or {}) do
+  for _, name in ipairs(git.lines(repo, { "remote" }) or {}) do
     add(vim.trim(name))
   end
 
   for _, name in ipairs(candidates) do
-    local url = git_first(repo, { "remote", "get-url", name })
+    local url = git.first(repo, { "remote", "get-url", name })
     if url then
       return url
     end
@@ -99,18 +82,18 @@ function M.url_for_file(file, line)
 
   file = (vim.uv or vim.loop).fs_realpath(file) or file
   local directory = vim.fn.fnamemodify(file, ":h")
-  local repo = git_first(directory, { "rev-parse", "--show-toplevel" })
+  local repo = git.root(directory)
   if not repo then
     return nil, "Current file is not inside a git repository"
   end
 
   local relative = vim.fs.relpath(repo, file)
-  if not relative or not git_first(repo, { "ls-files", "--error-unmatch", "--", relative }) then
+  if not relative or not git.first(repo, { "ls-files", "--error-unmatch", "--", relative }) then
     return nil, "Current file is not tracked by git"
   end
 
-  local branch = git_first(repo, { "symbolic-ref", "--quiet", "--short", "HEAD" })
-  local ref = branch or git_first(repo, { "rev-parse", "HEAD" })
+  local branch = git.first(repo, { "symbolic-ref", "--quiet", "--short", "HEAD" })
+  local ref = branch or git.first(repo, { "rev-parse", "HEAD" })
   if not ref then
     return nil, "Current repository has no branch or commit"
   end

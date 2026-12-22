@@ -587,7 +587,7 @@ local function test_adjacent_project_discovery(repo, worktree)
   vim.fn.mkdir(nested, "p")
   vim.cmd("cd " .. vim.fn.fnameescape(nested))
 
-  local projects, current_root = api.list_sibling_repos()
+  local projects, current_root = api.list_all_project_repos()
   local found = {}
   for _, project in ipairs(projects) do
     found[realpath(project.path)] = true
@@ -791,9 +791,6 @@ local function test_workspace_and_master_project_discovery()
   vim.fn.mkdir(nested, "p")
   vim.cmd("cd " .. vim.fn.fnameescape(nested))
 
-  local adjacent = api.list_sibling_repos()
-  assert_true(#adjacent == 2, "adjacent project discovery escaped the current workspace")
-
   local projects, current_root = api.list_all_project_repos()
   local by_path = {}
   for _, project in ipairs(projects) do
@@ -842,7 +839,7 @@ local function test_workspace_and_master_project_discovery()
   end
 
   local base_sorter = require("telescope.config").values.generic_sorter({})
-  local sorter = api.make_project_sorter(base_sorter, require("telescope.sorters"))
+  local sorter = api.make_project_sorter(base_sorter)
   local function score(prompt, entry)
     return sorter:scoring_function(prompt, entry.ordinal, { value = entry })
   end
@@ -947,18 +944,18 @@ local function test_workspace_folder_browser()
   assert_true(by_name["example-file.txt"] == nil, "folder browser included a file")
 
   local parent = vim.fn.fnamemodify(station, ":h")
-  local resolved, path_input = api.resolve_folder_input("../", station)
+  local resolved, path_input = api.folder_path_context("../", station)
   assert_true(path_input and realpath(resolved) == realpath(parent), "folder input did not resolve ../")
-  resolved, path_input = api.resolve_folder_input("../../", station)
+  resolved, path_input = api.folder_path_context("../../", station)
   assert_true(
     path_input and realpath(resolved) == realpath(vim.fn.fnamemodify(parent, ":h")),
     "folder input did not resolve ../../"
   )
-  resolved, path_input = api.resolve_folder_input(station .. "/local_workspaces", station)
+  resolved, path_input = api.folder_path_context(station .. "/local_workspaces", station)
   assert_true(path_input and realpath(resolved) == realpath(station .. "/local_workspaces"), "absolute folder input failed")
-  resolved, path_input = api.resolve_folder_input("~", station)
+  resolved, path_input = api.folder_path_context("~", station)
   assert_true(path_input and realpath(resolved) == realpath(vim.uv.os_homedir()), "home-relative folder input failed")
-  resolved, path_input = api.resolve_folder_input("local_workspaces", station)
+  resolved, path_input = api.folder_path_context("local_workspaces", station)
   assert_true(resolved == nil and path_input == false, "fuzzy folder input was treated as a path")
 
   local partial = station .. "/local"

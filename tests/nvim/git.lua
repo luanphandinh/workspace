@@ -1316,6 +1316,28 @@ local function test_git_diff_repository_bar_from_workspace_root()
   assert_tabs_gone("closing the diff")
   assert_recent_paths_unchanged()
 
+  -- <leader>gb replaces the whole workspace diff with the commit of the line, from any repository.
+  local views = require("diffview.lib").views
+  local blame_tab = vim.api.nvim_get_current_tabpage()
+  invoke_map("<leader>gd")
+  wait_for_diffview_repository(second_repo)
+  press_buffer_key("<Tab>")
+  wait_for_diffview_repository(grouped_repo)
+  press_buffer_key("<S-Tab>")
+  wait_for_diffview_repository(second_repo)
+  assert_true(#views == 2, "the diff does not hold two repositories")
+  vim.api.nvim_set_current_tabpage(blame_tab)
+  vim.cmd("edit " .. vim.fn.fnameescape(grouped_repo .. "/README.md"))
+  invoke_map("<leader>gb")
+  wait_until("the line's commit replaces the workspace diff", function()
+    return #views == 1 and views[1].tabpage == vim.api.nvim_get_current_tabpage()
+      and realpath(views[1].adapter.ctx.toplevel) == realpath(grouped_repo)
+  end, 10000)
+  assert_tabs_gone("opening the commit of a line")
+  wait_for_diffview()
+  invoke_map("<leader>gb")
+  wait_until("<leader>gb in a diff closes it", function() return #views == 0 end, 5000)
+
   invoke_map("<leader>gd")
   wait_for_diffview_repository(second_repo)
   line = repository_tabs_line()
@@ -1423,7 +1445,10 @@ local function test_git_diff_workspace_opens_before_changes_are_read()
   local _, workspaces, station, workspace_name = make_project_scope_fixture()
   local workspace_root = station .. "/local_workspaces/" .. workspace_name
   local clean_repo = workspaces["example-project-a"]
+  -- A new file counts its lines, also the last one without a line end; a binary file has none.
   write(workspaces["example-project-b-long"] .. "/change.txt", { "change" })
+  vim.fn.writefile({ "one", "two" }, workspaces["example-project-b-long"] .. "/no-end.txt", "b")
+  vim.fn.writefile(vim.fn.eval("0z610A00620A"), workspaces["example-project-b-long"] .. "/data.bin", "b")
   vim.fn.delete(vim.g.luanphan_recent_paths_file)
   recent_paths.touch(clean_repo)
   local spinner = {}
@@ -1453,10 +1478,23 @@ local function test_git_diff_workspace_opens_before_changes_are_read()
     end, 5000)
     assert_true(line:find(" +", 1, true) == nil, "changes showed before they were read: " .. line)
 
+    -- Reading a large new file here would freeze the editor.
+    local opened_new_file
+    local original_open = io.open
+    io.open = function(path, ...)
+      if path:find("example-project-b-long", 1, true) then opened_new_file = path end
+      return original_open(path, ...)
+    end
     release()
+    local filled = vim.wait(10000, function()
+      return repository_tabs_line():find("example-project-b-long +3 -0", 1, true) ~= nil
+    end, 20)
+    io.open = original_open
+    assert_true(filled, "new files were not counted: " .. repository_tabs_line())
+    assert_true(not opened_new_file, "a new file was read on the main loop: " .. tostring(opened_new_file))
     wait_until("repository changes fill in", function()
       line = repository_tabs_line()
-      return line:find("example-project-b-long +1 -0", 1, true) ~= nil
+      return line:find("example-project-b-long +3 -0", 1, true) ~= nil
         and not has_spinner(line, "example-project-a") and not has_spinner(line, "example-project-b-long")
     end, 10000)
     assert_true(line:find("example-project-b-long", 1, true) < line:find("example-project-a", 1, true),

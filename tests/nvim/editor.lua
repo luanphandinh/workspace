@@ -1011,7 +1011,6 @@ local function test_toggle_icons_reflect_state()
       for _, win in ipairs(vim.api.nvim_list_wins()) do
         local buf = vim.api.nvim_win_get_buf(win)
         vim.b[buf].luanphan_toggleterm = nil
-        vim.b[buf].toggle_number = nil
       end
     end, function()
       vim.b[vim.api.nvim_get_current_buf()].luanphan_toggleterm = true
@@ -1395,6 +1394,20 @@ local function test_ctrl_f_uses_native_navigation()
   assert_true(ok, tostring(err))
 end
 
+local function test_lsp_progress_keeps_percent_signs()
+  local function progress(value)
+    vim.api.nvim_exec_autocmds("LspProgress", {
+      data = { client_id = -1, params = { token = "example", value = value } },
+    })
+  end
+  -- Drops the progress of servers that earlier tests left at work: the statusline shows one.
+  vim.api.nvim_exec_autocmds("User", { pattern = "LuanphanWorktreeSwitchPre" })
+  progress({ kind = "report", title = "Indexing", message = "50% of %{files}", percentage = 50 })
+  local line = vim.api.nvim_eval_statusline(_G.statusline(), { maxwidth = 500 }).str
+  progress({ kind = "end" })
+  assert_true(line:find("Indexing 50% of %{files} 50%", 1, true) ~= nil, "the statusline lost the progress text: " .. line)
+end
+
 local function test_telescope_runtime_defaults()
   require("lazy").load({ plugins = { "telescope.nvim" } })
   local config = require("telescope.config")
@@ -1751,6 +1764,7 @@ return {
   test_editor_text_helpers = test_editor_text_helpers,
   test_ctrl_f_uses_native_navigation = test_ctrl_f_uses_native_navigation,
   test_telescope_runtime_defaults = test_telescope_runtime_defaults,
+  test_lsp_progress_keeps_percent_signs = test_lsp_progress_keeps_percent_signs,
   test_gitignore_toggle_updates_telescope = test_gitignore_toggle_updates_telescope,
   test_nvim_tree_hides_dotfiles = test_nvim_tree_hides_dotfiles,
   test_nvim_tree_keeps_width_with_terminal = test_nvim_tree_keeps_width_with_terminal,

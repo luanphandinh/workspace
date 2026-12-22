@@ -46,10 +46,10 @@ vim.api.nvim_create_autocmd("LspProgress", {
     if val.kind == "end" then
       lsp_progress_tokens[key] = nil
     else
-      local pct = val.percentage and (val.percentage .. "%%") or ""
-      local title = val.title or ""
-      local msg = val.message or ""
-      lsp_progress_tokens[key] = string.format("[%s] %s %s %s", name, title, msg, pct)
+      local pct = val.percentage and (val.percentage .. "%") or ""
+      local text = string.format("[%s] %s %s %s", name, val.title or "", val.message or "", pct)
+      -- A single % starts a statusline item.
+      lsp_progress_tokens[key] = text:gsub("%%", "%%%%")
     end
     redraw_statusline()
   end,

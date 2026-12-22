@@ -13,12 +13,7 @@ local function normalize(path)
     return nil
   end
 
-  local expanded = vim.fn.fnamemodify(vim.fn.expand(path), ":p")
-  local normalized = (vim.uv or vim.loop).fs_realpath(expanded) or expanded
-  if normalized ~= "/" then
-    normalized = normalized:gsub("/+$", "")
-  end
-  return normalized
+  return require("luanphan.paths").real(vim.fn.expand(path))
 end
 
 local function read_entries()

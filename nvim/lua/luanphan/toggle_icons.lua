@@ -33,7 +33,7 @@ function M.terminal()
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     if vim.api.nvim_win_is_valid(win) then
       local buf = vim.api.nvim_win_get_buf(win)
-      if vim.b[buf].luanphan_toggleterm or vim.b[buf].toggle_number then
+      if vim.b[buf].luanphan_toggleterm then
         return icon(true)
       end
     end

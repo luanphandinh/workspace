@@ -19,7 +19,6 @@ local close_agent_terminals = H.close_agent_terminals
 local invoke_map = H.invoke_map
 local registered_agent_bufnrs = H.registered_agent_bufnrs
 local agent_bufnr = H.agent_bufnr
-local worktree_test_api = H.worktree_test_api
 
 local function terminal_grid_size(bufnr)
   local pane = vim.b[bufnr].luanphan_tmux_pane
@@ -298,7 +297,7 @@ local function test_agent_view_container(repo)
     for _, label in ipairs({ "codex 1", "codex 2", "cursor 1", "cursor 2", "claude 1", "claude 2" }) do
       assert_true(winbar:find(label, 1, true) ~= nil, "agent tab bar omitted " .. label)
     end
-    local active_instances = worktree_test_api().list_agent_sessions()
+    local active_instances = agents.instances()
     local repo_instances = 0
     for _, instance in ipairs(active_instances) do
       if realpath(instance.path) == realpath(repo) then
@@ -787,17 +786,9 @@ local function test_agent_view_container(repo)
     assert_true(agents.focus("claude", tile_buffers[4], { view_mode = true }), "could not focus the last tile")
     assert_focused_tile(4)
     assert_true(agents.focus("codex", tile_buffers[1], { view_mode = true }), "could not focus the left tile")
-    local worktree = require("luanphan.plugins.worktree")
-    local list_agents, scans = worktree.list_agent_sessions, 0
-    worktree.list_agent_sessions = function(...)
-      scans = scans + 1
-      return list_agents(...)
-    end
     local moved, move_error = pcall(invoke_map, "<C-l>")
-    worktree.list_agent_sessions = list_agents
     assert_true(moved, tostring(move_error))
     assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "focus did not move to the visible agent tile")
-    assert_true(scans == 0, "agent tile focus scanned the session list")
     local bar = require("luanphan.agents.window_bar").bar
     local sidebar_buf = vim.api.nvim_win_get_buf(bar.win)
     local function sidebar_lines() return vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false) end

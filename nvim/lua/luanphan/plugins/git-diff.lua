@@ -1,9 +1,11 @@
+local git = require("luanphan.git")
+local paths = require("luanphan.paths")
 local recent_paths = require("luanphan.recent_paths")
 
 local pending_workspace_diff = nil
 local cycle_repository
 local click_repository_bar
-local close_workspace_diff
+local close_current_diffview
 local last_workspace_diff_repository = {}
 
 local editor_window_options = {
@@ -29,24 +31,18 @@ local editor_window_options = {
   "wrap",
 }
 
-local function real_path(path)
-  if not path or path == "" then
-    return nil
-  end
-  local uv = vim.uv or vim.loop
-  return (uv.fs_realpath(path) or vim.fn.fnamemodify(path, ":p")):gsub("/+$", "")
-end
-
 local function same_real_path(lhs, rhs)
-  lhs = real_path(lhs)
-  rhs = real_path(rhs)
-  return lhs ~= nil and rhs ~= nil and lhs == rhs
+  lhs = paths.real(lhs)
+  return lhs ~= nil and lhs == paths.real(rhs)
 end
 
-local function path_is_within(path, root)
-  path = real_path(path)
-  root = real_path(root)
-  return path ~= nil and root ~= nil and (path == root or path:sub(1, #root + 1) == root .. "/")
+-- The view, when it still has its tab, else the one of the current tab.
+local function current_diffview(view)
+  if view and view.tabpage and vim.api.nvim_tabpage_is_valid(view.tabpage) then
+    return view
+  end
+  local ok, lib = pcall(require, "diffview.lib")
+  return ok and lib.get_current_view() or nil
 end
 
 local function find_diffview_tab()
@@ -76,42 +72,34 @@ local function find_diffview_tab()
   return nil
 end
 
+-- Closes the open diff with every repository tab it has, and stays in the current tab.
+local function close_existing_diffview()
+  local diff_tab = find_diffview_tab()
+  if not diff_tab then return end
+  local tab = vim.api.nvim_get_current_tabpage()
+  vim.api.nvim_set_current_tabpage(diff_tab)
+  close_current_diffview()
+  if vim.api.nvim_tabpage_is_valid(tab) then vim.api.nvim_set_current_tabpage(tab) end
+end
+
 local function close_or_focus_existing_diffview(cwd)
-  local existing_tab, existing_view = find_diffview_tab()
-  if not existing_tab then
-    return false
+  local tab, view = find_diffview_tab()
+  if not tab then return false end
+  if tab == vim.api.nvim_get_current_tabpage() then
+    close_current_diffview()
+    return true
   end
 
-  if existing_tab == vim.api.nvim_get_current_tabpage() then
-    local ok, lib = pcall(require, "diffview.lib")
-    local view = ok and lib.get_current_view() or nil
-    if view and view._luanphan_workspace_diff and close_workspace_diff then
-      close_workspace_diff(view)
-    else
-      vim.cmd("DiffviewClose")
-    end
-  elseif not cwd
-    or (existing_view and existing_view._luanphan_workspace_diff
-      and same_real_path(existing_view._luanphan_workspace_diff.parent, cwd))
-    or (existing_view and existing_view.adapter and existing_view.adapter.ctx
-      and path_is_within(cwd, existing_view.adapter.ctx.toplevel))
+  local state = view and view._luanphan_workspace_diff
+  local context = view and view.adapter and view.adapter.ctx
+  if not cwd or (state and same_real_path(state.parent, cwd))
+    or (context and paths.is_within(paths.real(cwd), paths.real(context.toplevel)))
   then
-    vim.api.nvim_set_current_tabpage(existing_tab)
-  else
-    local current_tab = vim.api.nvim_get_current_tabpage()
-    vim.api.nvim_set_current_tabpage(existing_tab)
-    if existing_view and existing_view._luanphan_workspace_diff and close_workspace_diff then
-      close_workspace_diff(existing_view)
-    else
-      vim.cmd("DiffviewClose")
-    end
-    if vim.api.nvim_tabpage_is_valid(current_tab) then
-      vim.api.nvim_set_current_tabpage(current_tab)
-    end
-    return false
+    vim.api.nvim_set_current_tabpage(tab)
+    return true
   end
-
-  return true
+  close_existing_diffview()
+  return false
 end
 
 local function open_diffview(repo, revision, retries)
@@ -146,19 +134,6 @@ local function toggle_file_history(command)
   end
 end
 
-local function diffview_repository()
-  local ok, lib = pcall(require, "diffview.lib")
-  local view = ok and lib.get_current_view() or nil
-  if not view then
-    return nil, nil
-  end
-  local repo = view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
-  if type(repo) ~= "string" or repo == "" then
-    return nil, view
-  end
-  return repo, view
-end
-
 local function git_error(label, result)
   local detail = vim.trim((result.stderr or "") .. "\n" .. (result.stdout or ""))
   local message = string.format("%s failed (exit %d)", label, result.code)
@@ -168,28 +143,36 @@ local function git_error(label, result)
   vim.notify(message, vim.log.levels.ERROR)
 end
 
-local function run_git(repo, args, callback)
-  local command = { "git", "-C", repo }
-  vim.list_extend(command, args)
-  vim.system(command, { text = true }, function(result)
-    vim.schedule(function()
-      callback(result)
-    end)
+local operation_in_progress = {}
+
+-- The repository of the diff, for a git operation on it: nil outside a diff or during another one.
+local function idle_repository(label)
+  local view = current_diffview()
+  local repo = view and view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
+  if type(repo) ~= "string" or repo == "" then
+    vim.notify(label .. " is only available inside an active Diffview", vim.log.levels.WARN)
+    return nil
+  end
+  if operation_in_progress[repo] then
+    vim.notify("Git operation already in progress for " .. vim.fs.basename(repo), vim.log.levels.WARN)
+    return nil
+  end
+  return repo, view
+end
+
+-- One operation at a time per repository. `done` runs when it succeeds.
+local function run_operation(repo, label, args, done)
+  operation_in_progress[repo] = true
+  git.start(repo, args, function(result)
+    operation_in_progress[repo] = nil
+    if result.code ~= 0 then return git_error(label, result) end
+    done()
   end)
 end
 
-local operation_in_progress = {}
-
 local function commit_diffview()
-  local repo, view = diffview_repository()
-  if not repo then
-    vim.notify("Commit is only available inside an active Diffview", vim.log.levels.WARN)
-    return
-  end
-  if operation_in_progress[repo] then
-    vim.notify("Git operation already in progress for " .. vim.fn.fnamemodify(repo, ":t"), vim.log.levels.WARN)
-    return
-  end
+  local repo, view = idle_repository("Commit")
+  if not repo then return end
 
   vim.ui.input({ prompt = "Commit message: " }, function(message)
     message = message and vim.trim(message) or ""
@@ -197,16 +180,9 @@ local function commit_diffview()
       return
     end
 
-    operation_in_progress[repo] = "commit"
-    vim.notify("Committing " .. vim.fn.fnamemodify(repo, ":t") .. "...")
-    run_git(repo, { "commit", "-m", message }, function(result)
-      operation_in_progress[repo] = nil
-      if result.code ~= 0 then
-        git_error("Commit", result)
-        return
-      end
-
-      if view and vim.is_callable(view.update_files) then
+    vim.notify("Committing " .. vim.fs.basename(repo) .. "...")
+    run_operation(repo, "Commit", { "commit", "-m", message }, function()
+      if vim.is_callable(view.update_files) then
         pcall(view.update_files, view)
       end
       vim.notify("Committed: " .. message)
@@ -215,26 +191,10 @@ local function commit_diffview()
 end
 
 local function push_diffview()
-  local repo = diffview_repository()
-  if not repo then
-    vim.notify("Push is only available inside an active Diffview", vim.log.levels.WARN)
-    return
-  end
-  if operation_in_progress[repo] then
-    vim.notify("Git operation already in progress for " .. vim.fn.fnamemodify(repo, ":t"), vim.log.levels.WARN)
-    return
-  end
-
-  operation_in_progress[repo] = "push"
-  vim.notify("Pushing " .. vim.fn.fnamemodify(repo, ":t") .. " to origin HEAD...")
-  run_git(repo, { "push", "origin", "HEAD" }, function(result)
-    operation_in_progress[repo] = nil
-    if result.code ~= 0 then
-      git_error("Push", result)
-      return
-    end
-    vim.notify("Push successful")
-  end)
+  local repo = idle_repository("Push")
+  if not repo then return end
+  vim.notify("Pushing " .. vim.fs.basename(repo) .. " to origin HEAD...")
+  run_operation(repo, "Push", { "push", "origin", "HEAD" }, function() vim.notify("Push successful") end)
 end
 
 local function snapshot_window_options(win)
@@ -462,36 +422,13 @@ local function preserve_diffview_folds(view)
   view.emitter:on("files_updated", restore)
 end
 
-local function git_systemlist(args)
-  local output = vim.fn.systemlist(args)
-  if vim.v.shell_error ~= 0 then
-    return nil
-  end
-  return output
-end
+-- The branch a branch diff compares with: the first of these that exists.
+local base_branches = { "main", "master", "develop" }
+local base_branch_refs = { "for-each-ref", "--format=%(refname:short)" }
+for _, name in ipairs(base_branches) do base_branch_refs[#base_branch_refs + 1] = "refs/heads/" .. name end
 
-local function first_line(output)
-  if not output or not output[1] or output[1] == "" then
-    return nil
-  end
-  return output[1]
-end
-
-local function git_root(path)
-  return first_line(git_systemlist({ "git", "-C", path, "rev-parse", "--show-toplevel" }))
-end
-
-local function default_base_branch(repo)
-  if git_systemlist({ "git", "-C", repo, "rev-parse", "--verify", "main" }) then
-    return "main"
-  end
-  if git_systemlist({ "git", "-C", repo, "rev-parse", "--verify", "master" }) then
-    return "master"
-  end
-  if git_systemlist({ "git", "-C", repo, "rev-parse", "--verify", "develop" }) then
-    return "develop"
-  end
-  return "main"
+local function base_branch(existing)
+  return vim.iter(base_branches):find(function(name) return vim.tbl_contains(existing or {}, name) end) or "main"
 end
 
 local function parse_numstat(lines)
@@ -505,142 +442,83 @@ local function parse_numstat(lines)
   return additions, deletions
 end
 
--- Runs git without waiting for it: a blocking call freezes the editor for every repository of a
--- workspace in turn. `done` gets the output lines (nil on failure) and the exit code, on the main loop.
-local function git_async(args, done)
-  local ok = pcall(vim.system, args, { text = true }, function(result)
-    vim.schedule(function()
-      local lines = result.code == 0 and vim.split(result.stdout or "", "\n", { trimempty = true }) or nil
-      done(lines, result.code)
-    end)
-  end)
-  if not ok then vim.schedule(function() done(nil, -1) end) end
-end
-
--- Calls `done(results)` once every command has finished; they all run at once.
-local function git_all(commands, done)
+-- Calls `done(results)`, the output lines of each command, once all have finished; they run at once.
+local function git_all(repo, commands, done)
   local results, left = {}, vim.tbl_count(commands)
-  if left == 0 then return done(results) end
   for name, args in pairs(commands) do
-    git_async(args, function(lines, code)
-      results[name] = { lines = lines, code = code }
+    git.start(repo, args, function(result)
+      results[name] = result.lines or {}
       left = left - 1
       if left == 0 then done(results) end
     end)
   end
 end
 
--- A new file counts as added lines, as `git diff --no-index` would count it; a binary file as none.
-local function new_file_lines(path)
-  local file = io.open(path, "rb")
-  if not file then return 0 end
-  local content = file:read("*a") or ""
-  file:close()
-  if content == "" or content:find("\0", 1, true) then return 0 end
-  local lines = select(2, content:gsub("\n", ""))
-  return content:sub(-1) == "\n" and lines or lines + 1
+-- Counts the lines of new files as `git diff --no-index` would: a binary file has none. They are
+-- read once, in a worker thread: a large file would freeze the editor. `done` runs on the main loop.
+local function count_new_lines(paths, done)
+  if #paths == 0 then return done(0) end
+  vim.uv.new_work(function(joined)
+    local total = 0
+    for path in joined:gmatch("[^\n]+") do
+      local lines, last = 0, "\n"
+      local file = io.open(path, "rb")
+      local chunk = file and file:read(1048576)
+      while chunk do
+        if chunk:find("\0", 1, true) then
+          lines, last = 0, "\n"
+          break
+        end
+        lines, last = lines + select(2, chunk:gsub("\n", "")), chunk:sub(-1)
+        chunk = file:read(1048576)
+      end
+      if file then file:close() end
+      total = total + lines + (last == "\n" and 0 or 1)
+    end
+    return total
+  end, vim.schedule_wrap(done)):queue(table.concat(paths, "\n"))
 end
 
 local function repository_worktree_stats(repo, done)
-  git_all({
-    status = { "git", "-C", repo, "status", "--porcelain", "--untracked-files=normal" },
-    numstat = { "git", "-C", repo, "diff", "--numstat", "HEAD", "--" },
-    untracked = { "git", "-C", repo, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard" },
+  git_all(repo, {
+    status = { "status", "--porcelain", "--untracked-files=normal" },
+    numstat = { "diff", "--numstat", "HEAD", "--" },
+    untracked = { "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard" },
   }, function(results)
-    local additions, deletions = parse_numstat(results.numstat.lines)
-    for _, path in ipairs(results.untracked.lines or {}) do
-      additions = additions + new_file_lines(repo .. "/" .. path)
-    end
-    local status = results.status.lines
-    done({ has_diff = status ~= nil and #status > 0, additions = additions, deletions = deletions })
-  end)
-end
-
-local function repository_branch_stats(repo, done)
-  local bases = { "main", "master", "develop" }
-  local refs = { "git", "-C", repo, "for-each-ref", "--format=%(refname:short)" }
-  for _, base in ipairs(bases) do refs[#refs + 1] = "refs/heads/" .. base end
-  git_async(refs, function(existing)
-    local base = "main"
-    for _, candidate in ipairs(bases) do
-      if vim.tbl_contains(existing or {}, candidate) then base = candidate break end
-    end
-    git_all({
-      quiet = { "git", "-C", repo, "diff", "--quiet", base .. "...HEAD", "--" },
-      numstat = { "git", "-C", repo, "diff", "--numstat", base .. "...HEAD", "--" },
-    }, function(results)
-      local additions, deletions = parse_numstat(results.numstat.lines)
-      done({ has_diff = results.quiet.code == 1, additions = additions, deletions = deletions })
+    local additions, deletions = parse_numstat(results.numstat)
+    local new_files = vim.tbl_map(function(path) return repo .. "/" .. path end, results.untracked)
+    count_new_lines(new_files, function(new_lines)
+      done({ has_diff = #results.status > 0, additions = additions + new_lines, deletions = deletions })
     end)
   end)
 end
 
--- Finds the repositories in `parent` and one level below from the folders alone, without git,
--- most recent first.
-local function find_child_git_repositories(parent)
-  local uv = vim.uv or vim.loop
-  local scan = uv.fs_scandir(parent)
-  if not scan then
-    return {}
-  end
+local function repository_branch_stats(repo, done)
+  git.start(repo, base_branch_refs, function(refs)
+    git.start(repo, { "diff", "--numstat", base_branch(refs.lines) .. "...HEAD", "--" }, function(result)
+      local additions, deletions = parse_numstat(result.lines)
+      done({ has_diff = #(result.lines or {}) > 0, additions = additions, deletions = deletions })
+    end)
+  end)
+end
 
+-- The repositories in `parent` and one folder below, most recent first.
+local function find_child_git_repositories(parent)
   local ignored = {}
   for _, name in ipairs(require("luanphan.global_settings").diff_repo_ignores()) do
     ignored[name] = true
   end
-  local found = {}
-  local function append_repository(name, path, entry_type)
-    if ignored[name] or ignored[vim.fn.fnamemodify(name, ":t")] then
-      return true
-    end
-    if (entry_type ~= "directory" and entry_type ~= "link")
-      or not uv.fs_stat(path .. "/.git")
-      or vim.fn.isdirectory(path) ~= 1
-    then
-      return false
-    end
-    found[#found + 1] = { name = name, path = path, additions = 0, deletions = 0 }
-    return true
-  end
-
-  while true do
-    local name, entry_type = uv.fs_scandir_next(scan)
-    if not name then
-      break
-    end
-
-    local path = parent .. "/" .. name
-    if not append_repository(name, path, entry_type)
-      and name:sub(1, 1) ~= "."
-      and name ~= "local_workspaces"
-      and vim.fn.isdirectory(path) == 1
-    then
-      local nested_scan = uv.fs_scandir(path)
-      if nested_scan then
-        while true do
-          local nested_name, nested_type = uv.fs_scandir_next(nested_scan)
-          if not nested_name then
-            break
-          end
-          append_repository(name .. "/" .. nested_name, path .. "/" .. nested_name, nested_type)
-        end
-      end
-    end
-  end
-
-  recent_paths.sort(found, function(repository)
-    return repository.path
-  end, function(left_repository, right_repository)
-    return left_repository.name:lower() < right_repository.name:lower()
+  local found = require("luanphan.repositories").find(parent, true, ignored)
+  for _, repository in ipairs(found) do repository.additions, repository.deletions = 0, 0 end
+  return recent_paths.sort(found, function(repository) return repository.path end, function(left, right)
+    return left.name:lower() < right.name:lower()
   end)
-  return found
 end
 
 -- Reads the repositories' changes in the background, in order and a few at a time: with every
 -- git process started at once, even the first tabs wait for all of them. `changed()` runs after each.
 local stats_at_once = 8
 local function load_repository_stats(repositories, change_stats, changed)
-  local uv = vim.uv or vim.loop
   local next_index, running = 1, 0
   local function start_next()
     while running < stats_at_once and next_index <= #repositories do
@@ -655,10 +533,9 @@ local function load_repository_stats(repositories, change_stats, changed)
         changed()
         start_next()
       end
-      git_async({ "git", "-C", repository.path, "rev-parse", "--show-toplevel" }, function(lines)
-        local root = lines and lines[1]
+      git.start(repository.path, { "rev-parse", "--show-toplevel" }, function(result)
         -- A folder whose .git belongs to a repository above it is not a repository of its own.
-        if not root or (uv.fs_realpath(root) or root) ~= (uv.fs_realpath(repository.path) or repository.path) then
+        if not same_real_path((result.lines or {})[1], repository.path) then
           repository.missing = true
           return finish(nil)
         end
@@ -667,14 +544,6 @@ local function load_repository_stats(repositories, change_stats, changed)
     end
   end
   start_next()
-end
-
-local function current_diffview(view)
-  if view and view.tabpage and vim.api.nvim_tabpage_is_valid(view.tabpage) then
-    return view
-  end
-  local ok, lib = pcall(require, "diffview.lib")
-  return ok and lib.get_current_view() or nil
 end
 
 local function workspace_diff_state(view)
@@ -745,7 +614,7 @@ local function repository_container()
     end,
     bar = function() return repository_bar end,
     bind_actions = function(buf)
-      vim.keymap.set("n", "q", function() close_workspace_diff() end,
+      vim.keymap.set("n", "q", function() close_current_diffview() end,
         { buffer = buf, silent = true, desc = "Close Diffview" })
       vim.keymap.set("n", "<leader>gc", commit_diffview, { buffer = buf, desc = "Commit staged changes" })
       vim.keymap.set("n", "<leader>gp", push_diffview, { buffer = buf, desc = "Push origin HEAD" })
@@ -837,7 +706,7 @@ local function enter_repository(view)
   local state, index = view._luanphan_workspace_diff, view._luanphan_workspace_diff_index
   if not state or state.closing or state.views[index] ~= view then return end
   state.active = index
-  last_workspace_diff_repository[real_path(state.parent)] = real_path(state.repositories[index].path)
+  last_workspace_diff_repository[paths.real(state.parent)] = paths.real(state.repositories[index].path)
   local tab = repository_tab(state, index)
   repository_container():select_tab(state, tab)
   position_repository_row(view)
@@ -972,7 +841,7 @@ local function open_workspace_diff(parent, repositories, action, change_stats)
   end
 
   local index = 1
-  local previous = last_workspace_diff_repository[real_path(parent)]
+  local previous = last_workspace_diff_repository[paths.real(parent)]
   for candidate, repository in ipairs(repositories) do
     if same_real_path(repository.path, previous) then
       index = candidate
@@ -1037,9 +906,9 @@ click_repository_bar = function()
   return "<LeftMouse>"
 end
 
-close_workspace_diff = function(view)
-  view = current_diffview(view)
-  local state = view and view._luanphan_workspace_diff or nil
+-- Closes the diff of the current tab: every repository tab of a workspace diff.
+close_current_diffview = function()
+  local state = workspace_diff_state()
   if not state then
     vim.cmd("DiffviewClose")
     return
@@ -1077,19 +946,8 @@ close_workspace_diff = function(view)
   end
 end
 
-local function close_current_diffview()
-  local ok, lib = pcall(require, "diffview.lib")
-  local view = ok and lib.get_current_view() or nil
-  if view and view._luanphan_workspace_diff then
-    close_workspace_diff(view)
-  else
-    vim.cmd("DiffviewClose")
-  end
-end
-
 local function close_diffview_context()
-  local ok, lib = pcall(require, "diffview.lib")
-  local view = ok and lib.get_current_view() or nil
+  local view = current_diffview()
   local commit_log_panel = view and view.commit_log_panel or nil
   if commit_log_panel and commit_log_panel:is_focused() then
     commit_log_panel:close()
@@ -1109,7 +967,7 @@ local function with_diff_repository(action, has_diff)
       return
     end
 
-    local root = git_root(cwd)
+    local root = git.root(cwd)
     if root then
       action(root)
       count_changes(cwd, { { path = root } }, has_diff)
@@ -1127,30 +985,26 @@ local function current_line_commit()
   end
 
   local dir = vim.fn.fnamemodify(file, ":h")
-  local root = first_line(git_systemlist({ "git", "-C", dir, "rev-parse", "--show-toplevel" }))
+  local root = git.root(dir)
   if not root then
     vim.notify("Not inside a git repository", vim.log.levels.WARN)
     return nil
   end
 
-  local rel = first_line(git_systemlist({ "git", "-C", root, "ls-files", "--full-name", "--", file }))
+  local rel = git.first(root, { "ls-files", "--full-name", "--", file })
   if not rel then
     vim.notify("File is not tracked by git", vim.log.levels.WARN)
     return nil
   end
 
   local line = vim.api.nvim_win_get_cursor(0)[1]
-  local blame = git_systemlist({
-    "git", "-C", root, "blame", "--porcelain",
-    "-L", line .. "," .. line,
-    "--", rel,
-  })
-  if not blame or not blame[1] then
+  local blame = git.first(root, { "blame", "--porcelain", "-L", line .. "," .. line, "--", rel })
+  if not blame then
     vim.notify("Could not read git blame for current line", vim.log.levels.WARN)
     return nil
   end
 
-  local commit = blame[1]:match("^(%x+)")
+  local commit = blame:match("^(%x+)")
   if not commit or commit:match("^0+$") then
     vim.notify("Current line is uncommitted", vim.log.levels.WARN)
     return nil
@@ -1161,23 +1015,19 @@ end
 local function open_current_line_commit()
   local cur_buf = vim.api.nvim_buf_get_name(0)
   if cur_buf:match("^diffview://") then
-    vim.cmd("DiffviewClose")
+    close_current_diffview()
     return
   end
 
-  local commit = current_line_commit()
+  local commit, root = current_line_commit()
   if not commit then return end
 
-  local existing_tab = find_diffview_tab()
-  if existing_tab then
-    vim.cmd("DiffviewClose")
-  end
-
-  vim.cmd("DiffviewOpen " .. commit .. "^!")
+  close_existing_diffview()
+  open_diffview(root, commit .. "^!")
 end
 
 local function open_branch_diff(repo)
-  open_diffview(repo, default_base_branch(repo) .. "...HEAD")
+  open_diffview(repo, base_branch(git.lines(repo, base_branch_refs)) .. "...HEAD")
 end
 
 local function with_diffview(fn)

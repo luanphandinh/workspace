@@ -105,7 +105,7 @@ local function test_active_agent_discovery(repo, worktree)
     -- The panel adopts running panes once, on first use; do that before the fixtures start, as the
     -- panel itself does before it launches, or it adopts them a second time.
     H.load_agent_plugins()
-    api.list_agent_sessions()
+    require("luanphan.agents.main").instances()
     local repo_codex_buf = start_agent_fixture(buffers, "codex", repo, "Review example parser")
     local worktree_codex_buf = start_agent_fixture(buffers, "codex", worktree, "Fix test failures")
     local worktree_cursor_buf = start_agent_fixture(buffers, "cursor", worktree)
@@ -118,7 +118,7 @@ local function test_active_agent_discovery(repo, worktree)
     end, 3000)
 
     local function live_agents()
-      local instances = api.list_agent_sessions()
+      local instances = require("luanphan.agents.main").instances()
       assert_true(#instances == 3, "agent session discovery returned " .. #instances .. " instances, want 3: "
         .. vim.inspect(vim.tbl_map(function(i) return { i.kind or i.name, i.workspace, i.bufnr } end, instances)))
       local by_buffer = {}
@@ -2971,7 +2971,7 @@ assert(layout:find('"folder":"' .. vim.fn.getcwd() .. '"', 1, true), "no app spa
 -- A workspace switch hides it, as it does the tmux panel, and it opens for the new folder.
 local other = vim.fn.getcwd() .. "/other"
 vim.fn.mkdir(other, "p")
-require("luanphan.plugins.worktree").agent_workspace(other)
+require("luanphan.plugins.worktree").config()
 assert(_G._luanphan_wt_test.switch_to(other, "folder"), "switch folder")
 assert(herdr.panel.visible() == nil, "herdr panel still visible after a workspace switch")
 assert(herdr.container:context() == other, "herdr panel context " .. herdr.container:context())

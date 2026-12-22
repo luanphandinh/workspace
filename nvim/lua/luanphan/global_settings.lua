@@ -1,51 +1,60 @@
 local M = {}
 
-local DEFAULT_MAX_CACHE_ENTRY = 5
-local DIFF_REPO_IGNORE_SECTION = "diff-repo-ignore"
-local AGENT_FLOAT_SECTION = "agent_float"
-local DEFAULT_AGENT_FLOAT = {
-  display_style = "tabs",
-  window_bar_style = "vertical",
-  tile_layout = "vertical",
-  total_width_percent = 90,
-  sidebar_width_percent = 31,
-  terminal_width_percent = 69,
-  backend = "herdr",
-  prioritize_agent_task = true,
-}
+local function one_of(...)
+  local allowed = { ... }
+  return function(value) return vim.tbl_contains(allowed, value) end
+end
+local function percent(value) return value >= 1 and value <= 100 end
+local function count(value) return value >= 1 and value % 1 == 0 end
+local function positive(value) return value > 0 end
+
+local display_style = one_of("tabs", "tile")
+local direction = one_of("vertical", "horizontal")
+local TILE_LAYOUT_COMMENT = '# Tile layout: "vertical" splits left and right first, "horizontal" top and bottom.'
 local PRIORITIZE_COMMENT =
   "# An agent that starts working or finishes moves its workspace to the top; one that finishes is highlighted until you go back to it."
-local PRIORITIZE_SETTING = "prioritize_agent_task = true"
 local OLD_PRIORITIZE_KEY = "prioritize_finished_task"
-local BACKEND_COMMENT = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.'
-local BACKEND_SETTING = 'backend = "' .. DEFAULT_AGENT_FLOAT.backend .. '"'
-local BACKENDS = { [AGENT_FLOAT_SECTION] = { herdr = true, tmux = true }, floating_terminal = { tmux = true, shell = true } }
-local TERMINAL_DEFAULTS = {
-  floating_terminal = {
-    display_style = "tile",
-    window_bar_style = "vertical",
-    tile_layout = "vertical",
-    backend = "tmux",
-    total_width_percent = 100,
-    sidebar_width_percent = 25,
-    terminal_width_percent = 75,
-  },
-  terminal_split = { display_style = "tabs", window_bar_style = "horizontal" },
-}
-local TERMINAL_RECORD_SECTION = "terminal_record"
-local DEFAULT_TERMINAL_RECORD = { enabled = true, max_mb = 64 }
-local DISPLAY_STYLE_SETTING = 'display_style = "' .. DEFAULT_AGENT_FLOAT.display_style .. '"'
-local TILE_LAYOUT_COMMENT = '# Tile layout: "vertical" splits left and right first, "horizontal" top and bottom.'
-local TILE_LAYOUT_SETTING = 'tile_layout = "vertical"'
 
-local function floating_width_lines(configured)
-  local lines = {}
-  if not configured.tile_layout then lines[#lines + 1] = TILE_LAYOUT_SETTING end
-  for _, key in ipairs({ "total_width_percent", "sidebar_width_percent", "terminal_width_percent" }) do
-    if not configured[key] then lines[#lines + 1] = key .. " = " .. TERMINAL_DEFAULTS.floating_terminal[key] end
-  end
-  return lines
-end
+-- Every section and setting, in the order they are written: { key, default, check of a value }.
+-- A value of another type than the default, or one that fails the check, is ignored.
+local SECTIONS = {
+  { name = "recent_folder", { "max_cache_entry", 5, count } },
+  { name = "diff-repo-ignore", { "repositories", {} } },
+  {
+    name = "agent_float",
+    { "display_style", "tabs", display_style, comment = '# Display style: "tabs" or "tile".' },
+    { "window_bar_style", "vertical", direction },
+    { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
+    { "backend", "herdr", one_of("herdr", "tmux"),
+      comment = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.' },
+    { "prioritize_agent_task", true, comment = PRIORITIZE_COMMENT },
+    { "total_width_percent", 90, percent, comment = "# Percentage of the editor width." },
+    { "sidebar_width_percent", 31, percent,
+      comment = "# Percentages of the total float width. Unused width becomes the gap." },
+    { "terminal_width_percent", 69, percent },
+  },
+  {
+    name = "terminal_record",
+    { "enabled", true,
+      comment = "# Keep recent tmux terminal output in memory; :TerminalRecordDump writes it to a file." },
+    { "max_mb", 64, positive },
+  },
+  {
+    name = "floating_terminal",
+    { "display_style", "tile", display_style },
+    { "window_bar_style", "vertical", direction },
+    { "backend", "tmux", one_of("tmux", "shell") },
+    { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
+    { "total_width_percent", 100, percent },
+    { "sidebar_width_percent", 25, percent },
+    { "terminal_width_percent", 75, percent },
+  },
+  {
+    name = "terminal_split",
+    { "display_style", "tabs", display_style },
+    { "window_bar_style", "horizontal", direction },
+  },
+}
 
 -- The setting's old name: renamed, keeping its value, and its old comment replaced. Dropped
 -- instead when the new name is there too: a Neovim still running the old code adds it back.
@@ -55,7 +64,7 @@ local function migrate_prioritize(lines)
     local value = vim.trim(line:gsub("#.*$", ""))
     if value:match("^%[") then
       section = value
-    elseif section == "[" .. AGENT_FLOAT_SECTION .. "]" then
+    elseif section == "[agent_float]" then
       has_new = has_new or value:match("^prioritize_agent_task%s*=") ~= nil
       if value:match("^" .. OLD_PRIORITIZE_KEY .. "%s*=") then old[#old + 1] = index end
     end
@@ -81,106 +90,74 @@ function M.config_path()
     or (vim.fn.stdpath("data") .. "/global-settings.toml")
 end
 
+-- Calls visit(section, key, text, index) for every line that is not empty or a comment. A heading
+-- has neither key nor text; a line inside a list has only text.
+local function each_line(lines, visit)
+  local section
+  for index, line in ipairs(lines) do
+    local value = vim.trim((line:gsub("#.*$", "")))
+    local heading = value:match("^%[([^%]]+)%]$")
+    if heading then
+      section = heading
+      visit(section, nil, nil, index)
+    elseif section and value ~= "" then
+      local key, text = value:match("^([%w_]+)%s*=%s*(.*)$")
+      visit(section, key, text or value, index)
+    end
+  end
+end
+
+-- The lines that write the settings of a section, but not those in `present`.
+local function default_lines(section, present)
+  local lines = {}
+  for _, setting in ipairs(section) do
+    local key, default = setting[1], setting[2]
+    if not present[key] then
+      if setting.comment then lines[#lines + 1] = setting.comment end
+      local text = type(default) == "table" and "[]" or type(default) == "string" and '"' .. default .. '"'
+        or tostring(default)
+      lines[#lines + 1] = key .. " = " .. text
+    end
+  end
+  return lines
+end
+
+-- Writes the file when it is missing, and adds the sections and settings it does not have yet.
 function M.ensure_config(path)
   path = path or M.config_path()
   local exists = vim.fn.filereadable(path) == 1
-  local lines = exists and vim.fn.readfile(path) or {
-    "[recent_folder]", "max_cache_entry = " .. DEFAULT_MAX_CACHE_ENTRY,
-  }
-  local migrated = migrate_prioritize(lines)
-  local headings, floating_widths = {}, {}
-  local section, agent_float_line, has_display_style, has_bar_style, has_tile_layout, has_backend, floating_end
-  local has_prioritize
+  local lines = exists and vim.fn.readfile(path) or {}
+  local changed = migrate_prioritize(lines) or not exists
+
+  local present, last_line = {}, {}
+  each_line(lines, function(section, key, _, index)
+    present[section] = present[section] or {}
+    if key then present[section][key] = true end
+    last_line[section] = index
+  end)
+
+  local added = {}
+  for _, section in ipairs(SECTIONS) do
+    if present[section.name] then added[last_line[section.name]] = default_lines(section, present[section.name]) end
+  end
+  local result = {}
   for index, line in ipairs(lines) do
-    local value = vim.trim(line:gsub("#.*$", ""))
-    headings[value] = true
-    if value:match("^%[") then
-      section = value
-      if section == "[" .. AGENT_FLOAT_SECTION .. "]" then agent_float_line = index end
-      if section == "[floating_terminal]" then floating_end = index end
-    elseif section == "[" .. AGENT_FLOAT_SECTION .. "]" then
-      has_display_style = has_display_style or value:match("^display_style%s*=")
-      has_bar_style = has_bar_style or value:match("^window_bar_style%s*=")
-      has_tile_layout = has_tile_layout or value:match("^tile_layout%s*=")
-      has_backend = has_backend or value:match("^backend%s*=")
-      has_prioritize = has_prioritize or value:match("^prioritize_agent_task%s*=")
-    elseif section == "[floating_terminal]" and value ~= "" then
-      floating_end = index
-      local key = value:match("^([%w_]+)%s*=")
-      if key then floating_widths[key] = true end
+    result[#result + 1] = line
+    vim.list_extend(result, added[index] or {})
+  end
+  for _, section in ipairs(SECTIONS) do
+    if not present[section.name] then
+      if #result > 0 and result[#result] ~= "" then result[#result + 1] = "" end
+      result[#result + 1] = "[" .. section.name .. "]"
+      vim.list_extend(result, default_lines(section, {}))
     end
   end
-  local changed = not exists or migrated
-  local additions = {}
-  if agent_float_line then
-    local fields = {}
-    if not has_display_style then fields[#fields + 1] = DISPLAY_STYLE_SETTING end
-    if not has_bar_style then fields[#fields + 1] = 'window_bar_style = "vertical"' end
-    if not has_tile_layout then fields[#fields + 1] = TILE_LAYOUT_SETTING end
-    if not has_backend then vim.list_extend(fields, { BACKEND_COMMENT, BACKEND_SETTING }) end
-    if not has_prioritize then vim.list_extend(fields, { PRIORITIZE_COMMENT, PRIORITIZE_SETTING }) end
-    additions[agent_float_line] = fields
-  end
-  if floating_end then additions[floating_end] = floating_width_lines(floating_widths) end
-  for index = #lines, 1, -1 do
-    local fields = additions[index] or {}
-    for field = #fields, 1, -1 do
-      table.insert(lines, index + 1, fields[field])
-      changed = true
-    end
-  end
-  local sections = {
-    { "[" .. DIFF_REPO_IGNORE_SECTION .. "]", "repositories = []" },
-    {
-      "[" .. AGENT_FLOAT_SECTION .. "]",
-      '# Display style: "tabs" or "tile".',
-      DISPLAY_STYLE_SETTING,
-      'window_bar_style = "vertical"',
-      TILE_LAYOUT_COMMENT,
-      TILE_LAYOUT_SETTING,
-      BACKEND_COMMENT,
-      BACKEND_SETTING,
-      PRIORITIZE_COMMENT,
-      PRIORITIZE_SETTING,
-      "# Percentage of the editor width.",
-      "total_width_percent = " .. DEFAULT_AGENT_FLOAT.total_width_percent,
-      "# Percentages of the total float width. Unused width becomes the gap.",
-      "sidebar_width_percent = " .. DEFAULT_AGENT_FLOAT.sidebar_width_percent,
-      "terminal_width_percent = " .. DEFAULT_AGENT_FLOAT.terminal_width_percent,
-    },
-  }
-  sections[#sections + 1] = {
-    "[" .. TERMINAL_RECORD_SECTION .. "]",
-    "# Keep recent tmux terminal output in memory; :TerminalRecordDump writes it to a file.",
-    "enabled = " .. tostring(DEFAULT_TERMINAL_RECORD.enabled),
-    "max_mb = " .. DEFAULT_TERMINAL_RECORD.max_mb,
-  }
-  for _, name in ipairs({ "floating_terminal", "terminal_split" }) do
-    local defaults = TERMINAL_DEFAULTS[name]
-    local block = {
-      "[" .. name .. "]",
-      'display_style = "' .. defaults.display_style .. '"',
-      'window_bar_style = "' .. defaults.window_bar_style .. '"',
-      defaults.backend and ('backend = "' .. defaults.backend .. '"') or nil,
-    }
-    if name == "floating_terminal" then
-      block[#block + 1] = TILE_LAYOUT_COMMENT
-      vim.list_extend(block, floating_width_lines({}))
-    end
-    sections[#sections + 1] = block
-  end
-  for _, section in ipairs(sections) do
-    if not headings[section[1]] then
-      if #lines > 0 and lines[#lines] ~= "" then lines[#lines + 1] = "" end
-      vim.list_extend(lines, section)
-      changed = true
-    end
-  end
-  if changed then
+
+  if changed or #result > #lines then
     vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-    local ok, result = pcall(vim.fn.writefile, lines, path)
-    if not ok or result ~= 0 then
-      vim.notify("Could not write global settings: " .. tostring(result), vim.log.levels.WARN)
+    local ok, code = pcall(vim.fn.writefile, result, path)
+    if not ok or code ~= 0 then
+      vim.notify("Could not write global settings: " .. tostring(code), vim.log.levels.WARN)
     end
   end
   return path
@@ -194,77 +171,48 @@ local function file_stamp(path)
   return stat and ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
 end
 
+local function parse(text)
+  if text == "true" or text == "false" then return text == "true" end
+  return text:match('^"([^"]*)"$') or text:match("^'([^']*)'$") or tonumber(text)
+end
+
+-- The settings by section, with a dash in its name as an underscore.
 function M.read(path)
   path = path or M.config_path()
   local cached = cache[path]
-  if cached and cached.stamp == file_stamp(path) then return vim.deepcopy(cached.layout) end
-  path = M.ensure_config(path)
-  local layout = vim.deepcopy(TERMINAL_DEFAULTS)
-  layout[AGENT_FLOAT_SECTION] = vim.deepcopy(DEFAULT_AGENT_FLOAT)
-  local ok, lines = pcall(vim.fn.readfile, path)
-  if not ok then lines = {} end
+  if cached and cached.stamp == file_stamp(path) then return vim.deepcopy(cached.settings) end
+  M.ensure_config(path)
 
-  local section
-  local max_cache_entry = DEFAULT_MAX_CACHE_ENTRY
-  local terminal_record = vim.deepcopy(DEFAULT_TERMINAL_RECORD)
-  local ignored_repositories = {}
-  local reading_ignored_repositories = false
-  for _, line in ipairs(lines) do
-    local value = vim.trim(line:gsub("#.*$", ""))
-    local heading = value:match("^%[([^%]]+)%]$")
-    if heading then
-      section = heading
-      reading_ignored_repositories = false
-    elseif section == "recent_folder" then
-      local configured = value:match("^max_cache_entry%s*=%s*(%d+)%s*$")
-      configured = tonumber(configured)
-      if configured and configured >= 1 then
-        max_cache_entry = math.floor(configured)
-      end
-    elseif section == TERMINAL_RECORD_SECTION then
-      local enabled = value:match("^enabled%s*=%s*(%a+)$")
-      if enabled == "true" or enabled == "false" then terminal_record.enabled = enabled == "true" end
-      local megabytes = tonumber(value:match("^max_mb%s*=%s*([%d.]+)$"))
-      if megabytes and megabytes > 0 then terminal_record.max_mb = megabytes end
-    elseif layout[section] then
-      local settings = layout[section]
-      local key, raw = value:match("^([%w_]+)%s*=%s*([%d.]+)$")
-      local percent = tonumber(raw)
-      if type(settings[key]) == "number" and percent and percent >= 1 and percent <= 100 then
-        settings[key] = percent
-      end
-      local flag_key, flag = value:match("^([%w_]+)%s*=%s*(%a+)$")
-      if type(settings[flag_key]) == "boolean" and (flag == "true" or flag == "false") then
-        settings[flag_key] = flag == "true"
-      end
-      local name, style = value:match('^([%w_]+)%s*=%s*"([%a]+)"$')
-      if not name then name, style = value:match("^([%w_]+)%s*=%s*'([%a]+)'$") end
-      if name == "display_style" and (style == "tile" or style == "tabs") then settings[name] = style end
-      if name == "backend" and (BACKENDS[section] or {})[style] then settings.backend = style end
-      if name == "window_bar_style" and (style == "vertical" or style == "horizontal") then settings[name] = style end
-      if name == "tile_layout" and settings.tile_layout and (style == "vertical" or style == "horizontal") then
-        settings.tile_layout = style
-      end
-    elseif section == DIFF_REPO_IGNORE_SECTION then
-      local array = reading_ignored_repositories and value
-        or value:match("^repositories%s*=%s*(%[.*)$")
-      if array then
-        for repository in array:gmatch('"([^"]+)"') do
-          ignored_repositories[#ignored_repositories + 1] = repository
-        end
-        for repository in array:gmatch("'([^']+)'") do
-          ignored_repositories[#ignored_repositories + 1] = repository
-        end
-        reading_ignored_repositories = not array:find("%]")
-      end
+  local settings, known = {}, {}
+  for _, section in ipairs(SECTIONS) do
+    local values = {}
+    settings[section.name:gsub("-", "_")] = values
+    known[section.name] = { values = values }
+    for _, setting in ipairs(section) do
+      values[setting[1]] = vim.deepcopy(setting[2])
+      known[section.name][setting[1]] = setting
     end
   end
 
-  layout.recent_folder = { max_cache_entry = max_cache_entry }
-  layout.terminal_record = terminal_record
-  layout.diff_repo_ignore = { repositories = ignored_repositories }
-  cache[path] = { stamp = file_stamp(path), layout = layout }
-  return vim.deepcopy(layout)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  local list
+  each_line(ok and lines or {}, function(section, key, text)
+    local setting = key and (known[section] or {})[key]
+    if not text or key then list = nil end
+    if setting and type(setting[2]) == "table" and vim.startswith(text, "[") then
+      list = known[section].values[key]
+    elseif setting then
+      local value, check = parse(text), setting[3]
+      if type(value) == type(setting[2]) and (not check or check(value)) then known[section].values[key] = value end
+    end
+    if list then
+      for _, item in text:gmatch("([\"'])([^\"']+)%1") do list[#list + 1] = item end
+      if text:find("%]") then list = nil end
+    end
+  end)
+
+  cache[path] = { stamp = file_stamp(path), settings = settings }
+  return vim.deepcopy(settings)
 end
 
 function M.max_recent_folders(path)

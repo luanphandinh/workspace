@@ -259,6 +259,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_review_notes_follow_edits_and_become_a_message()
   end)
 
+  test("statusline shows percent signs of language server progress", function()
+    T.test_lsp_progress_keeps_percent_signs()
+  end)
+
   test("workspace changes are counted only when a diff opens", function()
     T.test_workspace_changes_count_only_when_a_diff_opens()
   end)
