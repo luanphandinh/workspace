@@ -213,15 +213,26 @@ function M.create(opts)
     return uv.fs_rename(temp, path) ~= nil
   end
 
+  -- Why each terminal that is gone ended, from hc's events ("exited", "killed", "server_stop"...).
+  local ended = {}
+
   -- The attach ended: the program exited (the terminal is gone with --rm), or this client was
   -- detached. A detached pane is dropped here; the next restore adopts it again.
+  -- "Not found" alone does not say the program exited: a core that was stopped has lost its
+  -- terminals too, and asking starts a new, empty one. So only a pane that hc says exited or was
+  -- closed did; any other is lost, and its saved session is kept.
   local function detached(pane)
     if state.leaving or state.buffers[pane.bufnr] ~= pane then return end
     local info = run({ "get", pane.address, "--json" })
     local live = info and info.state == "live"
     if not live and info then run_async({ "rm", pane.address }) end
-    if not live then hide_in_app(pane.address) end
-    finish(pane, live)
+    if not live then
+      hide_in_app(pane.address)
+      -- The event can arrive just after the attach ends.
+      vim.wait(500, function() return ended[pane.address] or not state.status_job end, 10)
+    end
+    local reason = ended[pane.address]
+    finish(pane, live or not (reason == "exited" or reason == "killed"))
   end
 
   -- TODO(nvim-terminal-engine): the reattach below exists because libvterm rewraps a pane on every
@@ -600,6 +611,7 @@ function M.create(opts)
     elseif kind == "foreground" then
       see(address, data)
     elseif kind == "finished" or kind == "removed" then
+      if kind == "finished" then ended[address] = data.reason end
       known[address] = nil
       set_status(address, nil)
     end

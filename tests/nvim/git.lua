@@ -1008,6 +1008,21 @@ local function test_file_window_made_from_panel_tile_looks_like_editor()
     assert_true(realpath(vim.api.nvim_buf_get_name(0)) == repo .. "/tracked.txt", "the diff's file did not open")
     assert_true(vim.api.nvim_get_current_win() == target, "the diff's file did not open in the file window")
     assert_editor_looks(target, "the file jumped to from the diff")
+
+    -- Options changed since that diff stay when a later view jumps back to the window.
+    close_diffview()
+    vim.api.nvim_set_current_win(target)
+    local wrap = not vim.wo[target].wrap
+    vim.wo[target].wrap = wrap
+    vim.cmd("DiffviewFileHistory")
+    wait_until("the file history", function()
+      view = require("diffview.lib").get_current_view()
+      return view and view.cur_entry and view.cur_layout and view.cur_layout:get_main_win().file ~= nil
+    end, 10000)
+    vim.api.nvim_set_current_win(view.cur_layout:get_main_win().id)
+    invoke_map("<leader>o")
+    assert_true(vim.api.nvim_get_current_win() == target, "the history's file did not open in the file window")
+    assert_true(vim.wo[target].wrap == wrap, "jumping from the history brought back the window's old wrap option")
   end, debug.traceback)
 
   close_diffview()
@@ -1073,7 +1088,7 @@ local function test_git_diff_repository_bar_from_workspace_root()
   write(grouped_repo .. "/README.md", { "grouped repository" })
   run({ "git", "add", "." }, grouped_repo)
   run({ "git", "commit", "-m", "grouped fixture" }, grouped_repo)
-  write(grouped_repo .. "/grouped-change.txt", { "grouped repository change" })
+  write(grouped_repo .. "/grouped-chänge.txt", { "grouped repository change" })
 
   vim.cmd("cd " .. vim.fn.fnameescape(first_repo))
   local source_tab = vim.api.nvim_get_current_tabpage()

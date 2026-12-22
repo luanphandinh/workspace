@@ -1378,6 +1378,14 @@ local function test_ctrl_f_uses_native_navigation()
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
     vim.api.nvim_feedkeys(vim.keycode("<C-f>"), "xt", false)
     assert_true(vim.api.nvim_win_get_cursor(0)[1] > 1, "Ctrl-F did not use native page-forward navigation")
+
+    vim.api.nvim_win_set_cursor(0, { 50, 0 })
+    vim.fn.setreg("/", "^line")
+    vim.v.searchforward = 1
+    vim.api.nvim_feedkeys("n", "xt", false)
+    assert_true(vim.api.nvim_win_get_cursor(0)[1] == 51, "n did not go to the next match")
+    vim.api.nvim_feedkeys("N", "xt", false)
+    assert_true(vim.api.nvim_win_get_cursor(0)[1] == 50, "N did not go back to the previous match")
   end, debug.traceback)
 
   if vim.api.nvim_buf_is_valid(original_buf) then
@@ -1431,8 +1439,11 @@ local function test_gitignore_toggle_updates_telescope()
     "}",
     "local map = vim.fn.maparg('<leader>-g', 'n', false, true)",
     "assert_true(type(map) == 'table' and type(map.callback) == 'function', 'gitignore toggle mapping is missing')",
-    "map.callback()",
     "local config = require('telescope.config')",
+    "local pick_window = config.pickers.find_files.get_selection_window",
+    "assert_true(pick_window, 'the file picker does not choose its window')",
+    "map.callback()",
+    "assert_true(config.pickers.find_files.get_selection_window == pick_window, 'the toggle dropped the file picker\\'s window choice')",
     "assert_true(vim.tbl_contains(config.values.vimgrep_arguments, '--no-ignore'), 'ignored grep results stayed hidden')",
     "assert_true(vim.tbl_contains(config.pickers.find_files.find_command, '--no-ignore'), 'ignored files stayed hidden')",
     "map.callback()",

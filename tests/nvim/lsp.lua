@@ -585,6 +585,10 @@ local function test_lsp_recursive_incoming_call_graph(repo)
     "top-level caller preview should focus the immediate child invocation"
   )
   assert_true(
+    vim.api.nvim_win_get_cursor(preview_win)[2] == recursive_call_site.character,
+    "the preview's cursor is not on the call: column " .. vim.api.nvim_win_get_cursor(preview_win)[2]
+  )
+  assert_true(
     preview_highlight_line() == recursive_call_site.line + 1,
     "source preview should highlight the top-level caller invocation"
   )

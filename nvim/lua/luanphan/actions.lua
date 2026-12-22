@@ -42,24 +42,12 @@ function M.set_gitignore_visible(visible)
     end)
   end
 
-  -- Update telescope to include/exclude gitignored files
-  local ignore_dot_git = { "%.git[/\\]" }
-  require("telescope").setup({
-    defaults = {
-      file_ignore_patterns = ignore_dot_git,
-      vimgrep_arguments = show_gitignore
-          and { "rg", "--color=never", "--no-heading", "--with-filename", "--line-number", "--column", "--smart-case", "--no-ignore" }
-          or { "rg", "--color=never", "--no-heading", "--with-filename", "--line-number", "--column", "--smart-case" },
-    },
-    pickers = {
-      find_files = {
-        file_ignore_patterns = ignore_dot_git,
-        find_command = show_gitignore
-            and { "rg", "--files", "--follow", "--no-ignore" }
-            or { "rg", "--files", "--follow" },
-      },
-    },
-  })
+  -- Only the two commands: Telescope's setup() would replace every other find_files option.
+  local config = require("telescope.config")
+  local extra = show_gitignore and { "--no-ignore" } or {}
+  config.values.vimgrep_arguments = vim.list_extend(
+    { "rg", "--color=never", "--no-heading", "--with-filename", "--line-number", "--column", "--smart-case" }, extra)
+  config.pickers.find_files.find_command = vim.list_extend({ "rg", "--files", "--follow" }, extra)
 end
 
 function M.toggle_gitignore()

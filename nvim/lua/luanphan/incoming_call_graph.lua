@@ -190,10 +190,8 @@ local function create_view(source_win, encoding)
 
     local start = location.range and location.range.start or { line = 0, character = 0 }
     local preview_line = math.max(1, math.min(start.line + 1, vim.api.nvim_buf_line_count(preview_source)))
-    local ok, preview_col = pcall(vim.lsp.util._get_line_byte_from_position, preview_source, start, self.encoding)
-    if not ok then
-      preview_col = 0
-    end
+    local preview_text = vim.api.nvim_buf_get_lines(preview_source, preview_line - 1, preview_line, false)[1] or ""
+    local preview_col = vim.str_byteindex(preview_text, self.encoding, start.character, false)
     vim.api.nvim_win_set_cursor(self.preview_win, { preview_line, preview_col })
     vim.api.nvim_win_call(self.preview_win, function()
       if self.preview_match then

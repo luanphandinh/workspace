@@ -5,7 +5,6 @@ local cycle_repository
 local click_repository_bar
 local close_workspace_diff
 local last_workspace_diff_repository = {}
-local code_window_state = {}
 
 local editor_window_options = {
   "colorcolumn",
@@ -320,25 +319,11 @@ local function ensure_editor_window(tab)
   return find_editor_window(tab) or create_editor_window(tab)
 end
 
-local function remember_code_window(tab)
-  local win = ensure_editor_window(tab)
-  if win then
-    local options = snapshot_window_options(win)
-    code_window_state[tab] = {
-      win = win,
-      options = options,
-    }
-  end
-end
-
 local function goto_file_edit()
   local lib = require("diffview.lib")
   local target_tab = lib.get_prev_non_view_tabpage()
-  local remembered = target_tab and code_window_state[target_tab] or nil
-  local target_win = remembered and is_editor_window(remembered.win) and remembered.win
-    or ensure_editor_window(target_tab)
-  local window_options = remembered and target_win == remembered.win and remembered.options
-    or (target_win and snapshot_window_options(target_win) or nil)
+  local target_win = ensure_editor_window(target_tab)
+  local window_options = target_win and snapshot_window_options(target_win)
 
   if target_tab and target_win then
     vim.api.nvim_tabpage_set_win(target_tab, target_win)
@@ -560,7 +545,7 @@ local function repository_worktree_stats(repo, done)
   git_all({
     status = { "git", "-C", repo, "status", "--porcelain", "--untracked-files=normal" },
     numstat = { "git", "-C", repo, "diff", "--numstat", "HEAD", "--" },
-    untracked = { "git", "-C", repo, "ls-files", "--others", "--exclude-standard" },
+    untracked = { "git", "-C", repo, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard" },
   }, function(results)
     local additions, deletions = parse_numstat(results.numstat.lines)
     for _, path in ipairs(results.untracked.lines or {}) do
@@ -1118,7 +1103,7 @@ local function with_diff_repository(action, has_diff)
   return function()
     local cwd = vim.fn.getcwd()
     if not current_tab_has_diffview() then
-      remember_code_window(vim.api.nvim_get_current_tabpage())
+      ensure_editor_window(vim.api.nvim_get_current_tabpage())
     end
     if close_or_focus_existing_diffview(cwd) then
       return

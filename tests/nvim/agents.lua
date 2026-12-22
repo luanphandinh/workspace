@@ -1496,6 +1496,29 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "assert(agent ~= 'cursor' or saved[1].model == 'gemini-example', 'the saved Cursor session lost its model: ' .. tostring(saved[1].model))",
   })
   if backend == "herdr" then
+    -- The core goes away while the editor is open: its panes end, but no agent exited.
+    run({
+      "agents.toggle()",
+      "local sessions = require('luanphan.agents.main').sessions",
+      "local buf = vim.api.nvim_get_current_buf()",
+      "assert(vim.b[buf].luanphan_view_thread_id == second, 'the remaining agent was not reattached')",
+      "assert(vim.system({ vim.env.LUANPHAN_HC_BINARY, 'server', 'stop' }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait().code == 0)",
+      "assert(vim.wait(5000, function()",
+      "  return not vim.iter(sessions.instances(false)):any(function(pane) return pane.bufnr == buf end)",
+      "end), 'the pane outlived the core')",
+      "vim.wait(300)",
+      "assert(#sessions.list() == 1, 'stopping the core forgot the saved agent')",
+    })
+    run({
+      "local launches = #vim.fn.readfile(root .. '/invocations')",
+      "agents.toggle()",
+      "local buf = vim.api.nvim_get_current_buf()",
+      "assert(vim.b[buf].luanphan_view_thread_id == second, 'the agent was not resumed after the core stopped')",
+      "assert(vim.wait(5000, function() return #vim.fn.readfile(root .. '/invocations') > launches end), 'the agent did not start')",
+      "vim.wait(300)",
+      "require('luanphan.view_container.terminal').send(buf, '\\4')",
+      "assert(vim.wait(5000, function() return #require('luanphan.agents.main').sessions.list() == 0 end), 'an agent that exited is still saved')",
+    })
     vim.system({ hc, "server", "stop" }, { env = hc_env }):wait()
     vim.fn.delete(vim.fn.expand("~/.local/state/herdr-core/") .. hc_session, "rf")
     return

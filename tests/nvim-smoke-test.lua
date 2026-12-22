@@ -131,7 +131,7 @@ local setup_ok, setup_err = xpcall(function()
     safe_cleanup_tests.editor_text_helpers()
   end)
 
-  test("Ctrl-F uses native page-forward navigation", function()
+  test("Ctrl-F pages forward natively, n and N go to the next and previous match", function()
     safe_cleanup_tests.ctrl_f_navigation()
   end)
 
