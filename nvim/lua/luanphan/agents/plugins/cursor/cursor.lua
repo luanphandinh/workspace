@@ -47,6 +47,51 @@ function M.item_icon(model)
   return M.icon
 end
 
+-- Prints the path of the file on the clipboard, or writes the clipboard's picture to argv 0 and
+-- prints that path. Fails when the clipboard holds neither. Not AppleScript: its `the clipboard`
+-- first converts a picture to every format it knows, seconds of CPU for a big one.
+local clipboard_path = [[
+ObjC.import("AppKit")
+function run(argv) {
+  const board = $.NSPasteboard.generalPasteboard
+  const url = board.stringForType("public.file-url")
+  if (!url.isNil()) return $.NSURL.URLWithString(url).path.js
+  let png = board.dataForType("public.png")
+  if (png.isNil()) {
+    const tiff = board.dataForType("public.tiff")
+    if (tiff.isNil()) throw new Error("no picture on the clipboard")
+    png = $.NSBitmapImageRep.imageRepWithData(tiff).representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
+  }
+  if (!png.writeToFileAtomically(argv[0], true)) throw new Error("could not write " + argv[0])
+  return argv[0]
+}]]
+
+-- Ctrl+V with a picture on the clipboard. cursor-agent 2026.12 on macOS saves the picture, then
+-- fails on its own helper's answer and pastes nothing, but it does take a pasted path as an image:
+-- so the path is pasted here. With no picture there, Cursor gets the key. Not needed any more once
+-- Ctrl+V works in a cursor-agent started outside Neovim.
+function M.bind(bufnr)
+  if vim.fn.has("mac") == 0 or require("luanphan.remote_tunnel").enabled() then return end
+  local pasting = false
+  vim.keymap.set("t", "<C-v>", function()
+    -- A held key repeats: one paste at a time.
+    if pasting then return end
+    pasting = true
+    -- Cursor's own folder for these, which the system empties by itself.
+    local dir = vim.fs.joinpath(vim.uv.os_tmpdir(), "cursor-agent-clipboard")
+    vim.fn.mkdir(dir, "p")
+    local file = ("%s/clip-%d.png"):format(dir, vim.uv.hrtime())
+    local command = { "osascript", "-l", "JavaScript", "-e", clipboard_path, file }
+    vim.system(command, { text = true, timeout = 5000 }, vim.schedule_wrap(function(result)
+      pasting = false
+      local path = result.code == 0 and vim.trim(result.stdout) or ""
+      -- Escaped as a terminal does for a file dropped on it.
+      local keys = path ~= "" and "\27[200~" .. path:gsub("[%s'\"()&\\]", "\\%0") .. " \27[201~" or "\22"
+      require("luanphan.view_container.terminal").send(bufnr, keys)
+    end))
+  end, { buffer = bufnr, silent = true, desc = "Paste the clipboard's image" })
+end
+
 function M.resume(id)
   return { "--resume", id }
 end

@@ -123,6 +123,8 @@ function M.create(owner, opts)
 
   local function bind_actions(bufnr, sidebar)
     if sidebar and opts.toggle then vim.keymap.set("n", opts.hint_open, opts.toggle, { buffer = bufnr }) end
+    local provider = not sidebar and providers[vim.b[bufnr].luanphan_view_kind]
+    if provider and provider.bind then provider.bind(bufnr) end
   end
 
   local container = views.create(vim.tbl_extend("force", {

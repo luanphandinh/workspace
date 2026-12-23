@@ -1151,6 +1151,7 @@ local function write_fake_agent(root, agent, ids)
       -- As Cursor: the session start hook runs for a new session, not for a resumed one.
       [[[ "$1" = "--resume" ] || printf '{"hook_event_name":"sessionStart","conversation_id":"%s","model_id":"gemini-example"}\n' "$id" | "$hook" >/dev/null]],
       "while IFS= read -r phase; do",
+      [[  case "$phase" in *clip-*) printf '%s\n' "$phase" >> "$TEST_AGENT_LOG.pasted" ;; esac]],
       [[  case "$phase" in submit) state="⏳ Working ..." ;; stop) state="✅ Ready" ;;]],
       -- A prompt after another model was picked.
       [[    model*) printf '{"hook_event_name":"beforeSubmitPrompt","conversation_id":"%s","model":"%s"}\n' "$id" "${phase#model }" | "$hook" >/dev/null ;;]],
@@ -1159,6 +1160,14 @@ local function write_fake_agent(root, agent, ids)
       "  esac",
       '  printf "\\033]0;Example %s - %s\\007" "${id##*-}" "$state"',
       "done",
+    })
+    -- The clipboard, as the Ctrl+V key of a Cursor pane reads it: a picture while the file is there.
+    write_executable(root .. "/bin/osascript", {
+      "#!/bin/sh",
+      '[ -e "$TEST_AGENT_LOG.picture" ] || exit 1',
+      'echo run >> "$TEST_AGENT_LOG.reads"',
+      "sleep 0.2",
+      [[for file; do :; done; printf '%s\n' "$file"]],
     })
   end
 end
@@ -1276,6 +1285,28 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(vim.b[second_buf].luanphan_view_status == 'idle', 'another Cursor terminal was marked working')",
     "  send(buf, 'stop\\n')",
     "  assert(vim.wait(3000, function() return vim.b.luanphan_view_status == 'done' end), 'Cursor kept its working status')",
+    -- Ctrl+V pastes the path of the clipboard's picture; with no picture there Cursor gets the key.
+    "  if vim.fn.has('mac') == 1 and not require('luanphan.remote_tunnel').enabled() then",
+    "    local terminal, sent = require('luanphan.view_container.terminal'), {}",
+    "    terminal.send = function(target, bytes) sent[#sent + 1] = { target, bytes } return send(target, bytes) end",
+    "    local log = vim.env.TEST_AGENT_LOG",
+    "    vim.fn.writefile({}, log .. '.picture')",
+    "    for _ = 1, 5 do vim.fn.maparg('<C-v>', 't', false, true).callback() end",
+    "    assert(vim.wait(3000, function() return #sent == 1 end), 'Ctrl+V did not paste the picture')",
+    "    vim.wait(400)",
+    "    assert(#sent == 1 and #vim.fn.readfile(log .. '.reads') == 1, 'a held Ctrl+V pasted more than once')",
+    "    local path = sent[1][2]:match('^\\27%[200~(/.*/cursor%-agent%-clipboard/clip%-%d+%.png) \\27%[201~$')",
+    "    assert(path and sent[1][1] == buf, 'Ctrl+V did not paste the path of the picture: ' .. vim.inspect(sent))",
+    "    send(buf, '\\n')",
+    "    assert(vim.wait(3000, function()",
+    "      return vim.fn.filereadable(log .. '.pasted') == 1 and vim.fn.readfile(log .. '.pasted')[1]:find(path, 1, true)",
+    "    end), 'the path did not reach Cursor')",
+    "    vim.fn.delete(log .. '.picture')",
+    "    vim.fn.maparg('<C-v>', 't', false, true).callback()",
+    "    assert(vim.wait(3000, function() return #sent == 2 end) and sent[2][2] == '\\22', 'without a picture Cursor did not get Ctrl+V')",
+    "    send(buf, '\\n\\n')",
+    "    terminal.send = send",
+    "  end",
     -- The maker of a pane's model has its icon beside Cursor's own, in the pane's sidebar row.
     -- A pane's sidebar row, from the right edge: its status, the icon of its model's maker, then
     -- Cursor's own icon. With one of Cursor's own models, its icon has the maker's column.
