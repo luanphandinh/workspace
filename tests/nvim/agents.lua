@@ -3040,8 +3040,10 @@ local function test_remote_window()
     '[ "$1" = -- ] && shift',
     "unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME NVIM NVIM_APPNAME",
     '[ "$host" = example-bare ] && PATH=/usr/bin:/bin',
-    "HOME=" .. vim.fn.shellescape(remote_home) .. ' SHELL=/bin/sh PATH="$PATH" exec /bin/sh -c "$1"',
+    "HOME=" .. vim.fn.shellescape(remote_home) .. ' SHELL=/bin/sh PATH="$PATH" HOST_PATH="$PATH" exec /bin/sh -c "$1"',
   })
+  -- The host's login shell: some systems' /etc/profile sets PATH anew, without this Neovim's folder.
+  write(remote_home .. "/.profile", { 'PATH="$HOST_PATH"' })
   write(root .. "/bin/fake-neovide", { "#!/bin/sh", 'printf "%s\\n" "$@" >> ' .. vim.fn.shellescape(root .. "/neovide-args") })
   vim.fn.setfperm(root .. "/bin/fake-ssh", "rwxr-xr-x")
   vim.fn.setfperm(root .. "/bin/fake-neovide", "rwxr-xr-x")

@@ -187,6 +187,7 @@ mise_node() {
 			MISE_CONFIG_DIR="$mise_config" \
 			MISE_CACHE_DIR="$tmp/mise-cache" \
 			MISE_STATE_DIR="$tmp/mise-state" \
+			MISE_TRUSTED_CONFIG_PATHS="$(cd "$tmp" && pwd -P):$tmp" \
 			"$mise_data/shims/node" --version
 	)
 }

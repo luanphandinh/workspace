@@ -572,12 +572,15 @@ local function test_flow_line_navigation()
   assert_true(ok, tostring(err))
 end
 
-local function test_adjacent_project_discovery(repo, worktree)
+-- Its own repositories: in the shared one an earlier test can leave a workspaces folder, which makes
+-- that repository the station.
+local function test_adjacent_project_discovery()
   local api = worktree_test_api()
   local original_cwd = vim.fn.getcwd()
-  local nested = repo .. "/nested"
-  vim.fn.mkdir(nested, "p")
-  vim.cmd("cd " .. vim.fn.fnameescape(nested))
+  local current, adjacent = temp_root .. "/adjacent/current", temp_root .. "/adjacent/other"
+  for _, path in ipairs({ current .. "/nested", adjacent }) do vim.fn.mkdir(path, "p") end
+  for _, path in ipairs({ current, adjacent }) do run({ "git", "init", "-b", "main" }, path) end
+  vim.cmd("cd " .. vim.fn.fnameescape(current .. "/nested"))
 
   local projects, current_root = api.list_all_project_repos()
   local found = {}
@@ -585,9 +588,9 @@ local function test_adjacent_project_discovery(repo, worktree)
     found[realpath(project.path)] = true
   end
 
-  assert_true(realpath(current_root) == realpath(repo), "project discovery did not resolve the current git root")
-  assert_true(found[realpath(repo)] == true, "project discovery omitted the current repository")
-  assert_true(found[realpath(worktree)] == true, "project discovery omitted an adjacent git worktree")
+  assert_true(realpath(current_root) == realpath(current), "project discovery did not resolve the current git root")
+  assert_true(found[realpath(current)] == true, "project discovery omitted the current repository")
+  assert_true(found[realpath(adjacent)] == true, "project discovery omitted an adjacent repository")
   assert_true(vim.fn.exists(":ProjectSwitch") == 2, "ProjectSwitch command is missing")
 
   vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))

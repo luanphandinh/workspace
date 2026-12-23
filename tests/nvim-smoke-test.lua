@@ -453,7 +453,7 @@ local setup_ok, setup_err = xpcall(function()
   end)
 
   test("adjacent project picker discovers sibling git repositories", function()
-    T.test_adjacent_project_discovery(repo, worktree)
+    T.test_adjacent_project_discovery()
   end)
 
   test("navigation pickers order destinations by most recent visit", function()

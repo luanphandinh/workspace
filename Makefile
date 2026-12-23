@@ -54,14 +54,20 @@ upgrade-deps: nix-install ## Update Nix dependency lockfile and install the upda
 	. ./scripts/nix-profile.sh && nix --extra-experimental-features 'nix-command flakes' flake update
 	$(MAKE) setup-deps
 
+# `profile upgrade` reads the folder the profile was installed from. When that is another checkout, this
+# one replaces it; it is built first, so a failed build leaves the installed tools alone.
 setup-deps: ## Setup deps
 setup-deps: nix-install homebrew-install
 	test -f flake.lock
 	. ./scripts/nix-profile.sh && \
-		if nix --extra-experimental-features 'nix-command flakes' profile list | awk '/^Name:.*workspace-deps/ { found = 1 } END { exit !found }'; then \
-			nix --extra-experimental-features 'nix-command flakes' profile upgrade --no-update-lock-file workspace-deps; \
+		nix() { command nix --extra-experimental-features 'nix-command flakes' "$$@"; } && \
+		installed=$$(nix profile list | awk '/^Name:/ { found = /workspace-deps/ } found && /^Original flake URL:/ { print $$NF }') && \
+		if [ "$$installed" = "path:$(CURDIR)" ]; then \
+			nix profile upgrade --no-update-lock-file workspace-deps; \
 		else \
-			nix --extra-experimental-features 'nix-command flakes' profile add --no-update-lock-file "path:$(CURDIR)#workspace-deps"; \
+			nix build --no-link --no-update-lock-file "path:$(CURDIR)#workspace-deps" && \
+			if [ -n "$$installed" ]; then nix profile remove workspace-deps; fi && \
+			nix profile add --no-update-lock-file "path:$(CURDIR)#workspace-deps"; \
 		fi && \
 		if ! command -v mise >/dev/null 2>&1; then \
 			echo "setup-deps: mise is not on PATH after installing the Nix profile ($$PATH)" >&2; \

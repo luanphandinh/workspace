@@ -278,7 +278,6 @@ function M.create(opts)
       end
       pane.alt = alt
     end
-    pane.painted = job
     local launch = pane.launch
     if launch and not launch.written then
       launch.written = true
@@ -315,6 +314,9 @@ function M.create(opts)
         stop_replaced()
       end
       if pane.job == job and data ~= "" then show_output(pane, job, data) end
+      -- Only now: hc greets a client a few milliseconds before the screen, and lines that change
+      -- in between are still those of the size before.
+      if not held and pane.job == job then pane.painted = job end
     end
     job = vim.fn.jobstart({ binary, "attach", pane.address, "--history", tostring(history) }, {
       pty = true, width = width, height = height, clear_env = true, env = environment(),
