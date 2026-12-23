@@ -233,6 +233,7 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	end
 	if scratch then vim.api.nvim_buf_delete(scratch, { force = true }) end
 	self.tile_windows = windows
+	self.tile_order = vim.tbl_map(function(pane) return pane.win end, panes)
 	self.tile_dividers, self.tile_share_key, self.tile_frame = dividers, key, { geometry, #tabs, tile_layout }
 	tiled[self] = true
 	close_unused_tiles(anchor, windows)
@@ -243,6 +244,25 @@ end
 function M.reset_tile_sizes(self)
 	if not self.tile_anchor or not self.tile_shares or not self.tile_shares[self.tile_share_key] then return end
 	self.tile_shares[self.tile_share_key] = nil
+	self:relayout()
+end
+
+-- The left side of the closest left and right split that holds the focused tile takes `share` of
+-- its width. The splits around that one keep their sizes.
+function M.shift_tiles(self, share)
+	if not self.tile_anchor then return end
+	local focused = vim.iter(self.tile_order):enumerate():find(function(_, win) return win == vim.api.nvim_get_current_win() end)
+	if not focused then return end
+	-- Line N has tile N on one side and all the later tiles on the other.
+	local line = math.min(focused, #self.tile_dividers)
+	while line > 0 and self.tile_dividers[line].axis ~= "width" do line = line - 1 end
+	if line == 0 then return end
+	self.tile_shares = self.tile_shares or {}
+	local shares = vim.tbl_extend("force", {}, self.tile_shares[self.tile_share_key] or {})
+	shares[line] = share
+	local geometry, count, tile_layout = unpack(self.tile_frame)
+	if not tile_geometry(geometry, count, tile_layout, shares) then return end
+	self.tile_shares[self.tile_share_key] = shares
 	self:relayout()
 end
 

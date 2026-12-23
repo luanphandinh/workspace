@@ -5,12 +5,15 @@ local function one_of(...)
   return function(value) return vim.tbl_contains(allowed, value) end
 end
 local function percent(value) return value >= 1 and value <= 100 end
+local function more_than_half(value) return value > 50 and value < 100 end
 local function count(value) return value >= 1 and value % 1 == 0 end
 local function positive(value) return value > 0 end
 
 local display_style = one_of("tabs", "tile")
 local direction = one_of("vertical", "horizontal")
 local TILE_LAYOUT_COMMENT = '# Tile layout: "vertical" splits left and right first, "horizontal" top and bottom.'
+local TILE_SHIFT_COMMENT =
+  "# <leader>> gives the tiles on the left this percentage of the width, <leader>< the ones on the right."
 local PRIORITIZE_COMMENT =
   "# An agent that starts working or finishes moves its workspace to the top; one that finishes is highlighted until you go back to it."
 local OLD_PRIORITIZE_KEY = "prioritize_finished_task"
@@ -25,6 +28,7 @@ local SECTIONS = {
     { "display_style", "tabs", display_style, comment = '# Display style: "tabs" or "tile".' },
     { "window_bar_style", "vertical", direction },
     { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
+    { "tile_shift_percent", 70, more_than_half, comment = TILE_SHIFT_COMMENT },
     { "backend", "herdr", one_of("herdr", "tmux"),
       comment = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.' },
     { "prioritize_agent_task", true, comment = PRIORITIZE_COMMENT },
@@ -45,6 +49,7 @@ local SECTIONS = {
     { "window_bar_style", "vertical", direction },
     { "backend", "tmux", one_of("tmux", "shell") },
     { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
+    { "tile_shift_percent", 70, more_than_half, comment = TILE_SHIFT_COMMENT },
     { "total_width_percent", 100, percent },
     { "sidebar_width_percent", 25, percent },
     { "terminal_width_percent", 75, percent },

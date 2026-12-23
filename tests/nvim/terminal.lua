@@ -224,6 +224,21 @@ wait(function()
   return vim.deep_equal(config(first), left) and vim.deep_equal(config(second), right)
     and same_grid(first) and same_grid(second)
 end, "the key for equal tiles split them evenly again")
+-- The right tile is focused: <leader>> still gives the left one the larger share.
+for _, shift in ipairs({ { "<leader>>", 0.7 }, { "<leader><lt>", 0.3 } }) do
+  key(shift[1])
+  local total = left.width + right.width + 4
+  wait(function()
+    return config(first).width + 2 == math.floor(total * shift[2] + 0.5)
+      and config(first).width + config(second).width + 4 == total and same_grid(first) and same_grid(second)
+  end, shift[1] .. " gave the left tile its share")
+  assert(active() == second, shift[1] .. " moved the focus")
+end
+key("<leader>=")
+wait(function()
+  return vim.deep_equal(config(first), left) and vim.deep_equal(config(second), right)
+    and same_grid(first) and same_grid(second)
+end, "the key for equal tiles undid the shifts")
 local pane = require("luanphan.view_container.tmux.pane").for_buffer(api.nvim_get_current_buf())
 local client = pane.client
 vim.wait(50, function() return false end)

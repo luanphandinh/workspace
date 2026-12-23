@@ -1403,6 +1403,61 @@ key('<C-S-j>')
 assert(api.nvim_get_current_win() == moved_win and config(left).col == full.col and config(upper).row < config(lower).row,
   'moving right and down did not restore the original order')
 
+-- <leader>> gives the left side of the closest side by side split around the focused tile 70% of
+-- its width, <leader>< the right side, whichever side is focused; the splits around it stay.
+-- <leader>= makes them even again.
+do
+  key('<leader>nt')
+  local corner = api.nvim_get_current_buf()
+  assert(#floats() == 5 and config(corner).row == config(lower).row, 'the fourth pane is not beside the third')
+  local bufs = { left, upper, lower, corner }
+  local function frames()
+    return vim.tbl_map(function(buf)
+      local c = config(buf)
+      return { c.row, c.col, c.width + 2, c.height }
+    end, bufs)
+  end
+  local even = frames()
+  local total = even[1][3] + even[2][3]
+  -- `outer` and `inner`: the shares of the left side in the first split and in the bottom right one.
+  local function check(keys, focus, outer, inner, what)
+    for _, buf in ipairs(bufs) do
+      if buf == focus then api.nvim_set_current_win(vim.fn.bufwinid(buf)) end
+    end
+    for _, lhs in ipairs(keys) do key(lhs) end
+    local now = frames()
+    local first = math.floor(total * outer + 0.5)
+    -- An even split leaves the spare column on the right; a set share is rounded.
+    local third = math.floor((total - first) * inner + (inner == 0.5 and 0 or 0.5))
+    assert(now[1][3] == first and now[2][3] == total - first and now[3][3] == third and now[4][3] == total - first - third
+      and now[2][2] == now[1][2] + first and now[4][2] == now[3][2] + third, what .. ': ' .. vim.inspect(now))
+    for index = 1, 4 do
+      assert(now[index][1] == even[index][1] and now[index][4] == even[index][4], what .. ' changed a row or a height')
+    end
+    assert(api.nvim_get_current_buf() == focus, what .. ' moved the focus')
+  end
+  check({ '<leader>>' }, left, 0.7, 0.5, 'shift right from the left tile')
+  check({ '<leader>>' }, left, 0.7, 0.5, 'the same shift again')
+  check({ '<leader><lt>' }, left, 0.3, 0.5, 'shift left from the left tile')
+  check({ '<leader>>' }, upper, 0.7, 0.5, 'shift right from the top right tile')
+  check({ '<leader>=', '<leader>>' }, corner, 0.5, 0.7, 'shift right from the nested right tile')
+  check({ '<leader><lt>' }, lower, 0.5, 0.3, 'shift left from the nested left tile')
+  check({ '<leader>>' }, upper, 0.7, 0.3, 'shift the outer split with the nested one shifted')
+  local path = vim.g.luanphan_global_settings_path
+  local saved = vim.fn.readfile(path)
+  assert(vim.tbl_contains(saved, 'tile_shift_percent = 70'), 'the shift setting was not written with its default')
+  vim.fn.writefile(vim.tbl_map(function(line)
+    return (line:gsub('^tile_shift_percent = 70$', 'tile_shift_percent = 60'))
+  end, saved), path)
+  check({ '<leader>=', '<leader>>' }, corner, 0.5, 0.6, 'shift by the configured share')
+  vim.fn.writefile(saved, path)
+  key('<leader>=')
+  assert(vim.deep_equal(frames(), even), 'the key for equal tiles did not undo the shifts')
+  vim.cmd.quit()
+  assert(vim.wait(3000, function() return #floats() == 4 and api.nvim_get_current_buf() == lower end),
+    'closing the fourth pane did not return to the third')
+end
+
 key('<leader>nw')
 local other_window = api.nvim_get_current_buf()
 assert(#floats() == 2 and window_bar():find('Window 2', 1, true), 'new window did not show its own shell')

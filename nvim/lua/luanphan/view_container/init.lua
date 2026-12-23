@@ -13,7 +13,8 @@ local M = vim.tbl_extend("force", window, {
 	select = picker.select, compact_picker_opts = picker.compact_opts, layout = geometry.layout,
 })
 local Container = { reserve = tabs.reserve, render = tabs.render,
-	refresh_tile_highlights = tiles.refresh_tile_highlights, reset_tile_sizes = tiles.reset_tile_sizes }
+	refresh_tile_highlights = tiles.refresh_tile_highlights, reset_tile_sizes = tiles.reset_tile_sizes,
+	shift_tiles = tiles.shift_tiles }
 Container.__index = Container
 local watched_layouts = setmetatable({}, { __mode = "k" })
 local resize_timer
@@ -250,6 +251,7 @@ end
 function Container:display(anchor, context, layout)
 	local geometry, style = layout.body, layout.display_style
 	local options = self.opts.editor
+	self.tile_shift_percent = layout.tile_shift_percent
 	if not options then return tiles.display(self, anchor, context, geometry, style, nil, layout.tile_layout) end
 	editor.register(self, anchor, context)
 	local visible
@@ -593,6 +595,14 @@ function Container:bind_tile_moves(bufnr, context)
 	end
 	vim.keymap.set("n", "<leader>=", function() self:reset_tile_sizes() end,
 		{ buffer = bufnr, silent = true, desc = "Make tiles equal size" })
+	local function shift(left)
+		local percent = self.tile_shift_percent
+		self:shift_tiles((left and percent or 100 - percent) / 100)
+	end
+	vim.keymap.set("n", "<leader>>", function() shift(true) end,
+		{ buffer = bufnr, silent = true, desc = "Give the left tiles more width" })
+	vim.keymap.set("n", "<leader><lt>", function() shift(false) end,
+		{ buffer = bufnr, silent = true, desc = "Give the right tiles more width" })
 end
 
 function Container:cycle(context, step)

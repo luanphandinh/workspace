@@ -69,7 +69,9 @@ function M.layout(settings, opts)
     body, bar = M.float_geometry(frame, settings)
   end
   return { body = body, bar = bar, display_style = settings.display_style, bar_style = settings.window_bar_style,
-    tile_layout = settings.tile_layout }
+    tile_layout = settings.tile_layout,
+    -- The terminal split shows tabs by default and has no setting of its own for this.
+    tile_shift_percent = settings.tile_shift_percent or 70 }
 end
 
 return M
