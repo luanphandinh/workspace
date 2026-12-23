@@ -61,17 +61,9 @@ return {
     ft = { "markdown", "rmd" },
     build = "cd app && npx --yes yarn install",
     init = function()
-      local preview_port = tonumber(vim.env.NEOVIDE_MARKDOWN_PREVIEW_PORT)
-      local remote_tunnel = require("luanphan.remote_tunnel").enabled()
-
       vim.g.mkdp_auto_close = 0
       vim.g.mkdp_theme = "light"
       vim.g.mkdp_filetypes = { "markdown", "rmd" }
-      if preview_port and remote_tunnel then
-        vim.g.mkdp_port = tostring(preview_port)
-        vim.g.mkdp_echo_preview_url = 1
-        vim.g.mkdp_browserfunc = "WorkspaceRemoteTunnelOpen"
-      end
       vim.g.mkdp_preview_options = {
         disable_sync_scroll = 1,
         toc = { containerClass = "preview-toc", level = { 1, 2, 3, 4, 5, 6 } },

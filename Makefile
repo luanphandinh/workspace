@@ -28,7 +28,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -266,7 +266,7 @@ neovide: setup-deps fonts-install neovide-config
 neovide-config: ## Install Neovide configuration on macOS
 ifeq ($(UNAME),Darwin)
 	test -d ~/.config/neovide || mkdir -p ~/.config/neovide
-	sed "s#@HOME@#$$HOME#g" ./neovide/config.toml > ~/.config/neovide/config.toml
+	cp ./neovide/config.toml ~/.config/neovide/config.toml
 else
 	@echo "neovide-config: skipped; macOS-only"
 endif
@@ -286,7 +286,7 @@ workspace-bin: ## Install ./bin scripts and workspace shell setup
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc
 
-test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test neovide-remote-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
+test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling
@@ -334,8 +334,8 @@ epoch-tools-test: ## Run epoch conversion command smoke tests
 base64-tools-test: ## Run Base64 conversion command smoke tests
 	sh ./tests/base64-tools-smoke-test.sh
 
-neovide-remote-test: ## Run remote Neovide smoke tests
-	sh ./tests/neovide-remote-smoke-test.sh
+tunnel-status-test: ## Run smoke tests of the tunnel's status in Neovim
+	sh ./tests/tunnel-status-smoke-test.sh
 
 tunnel-test: ## Run workspace tunnel smoke tests
 	sh ./tests/tunnel-smoke-test.sh

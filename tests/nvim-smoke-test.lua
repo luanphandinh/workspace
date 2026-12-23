@@ -60,7 +60,6 @@ local agent_tests = {
   lifecycle = T.test_agent_terminal_lifecycle,
   panel_shells = T.test_panel_shell_sessions,
   herdr_panel = T.test_herdr_agents_panel,
-  remote_window = T.test_remote_window,
   reference_links = T.test_terminal_reference_links,
   reference_view = T.test_agent_terminal_reference_restores_view,
   send_selection = T.test_leader_a_sends_visual_selection_to_active_agent,
@@ -337,14 +336,6 @@ local setup_ok, setup_err = xpcall(function()
     T.test_remote_clipboard_references()
   end)
 
-  test("Neovide detach clears stale option callbacks", function()
-    T.test_neovide_detach_clears_option_callbacks()
-  end)
-
-  test("Neovide detach restores tmux clipboard across reconnects", function()
-    T.test_neovide_detach_restores_tmux_clipboard()
-  end)
-
   test("agent terminal paths become editor reference links", function()
     agent_tests.reference_links()
   end)
@@ -378,7 +369,6 @@ local setup_ok, setup_err = xpcall(function()
   test("agents panel on herdr-core runs in hc, keeps scrollback, follows workspace switches and reopens after a restart", function()
     agent_tests.herdr_panel(repo)
   end)
-  test("a remote host, picked from the SSH config, opens as its own Neovim in a Neovide window, started there once and kept running", agent_tests.remote_window)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
   test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)

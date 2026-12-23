@@ -211,7 +211,7 @@ local function current_codex_terminal()
 end
 
 function M.enabled()
-  return vim.env.WORKSPACE_REMOTE_TUNNEL ~= nil or vim.env.SSH_TTY ~= nil or vim.env.SSH_CONNECTION ~= nil
+  return vim.env.SSH_TTY ~= nil or vim.env.SSH_CONNECTION ~= nil
 end
 
 function M.statusline()
@@ -240,15 +240,6 @@ function M.open_url(url)
     end)
   end)
   return true
-end
-
-function M.setup_url_opener()
-  _G.workspace_remote_tunnel_open = M.open_url
-  vim.cmd([[
-    function! WorkspaceRemoteTunnelOpen(url) abort
-      call v:lua.workspace_remote_tunnel_open(a:url)
-    endfunction
-  ]])
 end
 
 function M.clipboard_reference(output)
@@ -330,7 +321,6 @@ function M.setup()
     end,
   })
 
-  M.setup_url_opener()
   vim.keymap.set("t", "<C-v>", function()
     if M.paste_clipboard_item() then
       return

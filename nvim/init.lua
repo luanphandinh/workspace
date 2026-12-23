@@ -4,7 +4,6 @@ vim.g.maplocalleader = " "
 require("luanphan.remote_tunnel").setup()
 require("luanphan.neovide").setup()
 require("luanphan.ssh_clipboard").setup()
-require("luanphan.remote_window")
 require("luanphan.terminal_colors").setup()
 require("luanphan.image_view").setup()
 
