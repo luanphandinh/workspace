@@ -2571,6 +2571,44 @@ for _, started_here in ipairs({ helper, plain }) do
   vim.system({ hc, "rm", started_here.address }, { env = app_env }):wait()
 end
 wait("the helper agent's pane gone", function() return pane_of(helper.address) == nil end)
+-- A shell the app opens with no `herdr.space` label joins once the app's layout lists it in a
+-- space; one of another machine's space does not (its address names that machine's terminal).
+local function layout_rpc(method, params)
+  local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n"
+  local out = vim.system({ hc, "connect" }, { text = true, stdin = request, env = app_env }):wait().stdout
+  return vim.json.decode(vim.split(out, "\n")[1])
+end
+local function add_to_layout(address, machine)
+  for _ = 1, 5 do
+    local current = layout_rpc("doc.get", { name = "herdr-app" }).result
+    local layout = type(current.value) == "table" and current.value or {}
+    layout.spaces = type(layout.spaces) == "table" and layout.spaces or {}
+    table.insert(layout.spaces, { id = "sp-" .. address, name = "", folder = vim.fn.getcwd(), machine = machine, tabs = {
+      { id = "tb-" .. address, name = "", root = { id = "tb-" .. address, type = "row", children = {
+        { id = "pd-" .. address, type = "block", content = { terminal = address } },
+      } } },
+    } })
+    if not layout_rpc("doc.set", { name = "herdr-app", value = layout, version = current.version }).error then return end
+  end
+  error("could not add " .. address .. " to the app layout")
+end
+local app_shell = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--", "/bin/sh", "-c", "sleep 30" }, { text = true, env = app_env }):wait().stdout)
+local remote_shell = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--", "/bin/sh", "-c", "sleep 30" }, { text = true, env = app_env }):wait().stdout)
+vim.wait(500)
+assert(pane_of(app_shell.address) == nil, "a shell outside the app layout joined the panel")
+add_to_layout(remote_shell.address, "other-machine")
+add_to_layout(app_shell.address)
+wait("the app layout's shell as a pane", function() return pane_of(app_shell.address) ~= nil end)
+assert(vim.b[pane_of(app_shell.address)].luanphan_view_kind == "terminal",
+  "the app layout's shell is a " .. tostring(vim.b[pane_of(app_shell.address)].luanphan_view_kind))
+assert(pane_of(remote_shell.address) == nil, "a terminal of another machine's space joined the panel")
+for _, started_here in ipairs({ app_shell, remote_shell }) do
+  vim.system({ hc, "kill", started_here.address }, { env = app_env }):wait()
+  vim.system({ hc, "rm", started_here.address }, { env = app_env }):wait()
+end
+wait("the app layout shell's pane gone", function() return pane_of(app_shell.address) == nil end)
 -- A program that hides the terminal's cursor and paints its own, one cell in reverse video (the
 -- cursor agent does): the terminal's real cursor sits on that cell, follows it, and leaves when
 -- an update paints none. The program draws from where it left the cursor, so its lines stay whole.

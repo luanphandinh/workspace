@@ -452,11 +452,15 @@ function M.create(opts)
     }
   end
 
-  -- Terminals of other hc clients. One that the herdr app placed in a space (it carries a
-  -- `herdr.space` label), or any other one running an agent (an agent started with `hc run`),
+  -- Terminals of other hc clients. One that the herdr app placed in a space (its layout document
+  -- lists it, or it carries a `herdr.space` label), or any other one running an agent (an agent
+  -- started with `hc run`),
   -- becomes a pane of this panel: it gets the panel's labels, so every Neovim lists it from then
   -- on, and its kind follows the program hc sees running in it. Other programs stay out.
   local known, external = {}, nil
+  -- Terminals in this core's spaces of the app's layout document: the app keeps a terminal's
+  -- space there (older apps also labelled it `herdr.space`), so a shell it opens counts as placed.
+  local in_app = {}
 
   -- Names hc gives the running program: what it reports as itself, then its process.
   local function program_names(item)
@@ -529,7 +533,7 @@ function M.create(opts)
       if not record or not record.data.external then return end
     elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
       -- Outside the app's spaces only an agent joins; it may show as a shell until hc sees it.
-      local kind = external.kind(program_names(item), not labels["herdr.space"])
+      local kind = external.kind(program_names(item), not (labels["herdr.space"] or in_app[address]))
       if not kind then return end
       local data = external.describe(item.cwd, kind)
       data.external = true
@@ -623,6 +627,62 @@ function M.create(opts)
     if ok and job > 0 then state.status_job = job end
   end
 
+  -- Reads which terminals the app's layout places in this core's spaces, then considers each:
+  -- the app may list a terminal only after hc reported it created.
+  local function read_app_layout()
+    if state.leaving then return end
+    local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = "doc.get", params = { name = opts.app_layout } }) .. "\n"
+    pcall(vim.system, { binary, "connect" }, { text = true, stdin = request, clear_env = true, env = environment() }, function(result)
+      local reply = decode(vim.split(result.stdout or "", "\n")[1])
+      if not reply or type(reply.result) ~= "table" then return end
+      local layout = reply.result.value
+      local listed = {}
+      for _, space in ipairs(type(layout) == "table" and type(layout.spaces) == "table" and layout.spaces or {}) do
+        -- A space of another machine names that machine's terminals.
+        if type(space) == "table" and not space.machine and type(space.tabs) == "table" then
+          for _, tab in ipairs(space.tabs) do
+            each_block(type(tab) == "table" and tab.root, function(block)
+              local address = vim.tbl_get(block, "content", "terminal")
+              if type(address) == "string" then listed[address] = true end
+            end)
+          end
+        end
+      end
+      vim.schedule(function()
+        in_app = listed
+        for address in pairs(listed) do consider(address) end
+      end)
+    end)
+  end
+
+  -- The layout stream's first line, and each change after it, mean the layout is read again.
+  local function watch_layout(delay)
+    if not opts.app_layout or state.layout_job or state.leaving then return end
+    local heard, pending_read = false, false
+    local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json", "--doc", opts.app_layout }, {
+      clear_env = true, env = environment(),
+      on_stdout = function(_, data)
+        if table.concat(data) == "" then return end
+        heard = true
+        if pending_read then return end
+        pending_read = true
+        vim.defer_fn(function()
+          pending_read = false
+          read_app_layout()
+        end, 100)
+      end,
+      on_exit = function(job)
+        if state.layout_job ~= job then return end
+        state.layout_job = nil
+        local wait = heard and 1000 or math.min((delay or 1000) * 2, 30000)
+        vim.defer_fn(function()
+          if external then watch_layout(wait) end
+        end, wait)
+      end,
+    })
+    if ok and job > 0 then state.layout_job = job end
+  end
+
   -- callback(buf, status) runs when hc's status for a pane changes.
   function backend.on_status(callback)
     status_listener = callback
@@ -634,6 +694,7 @@ function M.create(opts)
   function backend.on_external(handler)
     external = handler
     watch_status()
+    watch_layout()
   end
 
   -- test(kind) tells whether that kind of pane is a shell whose running command is its status.
@@ -859,6 +920,7 @@ function M.create(opts)
     callback = function()
       state.leaving = true
       if state.status_job then pcall(vim.fn.jobstop, state.status_job) end
+      if state.layout_job then pcall(vim.fn.jobstop, state.layout_job) end
       flush()
     end,
   })
@@ -871,6 +933,11 @@ function M.create(opts)
   if state.status_job then
     local old = state.status_job
     state.status_job = nil
+    pcall(vim.fn.jobstop, old)
+  end
+  if state.layout_job then
+    local old = state.layout_job
+    state.layout_job = nil
     pcall(vim.fn.jobstop, old)
   end
   if next(state.buffers) then watch_status() end
