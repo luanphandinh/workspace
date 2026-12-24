@@ -430,7 +430,7 @@ local function tab_row()
   return ""
 end
 assert(tab_row():find("^ 1 .*%[2 "), "the row of tabs does not show two windows: " .. tab_row())
-for _, move in ipairs({ { "<Tab>", first }, { "<S-Tab>", third }, { "gt", first }, { "2gt", third }, { "gT", first }, { "g2", third }, { "g1", first } }) do
+for _, move in ipairs({ { "<D-S-]>", first }, { "<D-S-[>", third }, { "gt", first }, { "2gt", third }, { "gT", first }, { "g2", third }, { "g1", first } }) do
   key(move[1])
   wait(function() return active() == move[2] end, move[1] .. " between the tabs")
 end
@@ -439,6 +439,10 @@ key("<C-h>")
 wait(function() return active() == second end, "tile navigation within the tab")
 key("<C-l>")
 wait(function() return active() == first end, "tile navigation back")
+for _, move in ipairs({ { "<Tab>", second }, { "<Tab>", first }, { "<S-Tab>", second }, { "<S-Tab>", first } }) do
+  key(move[1])
+  wait(function() return active() == move[2] end, move[1] .. " between the panes of the tab")
+end
 key("2gt")
 wait(function() return active() == third end, "the second tab")
 local prompt, rename

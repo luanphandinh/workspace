@@ -440,7 +440,9 @@ end
 function Bar:go_to_page(number)
   local group, current = self:current_page()
   local page = group and group.pages[number]
-  if page and number ~= current then return self:select({ item = page.item }, true) end
+  if not page or number == current then return end
+  vim.cmd.stopinsert()
+  return self:select({ item = page.item }, true)
 end
 
 function Bar:cycle_page(step)
@@ -753,6 +755,11 @@ function Bar:attach(buf)
     vim.keymap.set("n", "g" .. index, function() self:go_to_page(index) end,
       vim.tbl_extend("force", opts, { desc = "Go to tab " .. index }))
   end
+  -- Also while typing in a pane.
+  for key, step in pairs({ ["<D-S-[>"] = -1, ["<D-S-]>"] = 1 }) do
+    vim.keymap.set({ "n", "t" }, key, function() self:cycle_page(step) end,
+      vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
+  end
 end
 
 function Bar:attach_terminal(buf)
@@ -877,7 +884,7 @@ function Bar:layout(anchor, layout)
   for _, key in ipairs({ "<CR>", "o" }) do
     vim.keymap.set("n", key, function() self:select(self:focused_row()) end, opts)
   end
-  -- Inside a tile <Tab> goes to the next tab; in the bar it goes back to the content.
+  -- Inside a tile <Tab> goes to the next tile; in the bar it goes back to the content.
   vim.keymap.set("n", "<Tab>", function() self:focus_content() end,
     vim.tbl_extend("force", opts, { desc = "Focus the panel content" }))
   for direction, delta in pairs({ h = -1, l = 1 }) do

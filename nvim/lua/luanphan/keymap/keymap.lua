@@ -134,13 +134,13 @@ for index = 1, 9 do
     require("luanphan.view_container.window_bar").focus_window(index)
   end, { silent = true, desc = "Focus window " .. index })
 end
-map_editor_tile_key("<Tab>", "cycle", 1)
-map_editor_tile_key("<S-Tab>", "cycle", -1)
-map_editor_tile_key("gt", "cycle", 1)
-map_editor_tile_key("gT", "cycle", -1)
+map_editor_tile_key("<Tab>", "tile", 1)
+map_editor_tile_key("<S-Tab>", "tile", -1)
+for _, key in ipairs({ "gt", "<D-S-]>" }) do map_editor_tile_key(key, "cycle", 1) end
+for _, key in ipairs({ "gT", "<D-S-[>" }) do map_editor_tile_key(key, "cycle", -1) end
 for index = 1, 9 do map_editor_tile_key("g" .. index, "tab", index) end
 -- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
--- would go to the next tab instead of jumping forward.
+-- would go to the next tile instead of jumping forward.
 vim.keymap.set("n", "<C-i>", "<C-i>", { desc = "Jump forward" })
 
 -- |CTRL-W_o| like |:only| but keep nvim-tree / NERDTree sidebar if open
