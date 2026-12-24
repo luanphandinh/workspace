@@ -99,10 +99,11 @@ function M.create(opts)
   function store.snapshot(item)
     local buf = item.bufnr and vim.b[item.bufnr]
     local kind, id, cwd = item.kind, item.thread_id, item.path
-    local label, last_used, model, page = item.label, item.last_used, item.model, item.page
+    local label, last_used, model, page, name = item.label, item.last_used, item.model, item.page, item.name
     if buf then
       kind, id, cwd = buf.luanphan_view_kind, buf.luanphan_view_thread_id, buf.luanphan_view_cwd
       model, page = buf.luanphan_view_model, buf.luanphan_view_page
+      name = buf.luanphan_view_name
     end
     if not store.supported(kind) or not store.valid_id(id) or not cwd then return end
     if buf then
@@ -120,6 +121,7 @@ function M.create(opts)
       last_used = last_used,
       model = model,
       page = page, -- the tab it is in
+      name = name ~= "" and name or nil, -- the one the user gave it
     }
   end
 

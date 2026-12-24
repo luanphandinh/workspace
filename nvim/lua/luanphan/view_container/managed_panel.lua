@@ -175,7 +175,7 @@ function M.create(owner, opts)
 
   function panel.remember(buf)
     local vars = vim.b[buf]
-    local label = views.tab_label(buf, vars.luanphan_view_kind)
+    local label = views.own_label(buf, vars.luanphan_view_kind)
     -- The name of a command running in a shell pane is not the pane's own label.
     if vars.luanphan_view_command and is_shell(vars.luanphan_view_kind) then
       label = (vars.luanphan_view_saved_label or "") ~= "" and vars.luanphan_view_saved_label or vars.luanphan_view_kind
@@ -183,7 +183,7 @@ function M.create(owner, opts)
     backend.update(buf, {
       thread_id = vars.luanphan_view_thread_id, status = vars.luanphan_view_status,
       used = vars.luanphan_view_last_used, used_at = vars.luanphan_view_used_at,
-      title = vars.term_title, label = label,
+      title = vars.term_title, label = label, name = vars.luanphan_view_name,
       model = vars.luanphan_view_model,
     })
   end
@@ -196,7 +196,7 @@ function M.create(owner, opts)
     vars.luanphan_view_status = not stale and data.status or nil
     vars.luanphan_view_last_used = data.used
     vars.luanphan_view_used_at = data.used_at
-    vars.luanphan_view_saved_label = data.label
+    vars.luanphan_view_saved_label, vars.luanphan_view_name = data.label, data.name
     vars.luanphan_view_model = data.model
     vars.luanphan_view_page = data.page
   end
@@ -354,9 +354,10 @@ function M.create(owner, opts)
     if options and options.saved_pane and options.saved_pane.model then
       vars.luanphan_view_model = options.saved_pane.model
     end
+    vars.luanphan_view_name = options and options.saved_pane and options.saved_pane.name
     vars.luanphan_view_page = options and options.page or container:page(cwd) or new_page()
     return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, thread_id = id, label = label or kind,
-      page = vars.luanphan_view_page }
+      page = vars.luanphan_view_page, name = vars.luanphan_view_name }
   end
 
   function panel.provider(kind)
@@ -618,7 +619,7 @@ function M.create(owner, opts)
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
             page = instance.bufnr and page_of(instance.bufnr) or instance.page,
-            label = instance.label, thread = instance, icon = icon, lead_icon = lead_icon,
+            label = instance.name or instance.label, thread = instance, icon = icon, lead_icon = lead_icon,
             icon_hl = icon_hl,
             pane_order = instance.pane_order,
           }
@@ -632,6 +633,14 @@ function M.create(owner, opts)
         return pages_of(vim.tbl_map(function(item) return item.bufnr end, live))
       end,
       rename_page = function(page, name) backend.rename_page(page.id, name) end,
+      rename_pane = function(item, name)
+        if not item.bufnr then return vim.notify("Open this session to rename it", vim.log.levels.INFO) end
+        vim.b[item.bufnr].luanphan_view_name = name
+        panel.remember(item.bufnr)
+        pane_state.save({ bufnr = item.bufnr }, sessions.snapshot)
+        bar:refresh(true)
+        vim.cmd("redrawstatus!")
+      end,
       reorder_pages = function(pages)
         backend.order_pages(vim.tbl_map(function(page) return page.id end, pages))
       end,

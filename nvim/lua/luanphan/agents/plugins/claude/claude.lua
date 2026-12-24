@@ -29,7 +29,7 @@ end
 
 -- The session's name is kept with it: the sidebar lists a saved session by it.
 function M.saved_title(bufnr)
-  return require("luanphan.view_container").tab_label(bufnr, "claude")
+  return require("luanphan.view_container").own_label(bufnr, "claude")
 end
 
 function M.decode_event(bufnr, event, emit)

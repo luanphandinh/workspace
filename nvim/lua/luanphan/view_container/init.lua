@@ -9,7 +9,7 @@ local pane_state = require("luanphan.view_container.pane_state")
 local picker = require("luanphan.view_container.picker")
 local geometry = require("luanphan.view_container.geometry")
 local M = vim.tbl_extend("force", window, {
-	tab_label = tabs.tab_label, workspace_groups = bars.workspace_groups,
+	tab_label = tabs.tab_label, own_label = tabs.own_label, workspace_groups = bars.workspace_groups,
 	select = picker.select, compact_picker_opts = picker.compact_opts, layout = geometry.layout,
 })
 local Container = { reserve = tabs.reserve, render = tabs.render,
@@ -496,8 +496,11 @@ end
 function Container:new_keys(sidebar)
 	local keys = self.opts.new_keys and self.opts.new_keys(sidebar) or {}
 	if self.opts.paged then
+		-- The sidebar has `e` for the tab, or anything else, under its cursor.
+		if not sidebar then
+			keys[#keys + 1] = { "<leader>nr", function() self.opts.bar():rename_page() end, "Rename tab" }
+		end
 		vim.list_extend(keys, {
-			{ "<leader>nr", function() self.opts.bar():rename_page() end, "Rename tab" },
 			{ "<leader>n<lt>", function() self.opts.bar():move_page(-1) end, "Move tab left" },
 			{ "<leader>n>", function() self.opts.bar():move_page(1) end, "Move tab right" },
 		})

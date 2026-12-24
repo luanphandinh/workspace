@@ -324,6 +324,11 @@ function M.create(opts)
       reorder_pages = show_order,
       active_window = active_window,
       activate = activate,
+      rename_pane = function(item, name)
+        vim.b[item.bufnr].luanphan_view_name = name
+        owner.bar:refresh(true)
+        vim.cmd("redrawstatus!")
+      end,
       rename_window = opts.docked and function(group, name)
         group.source.title = name
         owner.bar:refresh(true)

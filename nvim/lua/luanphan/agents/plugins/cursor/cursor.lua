@@ -105,7 +105,7 @@ function M.display_title(title)
 end
 
 function M.saved_title(bufnr)
-  return require("luanphan.view_container").tab_label(bufnr, "cursor")
+  return require("luanphan.view_container").own_label(bufnr, "cursor")
 end
 
 function M.decode_event(bufnr, event, emit)

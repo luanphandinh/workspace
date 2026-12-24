@@ -477,7 +477,7 @@ end
 assert(terminal.running(api.nvim_win_get_buf(assert(pane_window(third)))), "session switch lost the selected shell")
 tmux("kill-session", "-t", "=example-a")
 tmux("kill-session", "-t", "=example-b")
--- <leader>nw makes a session and opens it; on its heading in the sidebar <leader>nr renames it.
+-- <leader>nw makes a session and opens it; on its heading in the sidebar e renames it.
 vim.ui.input = function(opts, callback) prompt, rename = opts, callback end
 key("<leader>nw")
 assert(prompt.default == vim.fs.basename(vim.fn.getcwd()), "the new session's name: " .. prompt.default)
@@ -497,16 +497,37 @@ key("<leader>e")
 wait(function() return session_rows():find("[2] example #1", 1, true) end, "the new session in the sidebar")
 local heading = vim.iter(vim.split(session_rows(), "\n")):enumerate():find(function(_, line) return line:find("[2] example #1", 1, true) end)
 api.nvim_win_set_cursor(0, { heading, 0 })
-key("<leader>nr")
-assert(prompt.default == "example #1", "<leader>nr on a session's heading offered to rename " .. prompt.default)
+key("e")
+assert(prompt.default == "example #1", "e on a session's heading offered to rename " .. prompt.default)
 rename("-Renamed 100% #{session_id}")
 wait(function() return session_rows():find("[2] -Renamed 100% #{ses", 1, true) end, "the renamed session in the sidebar")
 assert(tmux("display-message", "-p", "-t", made, "#{session_name}") == "-Renamed 100% #{session_id}", "tmux did not store the literal session name")
 assert(api.nvim_win_get_cursor(0)[1] == heading, "the cursor left the renamed session")
-vim.ui.input = input
 key("<C-S-h>")
 wait(function() return session_sidebar(third) end, "back to the first session")
 tmux("kill-session", "-t", made)
+-- The same key renames the tab or the pane under the cursor. Its rows: session, tab, two panes, tab, pane.
+assert(vim.fn.maparg("<leader>nr", "n") == "", "the sidebar has a second key to rename")
+local function rename_row(row, before, name)
+  api.nvim_win_set_cursor(0, { row, 0 })
+  key("e")
+  assert(prompt.default == before, "e on row " .. row .. " offered to rename " .. prompt.default)
+  rename(name)
+  wait(function() return vim.trim(vim.split(session_rows(), "\n")[row]) == name end, name .. " in the sidebar")
+  assert(api.nvim_win_get_cursor(0)[1] == row, "the cursor left the renamed row")
+end
+local function row_text(row) return vim.trim(vim.split(session_rows(), "\n")[row]) end
+local names = { row_text(2), row_text(3), row_text(4) }
+rename_row(2, names[1], "servers")
+assert(tab_row():find("1 servers", 1, true), "the row of tabs kept the old name: " .. tab_row())
+rename_row(3, names[2], 'worker "#1" #{pane_id}')
+assert(row_text(4) == names[3], "renaming a pane renamed its neighbor: " .. row_text(4))
+-- An empty name brings the pane's own title back.
+rename_row(4, names[3], "scratch")
+key("e")
+rename("")
+wait(function() return row_text(4) == names[3] end, "the pane's own title")
+vim.ui.input = input
 panel.hide()
 assert(tmux("display-message", "-p", "-t", first, "#{pane_pid}") == shell_pid, "detach stopped the shell")
 tmux("send-keys", "-l", "-t", first, "printf 'DETACHED_%s\\n' OUTPUT")
@@ -565,6 +586,9 @@ assert(vim.wait(4000, function() return statuses() == "running ✓ ✗" end),
   "a command that finished in a pane not shown yet left the statuses at '" .. statuses() .. "'")
 -- Below the session: the first tab and its panes in their order, then the second tab.
 vim.fn.maparg("<leader>e", "n", false, true).callback()
+local named = api.nvim_buf_get_lines(0, 0, 3, false)
+assert(vim.trim(named[2]) == "servers" and vim.trim(named[3]) == 'worker "#1" #{pane_id}',
+  "a restart lost the names: " .. table.concat(named, "\n"))
 vim.api.nvim_win_set_cursor(0, { 4, 0 })
 vim.fn.maparg("o", "n", false, true).callback()
 assert(vim.wait(4000, function()

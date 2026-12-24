@@ -1550,7 +1550,19 @@ do
   assert(tab_row():find('[1 Window 1 logs', 1, true), 'the tab did not get its new name: ' .. tab_row())
   vim.ui.input = function(_, callback) callback('Window 1') end
   key('<leader>nr')
+  -- In the sidebar e names the pane under the cursor.
+  key('<leader>e')
+  local bar_win = api.nvim_get_current_win()
+  local function pane_line() return vim.trim(api.nvim_get_current_line()) end
+  vim.ui.input = function(_, callback) callback('worker') end
+  key('e')
+  assert(pane_line() == 'worker' and api.nvim_get_current_win() == bar_win, 'the pane did not get its name: ' .. pane_line())
+  vim.ui.input = function(_, callback) callback('') end
+  key('e')
+  assert(pane_line() ~= 'worker', 'an empty name did not bring the title back')
   vim.ui.input = input
+  key('<leader>e')
+  assert(api.nvim_get_current_buf() == lower, 'the sidebar did not give the focus back')
 end
 -- A click on the row of tabs selects the tab under the mouse, and leaves the focus in the panes.
 do

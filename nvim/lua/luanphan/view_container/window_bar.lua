@@ -436,15 +436,12 @@ function Bar:target_page()
   return self:current_page()
 end
 
-function Bar:rename_page()
-  -- On a workspace's heading in the sidebar the key is for the workspace, where it can be renamed.
-  if self.opts.rename_window and valid(self.win) and api.nvim_get_current_win() == self.win then
-    local row = self:focused_row()
-    if row and not row.item and not row.tab then return self:rename_window() end
+function Bar:rename_page(page)
+  if not page then
+    local group, current = self:current_page()
+    if not group then return end
+    page = group.pages[current]
   end
-  local group, current = self:target_page()
-  if not group then return end
-  local page = group.pages[current]
   vim.ui.input({ prompt = "Tab name: ", default = page_title(page) }, function(value)
     local name = vim.trim(value or "")
     if name ~= "" and name ~= page.title and not name:find("%c") then self.opts.rename_page(page, name) end
@@ -491,15 +488,34 @@ function Bar:focused_row()
   return self.rows[api.nvim_win_get_cursor(self.win)[1]]
 end
 
-function Bar:rename_window()
-  local row = self:focused_row()
-  if not row or row.item or row.tab then return end
-  local group, win = row.group, self.win
+function Bar:rename_window(group)
+  if not self.opts.rename_window then
+    return vim.notify("A workspace goes by its folder's name", vim.log.levels.INFO)
+  end
+  local win = self.win
   vim.ui.input({ prompt = "Name: ", default = group.title }, function(value)
     local name = vim.trim(value or "")
     if name == "" or name == group.title or name:find("%c") then return end
     if self.win == win and self:visible() then self.opts.rename_window(group, name) end
   end)
+end
+
+-- An empty name gives the pane its program's title back.
+function Bar:rename_pane(item)
+  vim.ui.input({ prompt = "Pane name (empty: its own title): ", default = item.label }, function(value)
+    if not value then return end
+    local name = vim.trim(value)
+    if name ~= item.label and not name:find("%c") then self.opts.rename_pane(item, name) end
+  end)
+end
+
+-- Renames what is under the bar's cursor: a workspace, a tab or a pane.
+function Bar:rename()
+  local row = self:focused_row()
+  if not row or row.saved or (row.item and row.item.separate_window) then return end
+  if row.item then return self:rename_pane(row.item) end
+  if row.tab then return self:rename_page(row.tab) end
+  return self:rename_window(row.group)
 end
 
 function Bar:refresh_at(group, item, groups)
@@ -816,10 +832,7 @@ function Bar:layout(anchor, layout)
   if self.opts.container then self.opts.container:bind_panel_buffer(buf, true) end
 
   local opts = { buffer = buf, silent = true, nowait = true }
-  if self.opts.rename_window then
-    vim.keymap.set("n", "e", function() self:rename_window() end,
-      vim.tbl_extend("force", opts, { desc = "Rename window" }))
-  end
+  vim.keymap.set("n", "e", function() self:rename() end, vim.tbl_extend("force", opts, { desc = "Rename" }))
   if self.opts.dismiss then
     vim.keymap.set("n", "d", function()
       local row = self:focused_row()

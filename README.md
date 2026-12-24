@@ -27,12 +27,13 @@ make help
 - `<leader>a` and `<leader>t`: workspace (sidebar) > tab (row on top) > pane (tiles).
   - In the herdr app: space > tab > pane; tabs and their names are shared with it.
   - In `<leader>t`: tmux session > window; each pane has a tmux window of its own, never a tmux split.
-    - `<leader>nw` new session; on its heading in the sidebar, `<leader>nr` or `e` renames it.
+    - `<leader>nw` new session.
   - `<leader>np` new terminal pane, `<leader>na` / `<leader>nA` new agent pane (default / picked), all in this tab.
   - `<leader>nta` / `<leader>ntp`: new tab with the default agent / a terminal.
-  - The sidebar lists the panes under their tabs once a workspace has two. On a tab's heading: `<CR>` opens it, `<leader>nr` renames it, `<C-S-j/k>` move it.
+  - The sidebar lists the panes under their tabs once a workspace has two. `<CR>` opens the line under the cursor, `<C-S-j/k>` move it.
+  - `e` in the sidebar renames what is under the cursor: a tmux session, a tab or a pane (empty name: the pane's own title).
   - `<Tab>` / `<S-Tab>`, `gt` / `gT` / `2gt`: tabs. `<C-h/j/k/l>`: panes.
-  - `<leader>nr` renames a tab, `<leader>n<` / `<leader>n>` move it.
+  - `<leader>nr` renames the tab you are in, `<leader>n<` / `<leader>n>` move it.
   - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
 - **Reviewing agent work:**

@@ -2,7 +2,8 @@ local M = {}
 local titles = {}
 local window_tabs = vim.api.nvim_create_namespace("LuanphanWindowTabs")
 
-function M.tab_label(bufnr, fallback)
+-- What a pane calls itself: its program's title.
+function M.own_label(bufnr, fallback)
 	if not vim.api.nvim_buf_is_valid(bufnr) then
 		return ""
 	end
@@ -12,6 +13,12 @@ function M.tab_label(bufnr, fallback)
 		label = fallback or vim.b[bufnr].luanphan_view_label or ""
 	end
 	return (label:gsub("[%c]", " "))
+end
+
+-- The name the user gave a pane, or what it calls itself.
+function M.tab_label(bufnr, fallback)
+	local name = vim.api.nvim_buf_is_valid(bufnr) and vim.b[bufnr].luanphan_view_name
+	return name and name ~= "" and name or M.own_label(bufnr, fallback)
 end
 
 function M.bind_title(buf, callback)

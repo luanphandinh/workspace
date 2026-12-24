@@ -18,11 +18,13 @@ function M.read(lines)
         or type(data.pane_order) ~= "number" then
         data = nil
       end
+      -- The name the user gave the pane, before its program's and its tmux window's.
+      local name = data and type(data.name) == "string" and data.name ~= "" and data.name
       records[#records + 1] = {
         id = field[4], window = field[1], window_order = tonumber(field[2]),
         selected = field[3] == "1" and field[5] == "1", active = field[5] == "1",
         pane_order = tonumber(field[6]), width = tonumber(field[7]), height = tonumber(field[8]),
-        label = field[9] ~= "" and field[9] or "shell", title = field[10],
+        label = name or field[9] ~= "" and field[9] or "shell", title = name or field[10],
         history_limit = tonumber(field[11]), data = data, cwd = table.concat(field, "\t", 13),
       }
     end

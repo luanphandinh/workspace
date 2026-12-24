@@ -135,7 +135,7 @@ function M.create(opts)
       creating = true
       run({ "new-window", "-P", "-F", "#{pane_id}", "-t", session.id .. ":", "-c", "#{pane_current_path}",
         "-n", group.title }, function(lines)
-        local pane = { id = lines[1], data = active.data }
+        local pane = { id = lines[1], data = vim.tbl_extend("force", active.data, { name = "" }) }
         local commands = {}
         pane_order.assign(place(pane), function(item, index)
           commands[#commands + 1] = model.write(item, { pane_order = index, active = item == pane })
@@ -373,6 +373,7 @@ function M.create(opts)
     rename_window = function(group, name)
       run({ "rename-session", "-t", group.id, "--", (name:gsub("#", "##")) }, refresh)
     end,
+    rename_pane = function(pane, name) run(model.write(pane, { name = name }), refresh) end,
     rename_page = function(page, name)
       local commands = {}
       for _, pane in ipairs(page.items) do

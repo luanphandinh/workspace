@@ -1770,11 +1770,23 @@ local function test_agent_workspaces_resume(repo, agent, backend)
     "  assert(agents.hide())",
     "end",
     "assert(vim.wait(3000, function() return #agents.sessions.list(agent) == 6 end), 'not every session was saved')",
+    -- One pane gets a name from the sidebar.
+    "vim.cmd.cd(layout[2].path)",
+    "agents.toggle()",
+    "local bar = agents.window_bar().bar",
+    "local input = vim.ui.input",
+    "vim.ui.input = function(_, callback) callback('my chat') end",
+    "bar:rename_pane(bar.rows[bar.rows_by_buffer[vim.api.nvim_get_current_buf()]].item)",
+    "vim.ui.input = input",
+    "vim.wait(300)",
     "os.exit(0)",
   })
   -- A reboot: the backend goes away with every pane.
   stop_backend()
   run({
+    "local named = 0",
+    "for _, session in ipairs(agents.sessions.list(agent)) do if session.name == 'my chat' then named = named + 1 end end",
+    "assert(named == 1, named .. ' saved sessions have the name')",
     "for _, workspace in ipairs(layout) do",
     "  vim.cmd.cd(workspace.path)",
     "  agents.toggle()",
@@ -1782,6 +1794,11 @@ local function test_agent_workspaces_resume(repo, agent, backend)
     "  table.sort(expected)",
     "  assert(vim.wait(5000, function() return vim.deep_equal(running(workspace.path), expected) end),",
     "    workspace.name .. ' did not get its panes back: ' .. vim.inspect(running(workspace.path)))",
+    "  if workspace.name == 'workspace2' then",
+    "    local bar = agents.window_bar().bar",
+    "    local label = bar.rows[bar.rows_by_buffer[vim.api.nvim_get_current_buf()]].item.label",
+    "    assert(label == 'my chat', 'the resumed chat lost its name: ' .. label)",
+    "  end",
     "  agents.toggle()",
     "end",
     -- Each program was started again in its own folder with its own session.
@@ -3141,10 +3158,28 @@ assert(api.nvim_win_get_cursor(bar.win)[1] == heading(page(c)), "the cursor did 
 press("<C-S-j>")
 lists("workspace", A, a, b, D, d, C, c)
 vim.ui.input = function(_, callback) callback("extra") end
-press("<leader>nr")
-vim.ui.input = input
+press("e")
 wait("the renamed heading", function() return select(2, heading(page(c))) == "  extra" end)
 assert(row():find("[2 logs", 1, true), "renaming a tab in the sidebar renamed the one on screen")
+-- The same key names a pane, over its program's title; an empty name brings the title back.
+local function pane_row(buf)
+  local index = bar.rows_by_buffer[buf]
+  return vim.trim(api.nvim_buf_get_lines(api.nvim_win_get_buf(bar.win), index - 1, index, false)[1])
+end
+local function name_pane(buf, name)
+  api.nvim_win_set_cursor(bar.win, { bar.rows_by_buffer[buf], 0 })
+  vim.ui.input = function(_, callback) callback(name) end
+  press("e")
+end
+local own = pane_row(b)
+name_pane(b, "worker")
+assert(pane_row(b) == "worker" and pane_row(a) ~= "worker", "the pane did not get its name: " .. pane_row(b))
+assert(api.nvim_eval_statusline(vim.wo[vim.fn.bufwinid(d)].winbar, { winid = vim.fn.bufwinid(d) }).str:find("worker") == nil,
+  "another pane's title shows the name")
+name_pane(b, "")
+assert(pane_row(b) == own, "an empty name did not bring the title back: " .. pane_row(b))
+name_pane(c, "server log")
+vim.ui.input = input
 -- A pane moves within its tab only.
 api.nvim_win_set_cursor(bar.win, { bar.rows_by_buffer[b], 0 })
 press("<C-S-j>")
@@ -3224,6 +3259,9 @@ wait("the tabs of the earlier Neovim", function() return row():find("^ 1 logs.*%
 local bufs = {}
 for _, buf in ipairs(api.nvim_list_bufs()) do if address(buf) then bufs[address(buf)] = buf end end
 assert(bufs[c] and bufs[d] and bufs[e] and shown(bufs[c], bufs[e]), "the tab came back without its two panes")
+local title = api.nvim_eval_statusline(vim.wo[vim.fn.bufwinid(bufs[c])].winbar, { winid = vim.fn.bufwinid(bufs[c]) }).str
+assert(title:find("server log", 1, true) and bar.rows[bar.rows_by_buffer[bufs[c]]].item.label == "server log",
+  "a restart lost the pane's name: " .. title)
 press("<Tab>")
 assert(shown(bufs[d]), "the other tab lost its pane")
 app_has("the layout after a restart", { { page(bufs[d]), "row(" .. d .. ")", "logs" }, { page(bufs[c]), "row(" .. c .. " " .. e .. ")", "build" } })
