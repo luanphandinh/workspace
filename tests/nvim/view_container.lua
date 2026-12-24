@@ -148,6 +148,10 @@ local function test_agent_view_container(repo)
     end, 3000)
     invoke_map("<S-Tab>")
     assert_true(vim.api.nvim_get_current_buf() == codex_buf, "backward cycling changed a single agent tab")
+    -- Wide enough for six tabs with their full names.
+    vim.o.columns = 240
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    wait_until("the wider agent panel", function() return vim.api.nvim_win_get_width(agent_win) > width end, 3000)
 
     new_tab("cursor")
     wait_until("second agent tab", function()
@@ -389,7 +393,7 @@ local function test_agent_view_container(repo)
     wait_until("background agent title", function()
       return vim.b[codex_buf].term_title == "Background agent thread"
     end, 3000)
-    assert_true(tab_row():find("1 Background agent thread", 1, true), "hidden agent title was not updated: " .. tab_row())
+    assert_true(tab_row():find("1 Background agent", 1, true), "hidden agent title was not updated: " .. tab_row())
     for _, title in ipairs({ "Agent thread title", "Renamed agent thread" }) do
       terminal_io.send(cursor_buf, "\27]2;" .. title .. "\7")
       wait_until("agent terminal title", function()
@@ -1388,7 +1392,7 @@ assert(sidebar.col == 16 and sidebar.width + 2 == 25 and full.col == 48 and full
   and full.height + 3 == vim.o.lines - vim.o.cmdheight,
   'floating shell did not center the configured widths and gap')
 assert(row_frame.row == 0 and row_frame.height == 1 and row_frame.col == full.col and row_frame.width == full.width + 2
-  and full.row == 1 and vim.startswith(row_text, ' [Window 1') and vim.wo.winbar == '', 'the row of tabs is not on top of the pane')
+  and full.row == 1 and row_text:find('^ +%[Window 1') and vim.wo.winbar == '', 'the row of tabs is not on top of the pane')
 local layout = require('luanphan.global_settings').read().floating_terminal
 assert(layout.backend == 'shell' and layout.total_width_percent == 80 and layout.sidebar_width_percent == 20
   and layout.terminal_width_percent == 75, 'adding missing width settings changed existing settings')
@@ -1600,6 +1604,34 @@ do
   key('gt')
   check(other_window, '[shell]', 'DiagnosticOk', 'center')
   key('gt')
+end
+-- The tabs split the row evenly, each with its name in the middle of its part, whichever is selected.
+do
+  local function check(count)
+    local _, frame, text = tab_row()
+    local index, part = 0, frame.width / count
+    for from, label in text:gmatch('()(%b[])') do
+      local middle = vim.fn.strdisplaywidth(text:sub(1, from - 1)) + vim.fn.strdisplaywidth(label) / 2
+      assert(math.abs(middle - (index + 0.5) * part) <= 1.5, label .. ' is not in the middle of its part: ' .. text)
+      index = index + 1
+    end
+    assert(index == count and vim.fn.strdisplaywidth(text) == frame.width, 'the row does not show ' .. count .. ' tabs: ' .. text)
+  end
+  check(2)
+  key('<Tab>') check(2)
+  key('<leader>ntp') check(3)
+  -- A long name is cut to its part, and leaves the others where they are.
+  local input = vim.ui.input
+  vim.ui.input = function(_, callback) callback(('long '):rep(60)) end
+  key('<leader>nr')
+  vim.ui.input = input
+  check(3)
+  assert(select(3, tab_row()):find('…', 1, true), 'the long name was not cut')
+  vim.cmd.quit()
+  assert(vim.wait(3000, function() return tab_row():find('%[2 Window 2') and not tab_row():find('long', 1, true) end), 'the third tab did not close')
+  check(2)
+  vim.cmd.normal('1gt')
+  assert(api.nvim_get_current_buf() == lower, 'the first tab lost its pane')
 end
 -- A click on the row of tabs selects the tab under the mouse, and leaves the focus in the panes.
 do

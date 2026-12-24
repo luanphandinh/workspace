@@ -108,10 +108,16 @@ function M.render_windows(bar)
 		end
 		local active = (focused and index == bar.selected) or (not focused and row.active)
 		labels[index], highlights[index] = tab_text(label, active)
-		-- In the row of tabs every label has brackets, and the colors tell the selected one.
-		if bar.brackets then labels[index] = " [" .. label .. "]" end
 		-- What leads the label: " [" or " ".
-		local lead = (active or bar.brackets) and 2 or 1
+		local lead = active and 2 or 1
+		-- The row of tabs is split evenly, with each label in the middle of its part. All of them have
+		-- brackets, and the colors tell the selected one.
+		if bar.split then
+			local part = math.floor(index * vim.api.nvim_win_get_width(bar.win) / #bar.rows) - col
+			local room = math.max(0, part - vim.fn.strdisplaywidth(label) - 2)
+			lead = math.floor(room / 2) + 1
+			labels[index] = (" "):rep(lead - 1) .. "[" .. label .. "]" .. (" "):rep(room - lead + 1)
+		end
 		for _, part in ipairs(parts) do part[1], part[2] = part[1] + lead, part[2] + lead end
 		details[index] = parts
 		if icon_at and item.icon_hl then icons[index] = { icon_at + lead, icon_at + lead + #item.icon, item.icon_hl } end

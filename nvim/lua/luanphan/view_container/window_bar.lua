@@ -374,12 +374,14 @@ function Bar:render_pages()
   local group, current = self:current_page()
   -- The active pane is closing: the row is drawn again with the next one.
   if not group then return end
-  local rows = {}
+  local rows, part = {}, math.floor(api.nvim_win_get_width(self.page_win) / #group.pages)
   for index, page in ipairs(group.pages) do
     local first = page.items[1]
     local item = { page = page, icon = first.icon, lead_icon = first.lead_icon, icon_hl = first.icon_hl }
+    -- A tab's part of the row also holds the brackets, the icon, the status and a space.
+    local icon = vim.fn.strdisplaywidth(" " .. (first.lead_icon or "") .. (first.icon or ""))
     rows[index] = {
-      group = { title = sidebar.fit(page_title(page), 24), active = item },
+      group = { title = sidebar.fit(page_title(page), part - icon - 5), active = item },
       active = index == current and item or nil, page = page,
     }
   end
@@ -787,7 +789,7 @@ function Bar:layout_pages(anchor, frame)
   })
   self.page_win = win
   self.page_row = {
-    win = win, rows = {}, brackets = true,
+    win = win, rows = {}, split = true,
     opts = {
       status = self.opts.status and function(item, animation)
         local shown
