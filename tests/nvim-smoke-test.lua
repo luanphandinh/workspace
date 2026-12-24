@@ -13,6 +13,7 @@ vim.env.XDG_STATE_HOME = vim.uv.fs_realpath(assert(vim.uv.fs_mkdtemp((vim.env.SM
 -- Headless Neovim smoke tests. Test bodies live in tests/nvim/<area>.lua.
 -- Run one test or a group of tests with ONLY="<part of the test name>".
 local dir = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/nvim/"
+vim.env.SMOKE_TAB_ROW = dir .. "tab_row.lua"
 local H = dofile(dir .. "helpers.lua")
 local uv = H.uv
 local cleanup_agent_servers = H.cleanup_agent_servers

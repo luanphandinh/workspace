@@ -32,7 +32,8 @@ end
 
 -- A buffer shown in a window for the first time comes without a winbar. Give the window its bar row
 -- before a new terminal starts there, so the terminal starts at its final height.
-function M.reserve(_, win)
+function M.reserve(self, win)
+	if self.opts.paged then return end
 	if vim.api.nvim_get_option_value("winbar", { win = win }) == "" then
 		vim.api.nvim_set_option_value("winbar", "%#TabLineFill# ", { win = win, scope = "local" })
 	end
@@ -43,14 +44,18 @@ local function tab_text(label, selected)
 	return " " .. label .. " ", "TabLine"
 end
 
+local function set_label(tab, title)
+	if title then M.bind_title(tab.bufnr, title) end
+	vim.b[tab.bufnr].luanphan_view_label = tab.label
+end
+
 function M.format(tabs, active, title)
 	local parts = {}
 	for _, tab in ipairs(tabs) do
 		local selected = active and tab.id == active.id and tab.bufnr == active.bufnr
 		local label = tab.title and tab.title:gsub("%%", "%%%%")
 		if not label then
-			if title then M.bind_title(tab.bufnr, title) end
-			vim.b[tab.bufnr].luanphan_view_label = tab.label
+			set_label(tab, title)
 			label = string.format("%%{v:lua.require'luanphan.view_container'.tab_label(%d)}", tab.bufnr)
 		end
 		local text, highlight = tab_text(label, selected)
@@ -65,6 +70,13 @@ function M.render(self, win, context, single_tab)
 	if not win or not vim.api.nvim_win_is_valid(win) then return end
 	context = context or self:context()
 	local tabs = single_tab and { single_tab } or self:tabs(context)
+	-- A tile's name is in its border.
+	if self.opts.paged then
+		for _, tab in ipairs(tabs) do
+			if not tab.title then set_label(tab, self.opts.title) end
+		end
+		return
+	end
 	vim.wo[win].winbar = M.format(tabs, single_tab or self:active(context, tabs), self.opts.title)
 end
 
@@ -96,8 +108,10 @@ function M.render_windows(bar)
 		end
 		local active = (focused and index == bar.selected) or (not focused and row.active)
 		labels[index], highlights[index] = tab_text(label, active)
-		-- tab_text leads the label with " [" or " ".
-		local lead = active and 2 or 1
+		-- In the row of tabs every label has brackets, and the colors tell the selected one.
+		if bar.brackets then labels[index] = " [" .. label .. "]" end
+		-- What leads the label: " [" or " ".
+		local lead = (active or bar.brackets) and 2 or 1
 		for _, part in ipairs(parts) do part[1], part[2] = part[1] + lead, part[2] + lead end
 		details[index] = parts
 		if icon_at and item.icon_hl then icons[index] = { icon_at + lead, icon_at + lead + #item.icon, item.icon_hl } end
@@ -106,8 +120,9 @@ function M.render_windows(bar)
 	end
 	bar.columns = columns
 	local buf = vim.api.nvim_win_get_buf(bar.win)
-	local value = table.concat(labels)
-	if vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == value then return end
+	local value, colors = table.concat(labels), table.concat(highlights, ",")
+	if vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == value and bar.colors == colors then return end
+	bar.colors = colors
 	vim.bo[buf].modifiable = true
 	vim.api.nvim_buf_set_lines(buf, 0, 1, false, { value })
 	vim.bo[buf].modifiable = false

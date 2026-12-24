@@ -24,7 +24,7 @@ make help
   - `<leader>o`: swaps between the editor and the panel; the file goes along into the panel's editor tile and back.
   - [Plugins](nvim/lua/luanphan/agents/plugins): Codex, Cursor, Claude launch and sessions.
   - Codex: [`mcodex`](bin/mcodex) connects its TUI to a shared app-server.
-- `<leader>a` and `<leader>t`: workspace (sidebar) > tab (row on top) > pane (tiles).
+- `<leader>a` and `<leader>t`: workspace (sidebar) > tab (row on top) > pane (tiles, each named in its border).
   - In the herdr app: space > tab > pane; tabs and their names are shared with it.
   - In `<leader>t`: tmux session > window; each pane has a tmux window of its own, never a tmux split.
     - `<leader>nw` new session.

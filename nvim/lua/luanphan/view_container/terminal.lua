@@ -140,6 +140,8 @@ function M.open_window(buf, enter, config)
   vim.bo[placeholder].bufhidden = "wipe"
   local win = M.new_window(placeholder, enter, config)
   apply_window_options(win)
+  -- A float starts with the options of the window it opens from.
+  api.nvim_set_option_value("winbar", "", { win = win, scope = "local" })
   if buf then api.nvim_win_set_buf(win, buf) end
   return win
 end

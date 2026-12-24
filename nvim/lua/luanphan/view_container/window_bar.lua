@@ -278,6 +278,7 @@ function Bar:refresh(keep_cursor, groups)
   local active = self:active()
   groups = groups or self:groups()
   self.cached_groups = groups
+  self:name_tiles()
   if self.style == "horizontal" then
     self.rows = {}
     for index, group in ipairs(groups) do
@@ -378,7 +379,7 @@ function Bar:render_pages()
     local first = page.items[1]
     local item = { page = page, icon = first.icon, lead_icon = first.lead_icon, icon_hl = first.icon_hl }
     rows[index] = {
-      group = { title = index .. " " .. sidebar.fit(page_title(page), 24), active = item },
+      group = { title = sidebar.fit(page_title(page), 24), active = item },
       active = index == current and item or nil, page = page,
     }
   end
@@ -386,6 +387,21 @@ function Bar:render_pages()
   row.rows, row.frame = rows, self.frame
   tabs.render_windows(row)
   self.animating = self.animating or row.animating
+end
+
+-- Each tile's border has its pane's name, as in the sidebar. The editor tile goes by its file's.
+function Bar:name_tiles()
+  local container = self.opts.container
+  if not container or not container.opts.paged then return end
+  local names = {}
+  for buf, item in pairs(live_items(self.cached_groups or {})) do names[buf] = item.label end
+  local editor_win = editor.window(self.anchor)
+  if editor_win then
+    local buf = api.nvim_win_get_buf(editor_win)
+    local path = api.nvim_buf_get_name(buf)
+    names[buf] = path == "" and "Editor" or vim.fs.basename(path)
+  end
+  container:name_tiles(names)
 end
 
 function Bar:render_statuses()
@@ -480,6 +496,7 @@ function Bar:update_title(buf, label)
     if item then item.label = label break end
   end
   if self.style == "vertical" and valid(self.win) then sidebar.update_title(self, buf, label) end
+  self:name_tiles()
   self:render_pages()
 end
 
@@ -770,7 +787,7 @@ function Bar:layout_pages(anchor, frame)
   })
   self.page_win = win
   self.page_row = {
-    win = win, rows = {},
+    win = win, rows = {}, brackets = true,
     opts = {
       status = self.opts.status and function(item, animation)
         local shown
@@ -791,6 +808,10 @@ function Bar:layout(anchor, layout)
     self:close()
     self.style = style
     return
+  end
+  if style == "vertical" then
+    local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
+    frame = vim.tbl_extend("force", frame, { title = { { "─" .. title, "FloatBorder" } } })
   end
   if valid(self.win) and self.anchor == anchor and self.style == style then
     api.nvim_win_set_config(self.win, frame)
@@ -814,8 +835,6 @@ function Bar:layout(anchor, layout)
     vim.wo[self.win].cursorline = true
     vim.wo[self.win].cursorlineopt = "line"
     vim.wo[self.win].winhighlight = highlights
-    local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
-    vim.wo[self.win].winbar = "%#TabLineFill# " .. title:gsub("%%", "%%%%")
     api.nvim_create_autocmd({ "WinEnter", "WinLeave" }, {
       buffer = buf,
       callback = function(ev)

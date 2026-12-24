@@ -1898,8 +1898,10 @@ local function check_tile_appearance(win)
     assert(appearance[option] == main_appearance[option], 'editor tile lost ' .. option)
   end
   assert(appearance.winhighlight:find('NormalFloat:Visual', 1, true), 'editor tile lost its editor background')
-  assert(appearance.winbar ~= '' and appearance.winbar:find(vim.fs.basename(api.nvim_buf_get_name(api.nvim_win_get_buf(win))), 1, true),
-    'editor tile lost its filename bar')
+  local title = api.nvim_win_get_config(win).title
+  local name = vim.fs.basename(api.nvim_buf_get_name(api.nvim_win_get_buf(win)))
+  assert(appearance.winbar == '' and title and title[#title][1] == '[' .. name .. ']',
+    'the border does not name the editor tile: ' .. vim.inspect(title))
 end
 local agent = assert(agents.new('codex', { thread_id = agent_id, view_mode = true }))
 assert(vim.wait(3000, function()
@@ -3020,7 +3022,7 @@ local env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
 local bar = herdr.window_bar().bar
 -- As typed: a key called through its callback would take the count of the key before it.
 local function press(lhs) api.nvim_feedkeys(vim.keycode((lhs:gsub("<leader>", vim.g.mapleader))), "xt", false) end
-local function row() return api.nvim_buf_get_lines(api.nvim_win_get_buf(bar.page_win), 0, 1, false)[1] end
+local function row() return (dofile(vim.env.SMOKE_TAB_ROW)(bar.page_win)) end
 local function address(buf) return vim.b[buf].luanphan_hc_terminal end
 local function page(buf) return vim.b[buf].luanphan_view_page end
 local function shown(...)
@@ -3092,7 +3094,7 @@ local d = api.nvim_get_current_buf()
 app_has("two more tabs", {
   { page(a), "row(" .. address(a) .. " " .. address(b) .. ")" },
   { page(c), "row(" .. address(c) .. ")" }, { page(d), "row(" .. address(d) .. ")" } })
-assert(row():find("^ 1 .* 2 .* %[3 "), "the row of tabs: " .. row())
+assert(row():find("^ 1 .* 2 .*%[3 "), "the row of tabs: " .. row())
 
 -- Going round the tabs changes no pane's size: none attaches again, and its program sees no resize.
 -- The panes opened within a moment of each other: each first settles at its size on screen.
@@ -3174,8 +3176,11 @@ end
 local own = pane_row(b)
 name_pane(b, "worker")
 assert(pane_row(b) == "worker" and pane_row(a) ~= "worker", "the pane did not get its name: " .. pane_row(b))
-assert(api.nvim_eval_statusline(vim.wo[vim.fn.bufwinid(d)].winbar, { winid = vim.fn.bufwinid(d) }).str:find("worker") == nil,
-  "another pane's title shows the name")
+local function title(buf)
+  local chunks = api.nvim_win_get_config(vim.fn.bufwinid(buf)).title
+  return chunks[#chunks][1]
+end
+assert(title(d) ~= "[worker]", "another pane's title shows the name")
 name_pane(b, "")
 assert(pane_row(b) == own, "an empty name did not bring the title back: " .. pane_row(b))
 name_pane(c, "server log")
@@ -3203,7 +3208,7 @@ app_edit(function(space)
   space.tabs = { last, first, logs }
 end)
 wait("the app's changes", function()
-  return page(b) == page(d) and shown(d, b) and row():find("^ 1 build.* 2 .* %[3 logs")
+  return page(b) == page(d) and shown(d, b) and row():find("^ 1 build.* 2 .*%[3 logs")
 end)
 assert(api.nvim_get_current_buf() == d, "the app's changes moved the focus")
 
@@ -3235,7 +3240,7 @@ local kept = { page(c), page(d) }
 assert(terminal.stop(a))
 wait("the tab before the closed one", function() return shown(c, app_pane()) end)
 app_has("a closed tab", { { kept[1], "row(" .. address(c) .. " " .. started.address .. ")" }, { kept[2], "row(" .. address(d) .. ")" } })
-assert(row():find("^ %[1 build.* 2 logs"), "the row after closing a tab: " .. row())
+assert(row():find("^%[1 build.* 2 logs"), "the row after closing a tab: " .. row())
 -- Leaving right after a change does not lose it.
 press("<leader>n>")
 vim.fn.writefile({ address(c), address(d), started.address }, "tabs")
@@ -3259,8 +3264,9 @@ wait("the tabs of the earlier Neovim", function() return row():find("^ 1 logs.*%
 local bufs = {}
 for _, buf in ipairs(api.nvim_list_bufs()) do if address(buf) then bufs[address(buf)] = buf end end
 assert(bufs[c] and bufs[d] and bufs[e] and shown(bufs[c], bufs[e]), "the tab came back without its two panes")
-local title = api.nvim_eval_statusline(vim.wo[vim.fn.bufwinid(bufs[c])].winbar, { winid = vim.fn.bufwinid(bufs[c]) }).str
-assert(title:find("server log", 1, true) and bar.rows[bar.rows_by_buffer[bufs[c]]].item.label == "server log",
+local title = api.nvim_win_get_config(vim.fn.bufwinid(bufs[c])).title
+title = title[#title][1]
+assert(title == "[server log]" and bar.rows[bar.rows_by_buffer[bufs[c]]].item.label == "server log",
   "a restart lost the pane's name: " .. title)
 press("<Tab>")
 assert(shown(bufs[d]), "the other tab lost its pane")

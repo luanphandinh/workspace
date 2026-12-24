@@ -1,5 +1,6 @@
 local M = {}
 local window = require("luanphan.view_container.window")
+local fit = require("luanphan.view_container.sidebar").fit
 local inactive_tile_color = "LuanphanInactiveTile"
 local input_border_color = "LuanphanTileInputBorder"
 local thin_border = { "┌", "─", "┐", "│", "┘", "─", "└", "│" }
@@ -86,10 +87,22 @@ function M.can_tile(geometry, count)
 	return tile_geometry(geometry, count) ~= nil
 end
 
-local function set_tile_highlights(win, border, inactive)
+-- A tile's name is the title of its border, in the middle and in the border's color.
+local function tile_title(self, win, border)
+	local name = (self.tile_names or {})[vim.api.nvim_win_get_buf(win)]
+	if not name then return end
+	local color = type(border[2]) == "table" and border[2][2] or "FloatBorder"
+	return { { "[" .. fit(name, vim.api.nvim_win_get_width(win) - 4) .. "]", color } }
+end
+
+local function set_tile_highlights(self, win, border, inactive)
 	if not win or not vim.api.nvim_win_is_valid(win) then return end
-	if border and not vim.deep_equal(vim.api.nvim_win_get_config(win).border, border) then
-		vim.api.nvim_win_set_config(win, { border = border == thin_border and "single" or border })
+	if border then
+		local now, title = vim.api.nvim_win_get_config(win), tile_title(self, win, border)
+		local changes = {}
+		if not vim.deep_equal(now.border, border) then changes.border = border == thin_border and "single" or border end
+		if title and not vim.deep_equal(now.title, title) then changes.title, changes.title_pos = title, "center" end
+		if next(changes) then vim.api.nvim_win_set_config(win, changes) end
 	end
 	local current = vim.wo[win].winhighlight
 	local highlights = current:gsub(":" .. inactive_tile_color .. "%f[,%z]", ":Normal")
@@ -99,7 +112,7 @@ end
 
 local function reset_tiles(self, closing)
 	local anchor = self.tile_anchor
-	if anchor ~= closing then set_tile_highlights(anchor, nil, false) end
+	if anchor ~= closing then set_tile_highlights(self, anchor, nil, false) end
 	self.tile_anchor, self.tile_windows, self.tile_highlight_key, self.tile_dividers = nil, nil, nil, nil
 	if self.tile_autocmd then
 		pcall(vim.api.nvim_del_autocmd, self.tile_autocmd)
@@ -141,10 +154,17 @@ function M.refresh_tile_highlights(self, cached)
 	self.tile_highlight_key = key
 	local border = focused_border(input)
 	local focused = current == anchor
-	set_tile_highlights(anchor, focused and border or thin_border, not focused and next(windows) ~= nil)
+	set_tile_highlights(self, anchor, focused and border or thin_border, not focused and next(windows) ~= nil)
 	for _, win in pairs(windows) do
-		set_tile_highlights(win, win == current and border or thin_border, win ~= current)
+		set_tile_highlights(self, win, win == current and border or thin_border, win ~= current)
 	end
+end
+
+-- The names of the panes on screen, by buffer.
+function M.name_tiles(self, names)
+	if vim.deep_equal(self.tile_names, names) then return end
+	self.tile_names = names
+	M.refresh_tile_highlights(self)
 end
 
 local function untile(self, anchor, context)

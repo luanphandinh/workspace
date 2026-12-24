@@ -71,7 +71,9 @@ function M.create(profile)
     vim.list_extend(command, (opts and opts.args) or config.args or {})
     local position = opts and pane_order.get(opts.saved_pane or opts)
     pane_order.set(buf, position)
-    local ok, err = backend.launch(buf, command, data, width, math.max(1, height - 1), position)
+    -- A pane that does not have its name in its border has a row for it.
+    if not container.opts.paged then height = math.max(1, height - 1) end
+    local ok, err = backend.launch(buf, command, data, width, height, position)
     if not ok then
       nx("could not launch the terminal: " .. (err or "attach failed"), vim.log.levels.ERROR)
       vim.api.nvim_buf_delete(buf, { force = true })

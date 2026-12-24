@@ -90,11 +90,16 @@ local function pane_window(id)
     return vim.b[api.nvim_win_get_buf(win)].luanphan_tmux_pane == id
   end)
 end
-local function config(id) return api.nvim_win_get_config(assert(pane_window(id))) end
+-- Without the title: it follows the program that runs in the pane.
+local function config(id)
+  local now = api.nvim_win_get_config(assert(pane_window(id)))
+  now.title, now.title_pos = nil, nil
+  return now
+end
 local function same_grid(id)
   local cfg = config(id)
   return tmux("display-message", "-p", "-t", id, "#{pane_width}x#{pane_height}")
-    == ("%dx%d"):format(cfg.width, cfg.height - 1)
+    == ("%dx%d"):format(cfg.width, cfg.height)
 end
 local function wait(predicate, label)
   assert(vim.wait(4000, predicate), "timeout " .. label)
@@ -133,7 +138,7 @@ wait(function()
   local cfg = config(first)
   return cfg.col == 48 and cfg.width + 2 == 96
     and tmux("display-message", "-p", "-t", first, "#{pane_width}x#{pane_height}") ==
-      ("%dx%d"):format(cfg.width, cfg.height - 1)
+      ("%dx%d"):format(cfg.width, cfg.height)
 end, "saving floating terminal width resized the tmux grid")
 local full = config(first)
 assert(vim.deep_equal(full.border[1], { "┏", "DiagnosticOk" }), "single pane lacks the view mode border")
@@ -277,7 +282,7 @@ local function screen_position(label, offset)
   vim.cmd.redraw({ bang = true })
   local cfg = config(second)
   local x = cfg.col + 2 + (offset or 0)
-  for y = cfg.row + 3, cfg.row + cfg.height + 1 do
+  for y = cfg.row + 2, cfg.row + cfg.height + 1 do
     local text = {}
     for col = x, x + #label - 1 do text[#text + 1] = vim.fn.screenstring(y, col) end
     if table.concat(text) == label then return y, x end
@@ -420,12 +425,11 @@ end
 -- The row of tabs: the session's windows. Tab goes through them, and comes back to the pane it left.
 local function tab_row()
   for _, win in ipairs(api.nvim_list_wins()) do
-    local buf = api.nvim_win_get_buf(win)
-    if vim.bo[buf].filetype == "tab-row" then return api.nvim_buf_get_lines(buf, 0, 1, false)[1] end
+    if vim.bo[api.nvim_win_get_buf(win)].filetype == "tab-row" then return (dofile(vim.env.SMOKE_TAB_ROW)(win)) end
   end
   return ""
 end
-assert(tab_row():find("^ 1 .* %[2 "), "the row of tabs does not show two windows: " .. tab_row())
+assert(tab_row():find("^ 1 .*%[2 "), "the row of tabs does not show two windows: " .. tab_row())
 for _, move in ipairs({ { "<Tab>", first }, { "<S-Tab>", third }, { "gt", first }, { "2gt", third }, { "gT", first } }) do
   key(move[1])
   wait(function() return active() == move[2] end, move[1] .. " between the tabs")
@@ -450,9 +454,9 @@ wait(function() return tab_row():find("[2 -Example 100% #{window", 1, true) end,
 assert(tmux("display-message", "-p", "-t", third, "#{window_name}") == new_name, "tmux did not store the literal name")
 assert(active() == third, "rename moved the focus")
 key("<leader>n<lt>")
-wait(function() return tab_row():find("^ %[1 %-Example") end, "the tab moved left")
+wait(function() return tab_row():find("^%[1 %-Example") end, "the tab moved left")
 key("<leader>n>")
-wait(function() return tab_row():find(" %[2 %-Example") end, "the tab moved back")
+wait(function() return tab_row():find("%[2 %-Example") end, "the tab moved back")
 assert(active() == third, "moving a tab moved the focus")
 local session_a = tmux("new-session", "-d", "-s", "example-a", "-P", "-F", "#{pane_id}")
 local session_b = tmux("new-session", "-d", "-s", "example-b", "-P", "-F", "#{pane_id}")
@@ -485,7 +489,7 @@ rename("example #1")
 wait(function() return active() and active() ~= third and tmux("display-message", "-p", "-t", active(), "#{session_name}") == "example #1" end,
   "the new session's shell")
 local made = tmux("display-message", "-p", "-t", active(), "#{session_id}")
-assert(tab_row():find("^ %[1 "), "the new session does not start with one tab: " .. tab_row())
+assert(tab_row():find("^%[1 "), "the new session does not start with one tab: " .. tab_row())
 -- A name that is taken makes nothing and leaves the open session alone.
 local notify, message = vim.notify, nil
 vim.notify = function(text) message = text end
@@ -1390,7 +1394,7 @@ local function test_agent_tab_switch_keeps_terminal_grid()
     "vim.g.luanphan_recent_paths_file = root .. '/recent.json'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/sessions'",
     "local api, agents = vim.api, require('luanphan.agents.main')",
-    "local function tab_row() return api.nvim_buf_get_lines(api.nvim_win_get_buf(agents.window_bar().bar.page_win), 0, 1, false)[1] end",
+    "local function tab_row() return (dofile(vim.env.SMOKE_TAB_ROW)(agents.window_bar().bar.page_win)) end",
   }
   local ok, output = true, nil
   local function run(body)
@@ -1445,7 +1449,7 @@ vim.cmd("qa!")
 agents.toggle()
 assert(tab_row():find("^ 1 terminal.*%[2 logs"), "a restart lost the tabs: " .. tab_row())
 vim.fn.maparg("gt", "n", false, true).callback()
-assert(tab_row():find("^ %[1 terminal.* 2 logs"), "gt after a restart: " .. tab_row())
+assert(tab_row():find("^%[1 terminal.* 2 logs"), "gt after a restart: " .. tab_row())
 ]=])
   vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
   vim.fn.delete(root, "rf")

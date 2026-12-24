@@ -167,7 +167,7 @@ function M.create(opts)
       local name = vim.trim(value or "")
       if name == "" or name:find("%c") then return end
       local body = geometry().body
-      local created, reason = tmux:new_session(name, body.width, body.height - 1)
+      local created, reason = tmux:new_session(name, body.width, body.height)
       if not created then return vim.notify(reason, vim.log.levels.ERROR) end
       switch_session(created)
     end)
@@ -610,7 +610,7 @@ function M.create(opts)
       return refresh()
     end
     local body = geometry().body
-    local target = tmux:ensure_session(previous_session, body.width, body.height - 1)
+    local target = tmux:ensure_session(previous_session, body.width, body.height)
     if target then open(target) end
   end
 

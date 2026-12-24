@@ -160,7 +160,7 @@ local function tile_appearance(anchor)
   end
   highlights[#highlights + 1] = "NormalFloat:" .. background
   options.winhighlight = table.concat(highlights, ",")
-  options.winbar = nil
+  options.winbar = ""
   return options
 end
 
