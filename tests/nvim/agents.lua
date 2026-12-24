@@ -3132,7 +3132,7 @@ local function heading(id)
 end
 local A, C, D = "tab " .. page(a), "tab " .. page(c), "tab " .. page(d)
 lists("workspace", A, a, b, D, d, C, c)
-assert(select(2, heading(page(d))) == " ─ 2 logs", "the tab's heading: " .. select(2, heading(page(d))))
+assert(select(2, heading(page(d))) == "  logs", "the tab's heading: " .. select(2, heading(page(d))))
 bar:focus()
 api.nvim_win_set_cursor(bar.win, { (heading(page(c))), 0 })
 press("<C-S-k>")
@@ -3143,7 +3143,7 @@ lists("workspace", A, a, b, D, d, C, c)
 vim.ui.input = function(_, callback) callback("extra") end
 press("<leader>nr")
 vim.ui.input = input
-wait("the renamed heading", function() return select(2, heading(page(c))) == " ─ 3 extra" end)
+wait("the renamed heading", function() return select(2, heading(page(c))) == "  extra" end)
 assert(row():find("[2 logs", 1, true), "renaming a tab in the sidebar renamed the one on screen")
 -- A pane moves within its tab only.
 api.nvim_win_set_cursor(bar.win, { bar.rows_by_buffer[b], 0 })

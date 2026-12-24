@@ -567,6 +567,20 @@ function Bar:cycle(step)
   return self:select({ item = items[(index - 1 + step) % #items + 1] }, true)
 end
 
+-- What the window picker shows and searches for a tab: "workspace / tab · its panes", or
+-- "workspace / its panes" for a tab without a name. A single workspace is not named.
+local function place_title(group, page, alone)
+  local name = page and page.title ~= "" and page.title or nil
+  local panes = {}
+  for _, item in ipairs((page or group).items) do
+    if (page or item.bufnr) and item.label ~= name then panes[#panes + 1] = item.label end
+  end
+  panes = table.concat(panes, ", ")
+  local title = name and panes ~= "" and name .. " · " .. panes or name or panes
+  if page and alone then return title end
+  return title == "" and group.title or group.title .. " / " .. title
+end
+
 function Bar:pick_window()
   local groups, active = self.cached_groups or self:groups(), self:active()
   local recency = self:history_offsets(groups)
@@ -582,9 +596,7 @@ function Bar:pick_window()
       end
     end
     if #items > 0 then
-      local title = group.title
-      if page and #groups == 1 then title = page_title(page)
-      elseif page and #group.pages > 1 then title = title .. " / " .. page_title(page) end
+      local title = place_title(group, page, #groups == 1)
       local choice = { id = key, display = (focused and "* " or "  ") .. title,
         ordinal = title, rank = rank, index = #choices }
       if focused then current = choice else choices[#choices + 1] = choice end

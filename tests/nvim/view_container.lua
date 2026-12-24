@@ -588,7 +588,7 @@ local function test_agent_view_container(repo)
     local repo_row = assert(group_row(original_rows, vim.fn.fnamemodify(repo, ":t")))
     assert_true(repo_row > 0, "sidebar fixture missing repository workspace")
     -- Its panes are listed under their tabs. Moving a pane stays in its tab, moving a tab takes its panes.
-    local tree = { "", " ─ 1 reviews", "      claude 1", "      claude 2", " ─ 2 cursor", "      cursor" }
+    local tree = { "", "  reviews", "   claude 1", "   claude 2", "  cursor", "   cursor" }
     tree[1] = original_rows[repo_row]
     local function repo_rows() return vim.list_slice(read_sidebar(), repo_row, repo_row + 5) end
     local function assert_tree(message)
@@ -618,7 +618,7 @@ local function test_agent_view_container(repo)
     focus_sidebar_row(repo_row + 1)
     invoke_map("<C-S-j>")
     bar:refresh(true)
-    tree = { tree[1], " ─ 1 cursor", "      cursor", " ─ 2 reviews", "      claude 1", "      claude 2" }
+    tree = { tree[1], "  cursor", "   cursor", "  reviews", "   claude 1", "   claude 2" }
     assert_tree("moving a tab did not take its panes along")
     assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 3, "cursor did not follow the moved tab")
     invoke_map("<C-S-k>")
@@ -717,7 +717,7 @@ local function test_agent_view_container(repo)
     assert_true(row_color(group_row(read_sidebar(), "example-agent") + 1) == nil, "a pane of a workspace with one tab changed its color")
     local function has_jump_number(number, label)
       local lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
-      return vim.iter(lines):any(function(line) return line:gsub("^( [ %d-]%d )  ", "%1") == string.format(" %2d %s", number, label) end)
+      return vim.iter(lines):any(function(line) return line:gsub("^( [ %d-]%d ) ", "%1") == string.format(" %2d %s", number, label) end)
     end
     -- Off, as it comes: no numbers, and the keys stay where they are.
     local function numbers()
@@ -748,10 +748,12 @@ local function test_agent_view_container(repo)
     wait_until("renamed sidebar thread keeps its jump number and fits", function()
       local line = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 1, thread_row, false)[1]
       local heading = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 2, thread_row - 1, false)[1]
-      return vim.startswith(line, "  1   Renamed thread 界") and vim.endswith(line, "…")
-        and vim.startswith(heading, " ─ 2 Renamed thread 界")
+      return vim.startswith(line, "  1  Renamed thread 界") and vim.endswith(line, "…")
+        and vim.startswith(heading, "    Renamed thread 界")
         and vim.fn.strdisplaywidth(line) < vim.api.nvim_win_get_width(sidebar)
     end, 3000)
+    assert_true(row_color(thread_row - 1) == "LuanphanWindowBarTab" and row_color(thread_row) == "LuanphanWindowBarTabPane",
+      "a new thread title gave the pane its tab's color: " .. tostring(row_color(thread_row)))
     invoke_map("<C-i>")
     assert_true(vim.api.nvim_win_get_buf(main) == first_cursor_buf, "sidebar Ctrl+i did not jump to the newer agent")
     assert_true(vim.api.nvim_get_current_win() == sidebar and vim.api.nvim_get_current_buf() == sidebar_buf,
@@ -1118,6 +1120,22 @@ local function choose_workspace(buf)
     'agent window picker did not return to the last session of the previous workspace')
   assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
     'agent window picker did not keep the tiles and sidebar together')
+end
+
+-- Every pane's name finds its workspace, also in a workspace with a single tab.
+do
+  vim.fn.maparg('<leader>ww', 'n', false, true).callback()
+  local prompt = vim.api.nvim_get_current_buf()
+  local picker = assert(action_state.get_current_picker(prompt), 'agent window picker did not open')
+  picker:set_prompt('background thread')
+  local function found()
+    return picker.manager and picker.manager:num_results() == 1 and picker.manager:get_entry(1).ordinal or ''
+  end
+  assert(vim.wait(3000, function()
+    return found():find(vim.fs.basename(destination) .. ' / ', 1, true) == 1 and found():find('Example background thread', 1, true)
+  end, 20), 'a chat name did not find its workspace: ' .. found())
+  actions.close(prompt)
+  assert(vim.wait(1000, function() return vim.api.nvim_get_current_buf() == away_peer end, 20), 'closing the picker lost the focus')
 end
 
 choose_workspace(home_peer)
@@ -1553,7 +1571,7 @@ local prompt = api.nvim_get_current_buf()
 local picker = assert(require('telescope.actions.state').get_current_picker(prompt), 'terminal window picker did not open')
 assert(vim.wait(3000, function() return picker.manager and picker.manager:num_results() == 2 end, 20),
   'window picker did not show one entry per terminal window')
-assert(picker:get_selection().ordinal == 'Window 2', 'window picker did not prioritize the most recent alternative')
+assert(vim.startswith(picker:get_selection().ordinal, 'Window 2'), 'window picker did not prioritize the most recent alternative')
 local prompt_frame = api.nvim_win_get_config(0)
 assert(picker.layout_strategy == 'center' and prompt_frame.width <= 96
   and math.abs(prompt_frame.col * 2 + prompt_frame.width - vim.o.columns) <= 4

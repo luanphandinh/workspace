@@ -81,7 +81,7 @@ mkws --name example-b --branch example-branch-b --add repo-b front-end/repo-c@ex
 - **Neovim keys:** Space is `<leader>`.
   - `<leader>wp`: workspaces.
   - `<leader>wr`: repositories.
-  - `<leader>ww`: windows in the active agent or terminal view.
+  - `<leader>ww`: tabs in the active agent or terminal view; searches workspace, tab and pane names.
   - `:WorktreeSwitch`: Git worktrees.
 
 ## Remote development

@@ -48,9 +48,8 @@ function M.page_title(page)
   return page.title and page.title ~= "" and page.title or page.items[1].label
 end
 
-local function tab_line(row, width)
-  local title = row.saved and "Saved" or row.index .. " " .. M.page_title(row.tab)
-  return fit(" ─ " .. title, width)
+local function tab_text(row, width)
+  return fit(row.saved and "Saved" or M.page_title(row.tab), width - row.prefix_width)
 end
 
 -- What a workspace lists: its panes under a heading for each of its tabs, and its saved sessions
@@ -167,6 +166,9 @@ function M.render(bar, groups, active, offsets)
   local width = api.nvim_win_get_width(bar.win) - 1
   local digits = history_width(offsets)
   bar.history_width = digits
+  -- Each level is one step further in than the one above: the colors tell them apart. The jump
+  -- numbers take a column of their own.
+  local indent = bar.numbered and (" "):rep(digits + 2) or "  "
   local number = " %" .. digits .. "s "
   for index, group in ipairs(groups) do
     local folded = bar.folded[group.id]
@@ -184,16 +186,16 @@ function M.render(bar, groups, active, offsets)
       local item = entry.item
       if not item then
         if not folded then
-          local row = vim.tbl_extend("error", { group = group }, entry.heading)
-          rows[#rows + 1], lines[#lines + 1] = row, tab_line(row, width)
+          local row = vim.tbl_extend("error", { group = group, prefix_width = #indent }, entry.heading)
+          rows[#rows + 1], lines[#lines + 1] = row, indent .. tab_text(row, width)
         end
         goto continue
       end
       if not item.separate_window then item_index = item_index + 1 end
       if item.bufnr and item.bufnr == active and not item.separate_window then group.active = item end
       if not folded then
-        -- Under a heading the names are one step further in; the numbers keep their column.
-        local offset = string.format(number, offsets[item.bufnr] or "") .. (entry.nested and "  " or "")
+        local offset = (bar.numbered and string.format(number, offsets[item.bufnr] or "") or indent)
+          .. (entry.nested and " " or "")
         -- From the right edge: the status, the item's icon, then the icon of what runs it
         -- (`lead_icon`), which ends where it starts. Each has its own column, so they line up
         -- down the rows.
@@ -273,10 +275,12 @@ function M.update_title(bar, bufnr, label)
   for index, row in ipairs(bar.rows) do
     -- A tab without a name of its own goes by its first pane's.
     if row.tab and row.tab.items[1].bufnr == bufnr then
+      -- Only the text after the indent: replacing the whole line moves its color to the row below.
+      local line = api.nvim_buf_get_lines(buf, index - 1, index, false)[1]
       vim.bo[buf].modifiable = true
-      api.nvim_buf_set_lines(buf, index - 1, index, false, { tab_line(row, api.nvim_win_get_width(bar.win) - 1) })
+      api.nvim_buf_set_text(buf, index - 1, row.prefix_width, index - 1, #line,
+        { tab_text(row, api.nvim_win_get_width(bar.win) - 1) })
       vim.bo[buf].modifiable = false
-      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = tab_heading })
     end
     if row.item and row.item.bufnr == bufnr then
       local line = api.nvim_buf_get_lines(buf, index - 1, index, false)[1]
