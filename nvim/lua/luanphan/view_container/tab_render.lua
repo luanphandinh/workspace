@@ -81,7 +81,7 @@ function M.render(self, win, context, single_tab)
 end
 
 function M.render_windows(bar)
-	local labels, highlights, columns, icons, details, gaps = {}, {}, {}, {}, {}, {}
+	local labels, highlights, columns, icons, details = {}, {}, {}, {}, {}
 	local focused = vim.api.nvim_get_current_win() == bar.win
 	local col = 0
 	bar.animating = false
@@ -110,14 +110,13 @@ function M.render_windows(bar)
 		labels[index], highlights[index] = tab_text(label, active)
 		-- What leads the label: " [" or " ".
 		local lead = active and 2 or 1
-		-- The row of tabs is split evenly, with each label in the middle of its part and a gap between two
-		-- parts. They look like the tiles: the selected one has the panel's background, the others are dim.
+		-- The row of tabs is split evenly, with each label in the middle of its part. They look like the
+		-- tiles: the selected one has the panel's background, the others are dim.
 		if bar.split then
-			gaps[index] = index < #bar.rows and 1 or 0
 			local part = math.floor(index * vim.api.nvim_win_get_width(bar.win) / #bar.rows) - col
-			local room = math.max(0, part - vim.fn.strdisplaywidth(label) - gaps[index])
+			local room = math.max(0, part - vim.fn.strdisplaywidth(label))
 			lead = math.floor(room / 2)
-			labels[index] = (" "):rep(lead) .. label .. (" "):rep(room - lead + gaps[index])
+			labels[index] = (" "):rep(lead) .. label .. (" "):rep(room - lead)
 			highlights[index] = active and "Title" or "LuanphanInactiveTile"
 		end
 		for _, part in ipairs(parts) do part[1], part[2] = part[1] + lead, part[2] + lead end
@@ -137,8 +136,7 @@ function M.render_windows(bar)
 	vim.api.nvim_buf_clear_namespace(buf, window_tabs, 0, -1)
 	local offset = 0
 	for index, text in ipairs(labels) do
-		vim.api.nvim_buf_set_extmark(buf, window_tabs, 0, offset,
-			{ end_col = offset + #text - (gaps[index] or 0), hl_group = highlights[index] })
+		vim.api.nvim_buf_set_extmark(buf, window_tabs, 0, offset, { end_col = offset + #text, hl_group = highlights[index] })
 		-- Above the tab highlight (default extmark priority 4096), so focus and selection keep the
 		-- icon's and the details' own color.
 		local marks = vim.list_extend({ icons[index] }, details[index])

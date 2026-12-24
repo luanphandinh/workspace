@@ -386,10 +386,10 @@ function Bar:render_pages()
   for index, page in ipairs(group.pages) do
     local first = page.items[1]
     local item = { page = page, icon = first.icon, lead_icon = first.lead_icon, icon_hl = first.icon_hl }
-    -- A tab's part of the row also holds the icon, the status, a space on each side and the gap.
+    -- A tab's part of the row also holds the icon, the status and a space on each side.
     local icon = vim.fn.strdisplaywidth(" " .. (first.lead_icon or "") .. (first.icon or ""))
     rows[index] = {
-      group = { title = sidebar.fit(page_title(page), part - icon - 5), active = item },
+      group = { title = sidebar.fit(page_title(page), part - icon - 4), active = item },
       active = index == current and item or nil, page = page,
     }
   end

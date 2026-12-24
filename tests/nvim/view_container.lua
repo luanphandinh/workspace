@@ -1650,15 +1650,15 @@ do
   check(other_window, '[shell]', 'DiagnosticOk', 'center')
   key('gt')
 end
--- The tabs split the row evenly, whichever is selected: each colors its part, up to a space before the
--- next one, with its name in the middle.
+-- The tabs split the row evenly, whichever is selected: each colors its whole part, with its name in
+-- the middle.
 do
   local function check(count)
     local _, frame, text, blocks = tab_row()
     local part = frame.width / count
     for index, block in ipairs(blocks) do
       local start, stop = vim.fn.strdisplaywidth(text:sub(1, block[1])), vim.fn.strdisplaywidth(text:sub(1, block[1] + #block[2]))
-      assert(start == math.floor((index - 1) * part) and stop == math.floor(index * part) - (index < count and 1 or 0),
+      assert(start == math.floor((index - 1) * part) and stop == math.floor(index * part),
         'tab ' .. index .. ' does not fill its part: ' .. text)
       local left, right = #block[2]:match('^ *'), #block[2]:match(' *$')
       assert(left > 0 and right > 0 and math.abs(left - right) <= 1, 'the name is not in the middle of tab ' .. index .. ': ' .. text)
