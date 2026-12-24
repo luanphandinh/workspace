@@ -1570,6 +1570,29 @@ for _, lhs in ipairs({ 'gt', 'gT' }) do
   key('gt')
   assert(#floats() == 4 and api.nvim_get_current_buf() == lower, 'gt did not come back to the pane it left')
 end
+-- Ctrl+number goes to that tab: from a pane, while typing in one, and from the sidebar.
+do
+  local function press(keys) api.nvim_feedkeys(vim.keycode(keys), 'xt', false) end
+  press('<C-2>')
+  assert(api.nvim_get_current_buf() == other_window, 'Ctrl+2 did not go to the second tab')
+  for _, lhs in ipairs({ '<C-2>', '<C-9>' }) do
+    press(lhs)
+    assert(api.nvim_get_current_buf() == other_window, lhs .. ' left the tab')
+  end
+  local kept, mode
+  vim.defer_fn(function() api.nvim_input('<C-9>') end, 50)
+  vim.defer_fn(function() kept = api.nvim_get_mode().mode api.nvim_input('<C-1>') end, 150)
+  vim.defer_fn(function() mode = api.nvim_get_mode().mode api.nvim_input('<C-\\><C-n>') end, 300)
+  api.nvim_feedkeys('i', 'xt!', false)
+  assert(kept == 't', 'Ctrl+9 without a ninth tab stopped the typing: ' .. tostring(kept))
+  assert(vim.wait(1000, function() return api.nvim_get_current_buf() == lower and #floats() == 4 end), 'Ctrl+1 while typing did not go to the first tab')
+  assert(mode ~= 't', 'the first tab came up in typing mode')
+  key('<leader>e')
+  press('<C-2>')
+  assert(api.nvim_get_current_buf() == other_window, 'Ctrl+2 in the sidebar did not go to the second tab')
+  press('<C-1>')
+  assert(api.nvim_get_current_buf() == lower)
+end
 key('<leader>n>')
 assert(tab_row():find('1 Window 2.*%[2 Window 1') and api.nvim_get_current_buf() == lower, 'the tab did not move right: ' .. tab_row())
 key('<leader>n<lt>')

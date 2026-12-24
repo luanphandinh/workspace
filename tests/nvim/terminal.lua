@@ -430,7 +430,7 @@ local function tab_row()
   return ""
 end
 assert(tab_row():find("^ 1 .*%[2 "), "the row of tabs does not show two windows: " .. tab_row())
-for _, move in ipairs({ { "gt", first }, { "2gt", third }, { "gT", first } }) do
+for _, move in ipairs({ { "gt", first }, { "2gt", third }, { "gT", first }, { "<C-2>", third }, { "<C-1>", first } }) do
   key(move[1])
   wait(function() return active() == move[2] end, move[1] .. " between the tabs")
 end

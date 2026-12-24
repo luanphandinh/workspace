@@ -1999,7 +1999,7 @@ for _, key in ipairs({ '<Tab>', '<S-Tab>' }) do
   press(key)
   assert(api.nvim_get_current_win() == editor, key .. ' did not come back to the editor tile')
 end
-for _, key in ipairs({ 'gt', 'gT' }) do
+for _, key in ipairs({ 'gt', 'gT', '<C-2>' }) do
   tile_key(key, function() return api.nvim_get_current_buf() == other_tab end)
   press('gt')
   assert(api.nvim_get_current_buf() == agent)
@@ -3122,6 +3122,10 @@ press("gT")
 assert(api.nvim_get_current_buf() == c, "gT did not go back a tab")
 api.nvim_feedkeys("3gt", "xt", false)
 assert(api.nvim_get_current_buf() == d, "3gt did not go to the third tab")
+for _, move in ipairs({ { "<C-2>", c }, { "<C-3>", d } }) do
+  press(move[1])
+  assert(api.nvim_get_current_buf() == move[2], move[1] .. " went to the wrong tab")
+end
 vim.wait(300)
 for buf, job in pairs(jobs) do
   assert(panes[buf].job == job, "going round the tabs attached a pane again: " .. sizes[buf])

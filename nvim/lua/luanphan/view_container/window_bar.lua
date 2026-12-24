@@ -440,7 +440,9 @@ end
 function Bar:go_to_page(number)
   local group, current = self:current_page()
   local page = group and group.pages[number]
-  if page and number ~= current then return self:select({ item = page.item }, true) end
+  if not page or number == current then return end
+  vim.cmd.stopinsert()
+  return self:select({ item = page.item }, true)
 end
 
 function Bar:cycle_page(step)
@@ -747,6 +749,12 @@ function Bar:attach(buf)
     vim.tbl_extend("force", opts, { desc = "Toggle window bar" }))
   vim.keymap.set({ "n", "t" }, "<LeftMouse>", function() return self:click() end,
     vim.tbl_extend("force", opts, { expr = true }))
+  if not self.opts.pages then return end
+  -- Also while typing in a pane. Only here: elsewhere <C-6> is Neovim's own, the previous file.
+  for index = 1, 9 do
+    vim.keymap.set({ "n", "t" }, "<C-" .. index .. ">", function() self:go_to_page(index) end,
+      vim.tbl_extend("force", opts, { desc = "Go to tab " .. index }))
+  end
 end
 
 function Bar:attach_terminal(buf)

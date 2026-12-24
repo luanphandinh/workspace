@@ -138,6 +138,7 @@ map_editor_tile_key("<Tab>", "cycle", 1)
 map_editor_tile_key("<S-Tab>", "cycle", -1)
 map_editor_tile_key("gt", "page", 1)
 map_editor_tile_key("gT", "page", -1)
+for index = 1, 9 do map_editor_tile_key("<C-" .. index .. ">", "tab", index) end
 -- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
 -- would go to the next tile instead of jumping forward.
 vim.keymap.set("n", "<C-i>", "<C-i>", { desc = "Jump forward" })
