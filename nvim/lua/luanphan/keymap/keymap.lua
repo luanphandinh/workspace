@@ -136,8 +136,8 @@ for index = 1, 9 do
 end
 map_editor_tile_key("<Tab>", "tile", 1)
 map_editor_tile_key("<S-Tab>", "tile", -1)
-for _, key in ipairs({ "gt", "<D-S-]>" }) do map_editor_tile_key(key, "cycle", 1) end
-for _, key in ipairs({ "gT", "<D-S-[>" }) do map_editor_tile_key(key, "cycle", -1) end
+for _, key in ipairs({ "gt", "<D-S-l>" }) do map_editor_tile_key(key, "cycle", 1) end
+for _, key in ipairs({ "gT", "<D-S-h>" }) do map_editor_tile_key(key, "cycle", -1) end
 for index = 1, 9 do map_editor_tile_key("g" .. index, "tab", index) end
 -- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
 -- would go to the next tile instead of jumping forward.

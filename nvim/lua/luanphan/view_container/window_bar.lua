@@ -756,7 +756,7 @@ function Bar:attach(buf)
       vim.tbl_extend("force", opts, { desc = "Go to tab " .. index }))
   end
   -- Also while typing in a pane.
-  for key, step in pairs({ ["<D-S-[>"] = -1, ["<D-S-]>"] = 1 }) do
+  for key, step in pairs({ ["<D-S-h>"] = -1, ["<D-S-l>"] = 1 }) do
     vim.keymap.set({ "n", "t" }, key, function() self:cycle_page(step) end,
       vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
   end

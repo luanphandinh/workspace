@@ -841,7 +841,7 @@ local function test_agent_view_container(repo)
     assert_true(tile_config(3).col == 128 and tile_config(3).row == cut and tile_config(3).height + 2 == lower_cut
       and tile_config(4).col == 128 and tile_config(4).row == cut + lower_cut,
       "the later tiles did not shift and split")
-    for _, key in ipairs({ "gt", "gT", "<D-S-[>", "<D-S-]>" }) do
+    for _, key in ipairs({ "gt", "gT", "<D-S-h>", "<D-S-l>" }) do
       invoke_map(key)
       assert_true(vim.api.nvim_get_current_buf() == inserted, key .. " went to another tile of the only tab")
     end
@@ -1556,13 +1556,13 @@ assert(#floats() == 2 and tab_row():find('[2 Window 2', 1, true), 'new tab did n
 key('gT')
 assert(#floats() == 4 and api.nvim_get_current_buf() == lower and tab_row():find('[1 Window 1', 1, true),
   'tab switch did not restore its panes and focus')
-for _, lhs in ipairs({ 'gt', 'gT', '<D-S-[>', '<D-S-]>' }) do
+for _, lhs in ipairs({ 'gt', 'gT', '<D-S-h>', '<D-S-l>' }) do
   key(lhs)
   assert(#floats() == 2 and api.nvim_get_current_buf() == other_window, lhs .. ' did not go to the other tab')
   key('gt')
   assert(#floats() == 4 and api.nvim_get_current_buf() == lower, 'gt did not come back to the pane it left')
 end
--- Tab goes round the panes of the tab. Cmd+Shift+[ and ] go to another tab, also while typing in a pane.
+-- Tab goes round the panes of the tab. Cmd+Shift+H and L go to another tab, also while typing in a pane.
 do
   local function press(keys) api.nvim_feedkeys(vim.keycode(keys), 'xt', false) end
   for _, lhs in ipairs({ '<Tab>', '<S-Tab>' }) do
@@ -1586,14 +1586,14 @@ do
     assert(mode == 't', 'the pane was not in typing mode')
     return stuck
   end
-  assert(not while_typing('<S-D-]>') and api.nvim_get_current_buf() == other_window, 'Cmd+Shift+] while typing did not go to the next tab')
-  assert(not while_typing('<S-D-[>') and api.nvim_get_current_buf() == lower, 'Cmd+Shift+[ while typing did not go back a tab')
+  assert(not while_typing('<S-D-l>') and api.nvim_get_current_buf() == other_window, 'Cmd+Shift+L while typing did not go to the next tab')
+  assert(not while_typing('<S-D-h>') and api.nvim_get_current_buf() == lower, 'Cmd+Shift+H while typing did not go back a tab')
   assert(vim.fn.maparg('<Tab>', 't') == '', 'Tab is not left to the program while typing')
   key('<leader>e')
-  press('<D-S-]>')
-  assert(api.nvim_get_current_buf() == other_window, 'Cmd+Shift+] in the sidebar did not go to the next tab')
-  press('<D-S-[>')
-  assert(api.nvim_get_current_buf() == lower and #floats() == 4, 'Cmd+Shift+[ did not restore the panes of the first tab')
+  press('<D-S-l>')
+  assert(api.nvim_get_current_buf() == other_window, 'Cmd+Shift+L in the sidebar did not go to the next tab')
+  press('<D-S-h>')
+  assert(api.nvim_get_current_buf() == lower and #floats() == 4, 'Cmd+Shift+H did not restore the panes of the first tab')
 end
 -- g and a number goes to that tab, from a pane and from the sidebar. A number without a tab does nothing.
 do
