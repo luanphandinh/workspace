@@ -708,11 +708,12 @@ end
 function Container:bind(bufnr, context)
 	local opts = { buffer = bufnr, silent = true, nowait = true }
 	if self.opts.paged then
-		for key, step in pairs({ ["<Tab>"] = 1, ["<S-Tab>"] = -1, gt = 1, gT = -1 }) do
+		for key, step in pairs({ gt = 1, gT = -1 }) do
 			vim.keymap.set("n", key, function() self:cycle_page(step, vim.v.count) end,
 				vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
 		end
-		return
+		-- The panes on screen, whichever workspace they are in by now.
+		context = nil
 	end
 	for _, binding in ipairs({ { "<Tab>", 1 }, { "<S-Tab>", -1 } }) do
 		local key, step = unpack(binding)

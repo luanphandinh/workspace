@@ -871,7 +871,7 @@ function Bar:layout(anchor, layout)
   for _, key in ipairs({ "<CR>", "o" }) do
     vim.keymap.set("n", key, function() self:select(self:focused_row()) end, opts)
   end
-  -- Inside a tile <Tab> goes to the next tab; in the bar it goes back to the content.
+  -- Inside a tile <Tab> goes to the next tile; in the bar it goes back to the content.
   vim.keymap.set("n", "<Tab>", function() self:focus_content() end,
     vim.tbl_extend("force", opts, { desc = "Focus the panel content" }))
   for direction, delta in pairs({ h = -1, l = 1 }) do

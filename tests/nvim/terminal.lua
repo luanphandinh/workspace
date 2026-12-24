@@ -422,7 +422,7 @@ for _, jump in ipairs({ { "<C-o>", first }, { "<C-o>", first }, { "<C-i>", third
   vim.fn.maparg(jump[1], "n", false, true).callback()
   wait(function() return active() == jump[2] end, "tmux pane jump history")
 end
--- The row of tabs: the session's windows. Tab goes through them, and comes back to the pane it left.
+-- The row of tabs: the session's windows. gt goes through them, and comes back to the pane it left.
 local function tab_row()
   for _, win in ipairs(api.nvim_list_wins()) do
     if vim.bo[api.nvim_win_get_buf(win)].filetype == "tab-row" then return (dofile(vim.env.SMOKE_TAB_ROW)(win)) end
@@ -430,7 +430,7 @@ local function tab_row()
   return ""
 end
 assert(tab_row():find("^ 1 .*%[2 "), "the row of tabs does not show two windows: " .. tab_row())
-for _, move in ipairs({ { "<Tab>", first }, { "<S-Tab>", third }, { "gt", first }, { "2gt", third }, { "gT", first } }) do
+for _, move in ipairs({ { "gt", first }, { "2gt", third }, { "gT", first } }) do
   key(move[1])
   wait(function() return active() == move[2] end, move[1] .. " between the tabs")
 end
@@ -439,6 +439,10 @@ key("<C-h>")
 wait(function() return active() == second end, "tile navigation within the tab")
 key("<C-l>")
 wait(function() return active() == first end, "tile navigation back")
+for _, move in ipairs({ { "<Tab>", second }, { "<Tab>", first }, { "<S-Tab>", second }, { "<S-Tab>", first } }) do
+  key(move[1])
+  wait(function() return active() == move[2] end, move[1] .. " between the panes of the tab")
+end
 key("2gt")
 wait(function() return active() == third end, "the second tab")
 local prompt, rename
@@ -1438,7 +1442,7 @@ assert(vim.fn.bufwinid(first) == -1, "the two shells are not in tabs of their ow
 local win = api.nvim_get_current_win()
 -- Each switch puts the other shell on screen. Its grid must not change on the way in.
 for _, buf in ipairs({ first, second, first }) do
-  vim.fn.maparg("<Tab>", "n", false, true).callback()
+  vim.fn.maparg("gt", "n", false, true).callback()
   assert(vim.wait(3000, function() return api.nvim_get_current_buf() == buf end, 20), "agent tab did not switch")
   assert(api.nvim_get_current_win() == win, "a tab switch opened another window")
   vim.wait(200)

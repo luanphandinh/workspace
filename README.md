@@ -32,7 +32,7 @@ make help
   - `<leader>nta` / `<leader>ntp`: new tab with the default agent / a terminal.
   - The sidebar lists the panes under their tabs once a workspace has two. A tab with one pane is one line, `tab - pane`, and its keys work on the tab. `<CR>` opens the line under the cursor, `<C-S-j/k>` move it.
   - `e` in the sidebar renames what is under the cursor: a tmux session, a tab or a pane (empty name: the pane's own title).
-  - `<Tab>` / `<S-Tab>`, `gt` / `gT` / `2gt`: tabs. `<C-h/j/k/l>`: panes.
+  - `gt` / `gT` / `2gt`: tabs. `<Tab>` / `<S-Tab>`: next / previous pane of the tab. `<C-h/j/k/l>`: panes by direction.
   - `<leader>nr` renames the tab you are in, `<leader>n<` / `<leader>n>` move it.
   - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.

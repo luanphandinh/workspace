@@ -136,10 +136,10 @@ for index = 1, 9 do
 end
 map_editor_tile_key("<Tab>", "cycle", 1)
 map_editor_tile_key("<S-Tab>", "cycle", -1)
-map_editor_tile_key("gt", "cycle", 1)
-map_editor_tile_key("gT", "cycle", -1)
+map_editor_tile_key("gt", "page", 1)
+map_editor_tile_key("gT", "page", -1)
 -- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
--- would go to the next tab instead of jumping forward.
+-- would go to the next tile instead of jumping forward.
 vim.keymap.set("n", "<C-i>", "<C-i>", { desc = "Jump forward" })
 
 -- |CTRL-W_o| like |:only| but keep nvim-tree / NERDTree sidebar if open

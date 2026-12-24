@@ -1988,12 +1988,18 @@ local agent_page = vim.b[agent].luanphan_view_page
 press('<leader>ntp')
 local other_tab = api.nvim_get_current_buf()
 assert(vim.b[other_tab].luanphan_view_page ~= agent_page and vim.fn.bufwinid(agent) == -1, 'leader-ntp on the editor tile opened no tab')
-press('<Tab>')
-assert(api.nvim_get_current_buf() == agent and vim.fn.bufwinid(other_tab) == -1, 'Tab did not return to the first tab')
+press('gt')
+assert(api.nvim_get_current_buf() == agent and vim.fn.bufwinid(other_tab) == -1, 'gt did not return to the first tab')
 editor = assert(require('luanphan.view_container.editor').window(require('luanphan.view_container').group_anchor(api.nvim_get_current_win())),
   'the tab came back without its editor tile')
 api.nvim_set_current_win(editor)
-for _, key in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT' }) do
+-- Tab goes round the tiles of this tab, the editor tile too.
+for _, key in ipairs({ '<Tab>', '<S-Tab>' }) do
+  tile_key(key, function() return api.nvim_get_current_buf() == agent end)
+  press(key)
+  assert(api.nvim_get_current_win() == editor, key .. ' did not come back to the editor tile')
+end
+for _, key in ipairs({ 'gt', 'gT' }) do
   tile_key(key, function() return api.nvim_get_current_buf() == other_tab end)
   press('gt')
   assert(api.nvim_get_current_buf() == agent)
@@ -3100,20 +3106,20 @@ assert(row():find("^ 1 .* 2 .*%[3 "), "the row of tabs: " .. row())
 -- The panes opened within a moment of each other: each first settles at its size on screen.
 local panes = vim.luanphan_agent_hc.buffers
 for _ = 1, 3 do
-  press("<Tab>")
+  press("gt")
   vim.wait(400)
 end
 local jobs, sizes, resized = {}, {}, 0
 for _, buf in ipairs({ a, b, c, d }) do jobs[buf], sizes[buf] = panes[buf].job, panes[buf].width .. "x" .. panes[buf].height end
 for round = 1, 2 do
   for _, tab in ipairs({ { b, a, b }, { c, c }, { d, d } }) do
-    press("<Tab>")
-    assert(api.nvim_get_current_buf() == tab[1] and shown(unpack(tab, 2)), "Tab did not show the next tab with its panes")
+    press("gt")
+    assert(api.nvim_get_current_buf() == tab[1] and shown(unpack(tab, 2)), "gt did not show the next tab with its panes")
     vim.wait(150)
   end
 end
-press("<S-Tab>")
-assert(api.nvim_get_current_buf() == c, "Shift-Tab did not go back a tab")
+press("gT")
+assert(api.nvim_get_current_buf() == c, "gT did not go back a tab")
 api.nvim_feedkeys("3gt", "xt", false)
 assert(api.nvim_get_current_buf() == d, "3gt did not go to the third tab")
 vim.wait(300)
@@ -3256,8 +3262,8 @@ app_has("a closed pane", {
   { page(d), "row(" .. address(d) .. ")" } })
 wait("the closed pane's tile", function() return shown(d) end)
 local before = row()
-press("<S-Tab>")
-assert(api.nvim_get_current_buf() == a, "Shift-Tab went to the wrong tab: " .. before .. " -> " .. row())
+press("gT")
+assert(api.nvim_get_current_buf() == a, "gT went to the wrong tab: " .. before .. " -> " .. row())
 local kept = { page(c), page(d) }
 assert(terminal.stop(a))
 wait("the tab before the closed one", function() return shown(c, app_pane()) end)
@@ -3290,7 +3296,7 @@ local title = api.nvim_win_get_config(vim.fn.bufwinid(bufs[c])).title
 title = title[#title][1]
 assert(title == "[server log]" and bar.rows[bar.rows_by_buffer[bufs[c]]].item.label == "server log",
   "a restart lost the pane's name: " .. title)
-press("<Tab>")
+press("gt")
 assert(shown(bufs[d]), "the other tab lost its pane")
 app_has("the layout after a restart", { { page(bufs[d]), "row(" .. d .. ")", "logs" }, { page(bufs[c]), "row(" .. c .. " " .. e .. ")", "build" } })
 ]=])

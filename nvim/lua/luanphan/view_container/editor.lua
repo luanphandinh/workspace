@@ -439,7 +439,7 @@ function M.handle_key(action, value)
       container:navigate(win, value)
     elseif action == "move" then
       container:move_tile(value, context)
-    elseif container.opts.paged then
+    elseif action == "page" and container.opts.paged then
       container:cycle_page(value, count)
     else
       container:cycle(context, value)
