@@ -411,6 +411,8 @@ key("<leader>ntp")
 wait(function() return active() and active() ~= first and active() ~= second end, "native window")
 local third = active()
 -- The history holds windows, not panes: the second <C-o> has no older window to go to.
+vim.fn.writefile(vim.tbl_map(function(line) return (line:gsub("^jump_history = false$", "jump_history = true")) end,
+  vim.fn.readfile(vim.g.luanphan_global_settings_path)), vim.g.luanphan_global_settings_path)
 for _, jump in ipairs({ { "<C-o>", first }, { "<C-o>", first }, { "<C-i>", third } }) do
   vim.fn.maparg(jump[1], "n", false, true).callback()
   wait(function() return active() == jump[2] end, "tmux pane jump history")
@@ -1788,7 +1790,8 @@ local function test_terminal_view_container(repo)
     invoke_map("<Tab>")
     assert_true(vim.api.nvim_get_current_buf() == fourth_buf, "outer window switch lost the active tab")
     invoke_map("<leader>-t")
-    write(panel_settings, { "[terminal_split]", 'window_bar_style = "vertical"', 'display_style = "tabs"' })
+    write(panel_settings, { "[terminal_split]", 'window_bar_style = "vertical"', 'display_style = "tabs"',
+      "[view_container]", "jump_history = true" })
     invoke_map("<leader>-t")
     local bar = window_bar()
     assert_true(vim.api.nvim_win_get_config(bar).border ~= nil, "vertical window bar lacks its border")

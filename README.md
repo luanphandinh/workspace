@@ -33,6 +33,7 @@ make help
   - The sidebar lists the panes under their tabs once a workspace has two. On a tab's heading: `<CR>` opens it, `<leader>nr` renames it, `<C-S-j/k>` move it.
   - `<Tab>` / `<S-Tab>`, `gt` / `gT` / `2gt`: tabs. `<C-h/j/k/l>`: panes.
   - `<leader>nr` renames a tab, `<leader>n<` / `<leader>n>` move it.
+  - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
 - **Reviewing agent work:**
   - `<leader>vc`: note a line or selection in a box over it (Enter saves, Shift+Enter new line, any other way out discards); `<leader>ve` edits and `<leader>vd` deletes the note at the cursor, all of its lines; `<leader>vs` pastes all notes into the agent's prompt.

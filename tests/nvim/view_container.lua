@@ -588,7 +588,7 @@ local function test_agent_view_container(repo)
     local repo_row = assert(group_row(original_rows, vim.fn.fnamemodify(repo, ":t")))
     assert_true(repo_row > 0, "sidebar fixture missing repository workspace")
     -- Its panes are listed under their tabs. Moving a pane stays in its tab, moving a tab takes its panes.
-    local tree = { "", " ─ 1 reviews", " -2   claude 1", "      claude 2", " ─ 2 cursor", " -1   cursor" }
+    local tree = { "", " ─ 1 reviews", "      claude 1", "      claude 2", " ─ 2 cursor", "      cursor" }
     tree[1] = original_rows[repo_row]
     local function repo_rows() return vim.list_slice(read_sidebar(), repo_row, repo_row + 5) end
     local function assert_tree(message)
@@ -618,7 +618,7 @@ local function test_agent_view_container(repo)
     focus_sidebar_row(repo_row + 1)
     invoke_map("<C-S-j>")
     bar:refresh(true)
-    tree = { tree[1], " ─ 1 cursor", " -1   cursor", " ─ 2 reviews", " -2   claude 1", "      claude 2" }
+    tree = { tree[1], " ─ 1 cursor", "      cursor", " ─ 2 reviews", "      claude 1", "      claude 2" }
     assert_tree("moving a tab did not take its panes along")
     assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 3, "cursor did not follow the moved tab")
     invoke_map("<C-S-k>")
@@ -719,6 +719,24 @@ local function test_agent_view_container(repo)
       local lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
       return vim.iter(lines):any(function(line) return line:gsub("^( [ %d-]%d )  ", "%1") == string.format(" %2d %s", number, label) end)
     end
+    -- Off, as it comes: no numbers, and the keys stay where they are.
+    local function numbers()
+      return vim.iter(read_sidebar()):any(function(line) return line:find("^ [ %d-]%d ") ~= nil end)
+    end
+    local function set_jump_history(value)
+      write(settings_path, vim.tbl_map(function(line)
+        return (line:gsub("^jump_history = %a+$", "jump_history = " .. value))
+      end, vim.fn.readfile(settings_path)))
+      bar:redraw()
+    end
+    assert_true(vim.tbl_contains(vim.fn.readfile(settings_path), "jump_history = false"), "the jump history is not off by default")
+    assert_true(not numbers(), "the sidebar shows numbers with the jump history off: " .. table.concat(read_sidebar(), "\n"))
+    for _, key in ipairs({ "<C-o>", "<C-i>" }) do
+      invoke_map(key)
+      assert_true(vim.api.nvim_get_current_win() == main and vim.api.nvim_get_current_buf() == first_cursor_buf,
+        key .. " moved with the jump history off")
+    end
+    set_jump_history("true")
     assert_true(has_jump_number(0, title) and has_jump_number(-1, "codex"),
       "sidebar did not number the current and older sessions")
     vim.api.nvim_set_current_win(sidebar)
@@ -775,7 +793,7 @@ local function test_agent_view_container(repo)
     write(settings_path, {
       -- Two settings of older versions: a tab always shows its panes as tiles, side by side first.
       "[agent_float]", 'display_style = "tabs"', 'tile_layout = "horizontal"', "total_width_percent = 100",
-      "sidebar_width_percent = 20", "terminal_width_percent = 80",
+      "sidebar_width_percent = 20", "terminal_width_percent = 80", "[view_container]", "jump_history = true",
     })
     local tile_buffers = { agents.new("codex", { view_mode = true }) }
     local function tile_window(buf)
@@ -1494,7 +1512,7 @@ end
 key('<leader>ntp')
 local other_window = api.nvim_get_current_buf()
 assert(#floats() == 2 and tab_row():find('[2 Window 2', 1, true), 'new tab did not show its own shell')
-key('<C-o>')
+key('gT')
 assert(#floats() == 4 and api.nvim_get_current_buf() == lower and tab_row():find('[1 Window 1', 1, true),
   'tab switch did not restore its panes and focus')
 for _, lhs in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT' }) do

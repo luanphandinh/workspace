@@ -10,6 +10,7 @@ local page_title = sidebar.page_title
 local tabs = require("luanphan.view_container.tab_render")
 local pane_order = require("luanphan.view_container.pane_order")
 local jump_lists = require("luanphan.view_container.jumplist")
+local settings = require("luanphan.global_settings")
 local bars = vim.luanphan_window_bars or setmetatable({}, { __mode = "k" })
 vim.luanphan_window_bars = bars
 local order_save_delay = 300
@@ -219,6 +220,17 @@ function Bar:history_offsets(groups, active)
   return offsets
 end
 
+local function jump_history()
+  return settings.read().view_container.jump_history
+end
+
+-- The numbers beside the panes. The history is kept without them too: the window picker sorts by
+-- it, and it tells where to go when a workspace's last pane closes.
+function Bar:jump_numbers(groups, active)
+  local offsets = self:history_offsets(groups, active)
+  return self.numbered and offsets or {}
+end
+
 function Bar:jump(direction, count, keep_focus)
   local live = {}
   each_place(self.cached_groups or self:groups(), function(key, item)
@@ -234,7 +246,10 @@ end
 
 function Bar:map_jumps(buf, keep_focus)
   for key, direction in pairs({ ["<C-o>"] = -1, ["<C-i>"] = 1 }) do
-    vim.keymap.set("n", key, function() self:jump(direction, vim.v.count1, keep_focus) end,
+    -- Mapped with the setting off too: Neovim's own jump would show another buffer in the tile.
+    vim.keymap.set("n", key, function()
+      if jump_history() then self:jump(direction, vim.v.count1, keep_focus) end
+    end,
       { buffer = buf, silent = true, nowait = true, desc = "Jump in window bar history" })
   end
 end
@@ -278,7 +293,8 @@ function Bar:refresh(keep_cursor, groups)
     self:animate()
     return
   end
-  local offsets = self:history_offsets(groups, active)
+  self.numbered = jump_history()
+  local offsets = self:jump_numbers(groups, active)
   active = self:sidebar_active(active)
   self.live_items = live_items(groups)
   local held = self:focused_tab()
@@ -315,7 +331,7 @@ function Bar:follow(buf, refresh_history)
     local keep_cursor = api.nvim_get_current_win() == self.win
     if refresh_history then
       local active = self:active()
-      if not sidebar.update_history(self, self:history_offsets(self.cached_groups, active)) then
+      if not sidebar.update_history(self, self:jump_numbers(self.cached_groups, active)) then
         return self:redraw(keep_cursor)
       end
       buf = self:sidebar_active(active)

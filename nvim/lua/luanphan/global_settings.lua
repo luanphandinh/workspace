@@ -23,6 +23,11 @@ local SECTIONS = {
   { name = "recent_folder", { "max_cache_entry", 5, count } },
   { name = "diff-repo-ignore", { "repositories", {} } },
   {
+    name = "view_container",
+    { "jump_history", false,
+      comment = "# <C-o> and <C-i> go back and forth between the workspaces and tabs you used; the sidebar numbers them." },
+  },
+  {
     name = "agent_float",
     { "window_bar_style", "vertical", direction },
     { "tile_shift_percent", 70, more_than_half, comment = TILE_SHIFT_COMMENT },
