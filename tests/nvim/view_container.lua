@@ -854,6 +854,11 @@ local function test_agent_view_container(repo)
         assert_true(vim.deep_equal(corner, expected), "wrong focus border for tile " .. i)
         local muted = highlights:find("NormalFloat:LuanphanInactiveTile", 1, true) ~= nil
         assert_true(muted == (i ~= index), "wrong background for tile " .. i)
+        -- Around the dim inside, the border keeps the background of the selected tab.
+        local border = highlights:match("FloatBorder:([^,]+)")
+        assert_true((border ~= nil) == muted and select(2, highlights:gsub("FloatBorder", "")) <= 1, "wrong border for tile " .. i .. ": " .. highlights)
+        local function background(name) return vim.api.nvim_get_hl(0, { name = name, link = false }).bg end
+        assert_true(not border or background(border) == background("Normal"), "the border of tile " .. i .. " is as dim as its inside")
       end
     end
     assert_true(agents.focus("codex", tile_buffers[3], { view_mode = true }), "could not focus the tile to move")
@@ -1360,8 +1365,8 @@ end
 local function tab_row()
   for _, win in ipairs(api.nvim_list_wins()) do
     if vim.bo[api.nvim_win_get_buf(win)].filetype == 'tab-row' then
-      local row, text = dofile(vim.env.SMOKE_TAB_ROW)(win)
-      return row, api.nvim_win_get_config(win), text
+      local row, text, blocks = dofile(vim.env.SMOKE_TAB_ROW)(win)
+      return row, api.nvim_win_get_config(win), text, blocks
     end
   end
   return ''
@@ -1389,7 +1394,7 @@ assert(sidebar.col == 16 and sidebar.width + 2 == 25 and full.col == 48 and full
   and full.height + 3 == vim.o.lines - vim.o.cmdheight,
   'floating shell did not center the configured widths and gap')
 assert(row_frame.row == 0 and row_frame.height == 1 and row_frame.col == full.col and row_frame.width == full.width + 2
-  and full.row == 1 and row_text:find('^ +%[Window 1') and vim.wo.winbar == '', 'the row of tabs is not on top of the pane')
+  and full.row == 1 and row_text:find('^ +Window 1 +$') and vim.wo.winbar == '', 'the row of tabs is not on top of the pane')
 local layout = require('luanphan.global_settings').read().floating_terminal
 assert(layout.backend == 'shell' and layout.total_width_percent == 80 and layout.sidebar_width_percent == 20
   and layout.terminal_width_percent == 75, 'adding missing width settings changed existing settings')
@@ -1602,17 +1607,20 @@ do
   check(other_window, '[shell]', 'DiagnosticOk', 'center')
   key('gt')
 end
--- The tabs split the row evenly, each with its name in the middle of its part, whichever is selected.
+-- The tabs split the row evenly, whichever is selected: each colors its part, up to a space before the
+-- next one, with its name in the middle.
 do
   local function check(count)
-    local _, frame, text = tab_row()
-    local index, part = 0, frame.width / count
-    for from, label in text:gmatch('()(%b[])') do
-      local middle = vim.fn.strdisplaywidth(text:sub(1, from - 1)) + vim.fn.strdisplaywidth(label) / 2
-      assert(math.abs(middle - (index + 0.5) * part) <= 1.5, label .. ' is not in the middle of its part: ' .. text)
-      index = index + 1
+    local _, frame, text, blocks = tab_row()
+    local part = frame.width / count
+    for index, block in ipairs(blocks) do
+      local start, stop = vim.fn.strdisplaywidth(text:sub(1, block[1])), vim.fn.strdisplaywidth(text:sub(1, block[1] + #block[2]))
+      assert(start == math.floor((index - 1) * part) and stop == math.floor(index * part) - (index < count and 1 or 0),
+        'tab ' .. index .. ' does not fill its part: ' .. text)
+      local left, right = #block[2]:match('^ *'), #block[2]:match(' *$')
+      assert(left > 0 and right > 0 and math.abs(left - right) <= 1, 'the name is not in the middle of tab ' .. index .. ': ' .. text)
     end
-    assert(index == count and vim.fn.strdisplaywidth(text) == frame.width, 'the row does not show ' .. count .. ' tabs: ' .. text)
+    assert(#blocks == count and vim.fn.strdisplaywidth(text) == frame.width, 'the row does not show ' .. count .. ' tabs: ' .. text)
   end
   check(2)
   key('<Tab>') check(2)

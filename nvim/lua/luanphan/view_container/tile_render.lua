@@ -2,6 +2,7 @@ local M = {}
 local window = require("luanphan.view_container.window")
 local fit = require("luanphan.view_container.sidebar").fit
 local inactive_tile_color = "LuanphanInactiveTile"
+local inactive_border_color = "LuanphanInactiveTileBorder"
 local input_border_color = "LuanphanTileInputBorder"
 local thin_border = { "┌", "─", "┐", "│", "┘", "─", "└", "│" }
 local heavy_border = { "┏", "━", "┓", "┃", "┛", "━", "┗", "┃" }
@@ -33,11 +34,14 @@ end
 
 local function update_tile_colors()
 	local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
-	if normal.bg then
-		if normal.fg then normal.fg = blend_color(normal.fg, normal.bg, 0.32) end
-		normal.bg = blend_color(normal.bg, 0, 0.45)
+	local background = normal.bg
+	if background then
+		if normal.fg then normal.fg = blend_color(normal.fg, background, 0.32) end
+		normal.bg = blend_color(background, 0, 0.45)
 	end
 	vim.api.nvim_set_hl(0, inactive_tile_color, normal)
+	-- Only the inside of a tile is dim: its border has the background of the selected tab around it.
+	vim.api.nvim_set_hl(0, inactive_border_color, { fg = normal.fg, bg = background, ctermfg = normal.ctermfg, ctermbg = normal.ctermbg })
 	vim.api.nvim_set_hl(0, input_border_color, { fg = 0xfe8019, ctermfg = 208 })
 end
 
@@ -105,8 +109,10 @@ local function set_tile_highlights(self, win, border, inactive)
 		if next(changes) then vim.api.nvim_win_set_config(win, changes) end
 	end
 	local current = vim.wo[win].winhighlight
-	local highlights = current:gsub(":" .. inactive_tile_color .. "%f[,%z]", ":Normal")
-	if inactive then highlights = highlights:gsub(":Normal%f[,%z]", ":" .. inactive_tile_color) end
+	local highlights = current:gsub(",FloatBorder:" .. inactive_border_color, ""):gsub(":" .. inactive_tile_color .. "%f[,%z]", ":Normal")
+	if inactive then
+		highlights = highlights:gsub(":Normal%f[,%z]", ":" .. inactive_tile_color) .. ",FloatBorder:" .. inactive_border_color
+	end
 	if highlights ~= current then vim.wo[win].winhighlight = highlights end
 end
 

@@ -386,7 +386,7 @@ function Bar:render_pages()
   for index, page in ipairs(group.pages) do
     local first = page.items[1]
     local item = { page = page, icon = first.icon, lead_icon = first.lead_icon, icon_hl = first.icon_hl }
-    -- A tab's part of the row also holds the brackets, the icon, the status and a space.
+    -- A tab's part of the row also holds the icon, the status, a space on each side and the gap.
     local icon = vim.fn.strdisplaywidth(" " .. (first.lead_icon or "") .. (first.icon or ""))
     rows[index] = {
       group = { title = sidebar.fit(page_title(page), part - icon - 5), active = item },
@@ -790,7 +790,7 @@ function Bar:layout_pages(anchor, frame)
   vim.w[win].luanphan_view_companion_anchor = anchor
   vim.wo[win].wrap = false
   vim.wo[win].winfixbuf = true
-  vim.wo[win].winhighlight = "NormalFloat:TabLineFill"
+  vim.wo[win].winhighlight = "NormalFloat:Normal"
   api.nvim_create_autocmd("WinEnter", {
     buffer = buf,
     callback = function() vim.schedule(function() if api.nvim_get_current_win() == win then self:focus_content() end end) end,
