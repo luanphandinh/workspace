@@ -440,9 +440,7 @@ end
 function Bar:go_to_page(number)
   local group, current = self:current_page()
   local page = group and group.pages[number]
-  if not page or number == current then return end
-  vim.cmd.stopinsert()
-  return self:select({ item = page.item }, true)
+  if page and number ~= current then return self:select({ item = page.item }, true) end
 end
 
 function Bar:cycle_page(step)
@@ -750,9 +748,9 @@ function Bar:attach(buf)
   vim.keymap.set({ "n", "t" }, "<LeftMouse>", function() return self:click() end,
     vim.tbl_extend("force", opts, { expr = true }))
   if not self.opts.pages then return end
-  -- Also while typing in a pane. Only here: elsewhere <C-6> is Neovim's own, the previous file.
+  -- Only here: elsewhere g8 is Neovim's own, the bytes of a character.
   for index = 1, 9 do
-    vim.keymap.set({ "n", "t" }, "<C-" .. index .. ">", function() self:go_to_page(index) end,
+    vim.keymap.set("n", "g" .. index, function() self:go_to_page(index) end,
       vim.tbl_extend("force", opts, { desc = "Go to tab " .. index }))
   end
 end
@@ -879,7 +877,7 @@ function Bar:layout(anchor, layout)
   for _, key in ipairs({ "<CR>", "o" }) do
     vim.keymap.set("n", key, function() self:select(self:focused_row()) end, opts)
   end
-  -- Inside a tile <Tab> goes to the next tile; in the bar it goes back to the content.
+  -- Inside a tile <Tab> goes to the next tab; in the bar it goes back to the content.
   vim.keymap.set("n", "<Tab>", function() self:focus_content() end,
     vim.tbl_extend("force", opts, { desc = "Focus the panel content" }))
   for direction, delta in pairs({ h = -1, l = 1 }) do

@@ -14,11 +14,12 @@ local settings = require("luanphan.global_settings")
 function M.create(opts)
   local panel = {}
   local tmux = tmux_client.new(opts.server)
+  -- The sidebar lists the server's sessions, each { id, title, client, windows, current, window_order }.
+  -- Each has a connection of its own (`client`): tmux sends a connection the output of one session. Its
+  -- windows are its tabs, in the order the user gave them (`window_order`); `current` is the one it shows.
+  -- `session` is the session on screen, and `client` its connection.
+  local sessions, panes = {}, {}
   local client, session, previous_session
-  -- The sidebar lists the server's sessions. The windows of the one that is open are its tabs, in
-  -- the order the user gave them (`window_order`).
-  local sessions, windows, panes = {}, {}, {}
-  local window_order
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
   -- Hidden keeps the connection, panes and buffers; showing again only lays them out.
@@ -26,7 +27,7 @@ function M.create(opts)
   local creating, focus_on_render, selection, closing_pane
   local focus_sidebar
 
-  local refresh, render, open
+  local refresh, render, open, show_session
   local events = api.nvim_create_augroup("LuanphanTmuxTerminal", { clear = true })
 
   local function valid(win)
@@ -90,20 +91,25 @@ function M.create(opts)
     return tiles:focus_tile(current, pane, should_focus(force))
   end
 
-  local function activate(pane, view_mode)
-    if not client or not pane then return false end
-    local focus = not view_mode or editor.window(tiles:anchor()) == api.nvim_get_current_win()
-    local visible = pane.group == current and tiles:visible_window(current, pane.bufnr)
-    if visible and not selection and current.active == pane then return focus_visible(pane, focus) end
-    local target = { id = pane.id, focus = focus, visible = visible, window = pane.window }
-    selection = target
+  local function select_commands(pane)
     local commands = {}
     if pane.group.active ~= pane then
       commands[#commands + 1] = model.write(pane.group.active, { active = false })
       commands[#commands + 1] = model.write(pane, { active = true })
     end
-    commands[#commands + 1] = { "select-window", "-t", session.id .. ":" .. pane.window }
-    batch(commands, function(ok)
+    commands[#commands + 1] = { "select-window", "-t", pane.session.id .. ":" .. pane.window }
+    return commands
+  end
+
+  local function activate(pane, view_mode)
+    if not client or not pane then return false end
+    if pane.session ~= session then return show_session(pane.session, pane) end
+    local focus = not view_mode or editor.window(tiles:anchor()) == api.nvim_get_current_win()
+    local visible = pane.group == current and tiles:visible_window(current, pane.bufnr)
+    if visible and not selection and current.active == pane then return focus_visible(pane, focus) end
+    local target = { id = pane.id, focus = focus, visible = visible, window = pane.window }
+    selection = target
+    batch(select_commands(pane), function(ok)
       if selection ~= target then return end
       if ok and target.visible and focus_visible(pane, target.focus) then
         selection = nil
@@ -146,13 +152,6 @@ function M.create(opts)
     end)
   end
 
-  local function switch_session(target, keep_sidebar)
-    if session and session.id == target.id then return end
-    panel.teardown()
-    focus_sidebar = keep_sidebar
-    open(target)
-  end
-
   -- A session named after the current folder, unless the user types another name.
   local function new_session()
     local taken = {}
@@ -170,21 +169,21 @@ function M.create(opts)
       local body = geometry().body
       local created, reason = tmux:new_session(name, body.width, body.height)
       if not created then return vim.notify(reason, vim.log.levels.ERROR) end
-      switch_session(created)
+      created.windows = {}
+      if client then show_session(created) else open(created) end
     end)
   end
 
   local function cycle_session(step)
-    if not session then return end
-    local sessions = tmux:sessions()
-    if #sessions < 2 then return end
-    table.sort(sessions, function(a, b) return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2)) end)
-    local index = vim.iter(sessions):enumerate():find(function(_, item) return item.id == session.id end)
-    if index then switch_session(sessions[(index - 1 + step) % #sessions + 1], true) end
+    if not session or #sessions < 2 then return end
+    local groups = bar:groups()
+    local index = vim.iter(groups):enumerate():find(function(_, group) return group.session == session end)
+    if index then show_session(groups[(index - 1 + step) % #groups + 1].session, nil, true) end
   end
 
   local function can_paint(pane)
-    return client ~= nil and pane.client == client and panes[pane.id] == pane and pty.is_visible(pane) and not pane.resizing
+    return pane.client ~= nil and pane.client == pane.session.client and panes[pane.id] == pane
+      and pty.is_visible(pane) and not pane.resizing
   end
 
   local function repaint(pane)
@@ -219,7 +218,7 @@ function M.create(opts)
       local commands = { { "kill-pane", "-t", pane.id } }
       if next_pane then
         commands[#commands + 1] = model.write(next_pane, { active = true })
-        commands[#commands + 1] = { "select-window", "-t", session.id .. ":" .. next_pane.window }
+        commands[#commands + 1] = { "select-window", "-t", next_pane.session.id .. ":" .. next_pane.window }
       end
       if selection and selection.id == pane.id then selection = nil end
       batch(commands, function(ok)
@@ -241,7 +240,7 @@ function M.create(opts)
 
   -- A pane's status is on the pane, not on its buffer: a pane has no buffer until its window is
   -- shown. It is also kept in tmux (a pane option), for the next Neovim.
-  local status_option, restored = "@luanphan-status", nil
+  local status_option = "@luanphan-status"
   local function set_status(pane, status, kept)
     if not status or pane.status == status then return end
     pane.status = status
@@ -261,11 +260,11 @@ function M.create(opts)
   -- it connected are gone. How the last command ended is what tmux kept. Whether one runs right
   -- now is not taken from there, it may have ended since with no Neovim to see how: one runs
   -- while the pane's shell is not in its terminal's foreground (ps marks the foreground "+").
-  local function restore_statuses()
-    local connection = client
+  local function restore_statuses(target)
+    local connection = target.client
     local format = "#{pane_id}\t#{pane_pid}\t#{" .. status_option .. "}"
-    connection:request({ "list-panes", "-s", "-t", session.id, "-F", format }, function(ok, lines)
-      if not ok or client ~= connection then return end
+    connection:request({ "list-panes", "-s", "-t", target.id, "-F", format }, function(ok, lines)
+      if not ok or target.client ~= connection then return end
       local shells, pids, kept = {}, {}, {}
       for _, line in ipairs(lines) do
         local id, pid, status = line:match("^(%%%d+)\t(%d+)\t(%a*)$")
@@ -273,7 +272,7 @@ function M.create(opts)
       end
       if #pids == 0 then return end
       vim.system({ "ps", "-o", "pid=,stat=", "-p", table.concat(pids, ",") }, { text = true }, vim.schedule_wrap(function(result)
-        if client ~= connection then return end
+        if target.client ~= connection then return end
         for pid, stat in (result.stdout or ""):gmatch("(%d+)%s+(%S+)") do
           local id = shells[pid]
           local pane, status = panes[id], "working"
@@ -314,10 +313,69 @@ function M.create(opts)
       terminal_pane.configure_window(win, "NormalFloat:Normal,WinBar:Normal,WinBarNC:Comment,TabLineFill:Normal")
     end
     if not pane.term then
-      pane.client = client
+      pane.client = pane.session.client
       pane.restore_primary = true
       pty.open(pane)
       terminal_pane.configure_buffer(pane.bufnr)
+    end
+  end
+
+  local topology_events = {
+    ["layout-change"] = true, ["window-add"] = true, ["window-close"] = true, ["window-renamed"] = true,
+    ["window-pane-changed"] = true, ["session-window-changed"] = true,
+    ["sessions-changed"] = true, ["session-renamed"] = true,
+  }
+
+  -- A pane that has a terminal gets its output from another connection: it is painted again from tmux.
+  local function move_pane(pane, target)
+    pane.client, pane.ready, pane.rebuild, pane.capturing, pane.resizing = target.client, false, true, nil, nil
+  end
+
+  -- A session that is not on screen stays connected too: its panes keep their output and their status.
+  local function connect(target)
+    local own
+    own = connection.attach(tmux, target, {
+      flags = "ignore-size,pause-after=5",
+      ready = function()
+        if target == session then
+          previous_session = target.id
+          own:request(tmux_client.save_last_session(target.id), function() end)
+        end
+        refresh()
+      end,
+      pane = function(id)
+        local pane = panes[id]
+        return pane and pane.session == target and pane or nil
+      end,
+      can_paint = can_paint,
+      event = function(event, payload)
+        if event == "session-window-changed" and current then
+          local window = payload:match("^%$%d+ (@%d+)")
+          if (selection and selection.visible and window == selection.window)
+            or (not selection and current.active and window == current.active.window) then return end
+        end
+        if topology_events[event] then refresh() end
+      end,
+      exit = function(code, message)
+        if target ~= session then
+          -- It ended, or another terminal took it over. It is connected again when it is opened.
+          target.client, target.closed = nil, true
+          return refresh()
+        end
+        panel.teardown()
+        if code ~= 0 then vim.notify(message or "tmux client disconnected", vim.log.levels.WARN) end
+      end,
+    })
+    target.client, target.closed = own, own == nil
+    for _, pane in pairs(panes) do
+      if pane.session == target and pane.term then move_pane(pane, target) end
+    end
+  end
+
+  local function disconnect()
+    for _, item in ipairs(vim.list_extend({ session }, sessions)) do
+      if item.client then item.client:detach() end
+      item.client = nil
     end
   end
 
@@ -332,14 +390,15 @@ function M.create(opts)
     prepare_pane = prepare_pane,
     new_keys = new_keys,
     editor = {
-      key = function(group) return "tmux:" .. session.id .. ":" .. group.id end,
+      key = function(group) return "tmux:" .. group.session.id .. ":" .. group.id end,
       active = function(group) return group.active.bufnr end,
     },
     reorder = reorder_panes,
     activate = activate,
   })
 
-  local function sort_windows()
+  local function sort_windows(target)
+    local windows, window_order = target.windows, target.window_order
     table.sort(windows, function(a, b)
       if a.index ~= b.index then return a.index < b.index end
       return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2))
@@ -356,22 +415,19 @@ function M.create(opts)
     cycle_session = cycle_session,
     groups = function()
       return vim.tbl_map(function(item)
-        local group = { id = item.id, title = item.title, items = {} }
-        if session and item.id == session.id then
-          for _, window in ipairs(windows) do vim.list_extend(group.items, window.items) end
-          group.active = current and current.active
-        end
+        local group = { id = item.id, title = item.title, items = {}, session = item }
+        for _, window in ipairs(item.windows) do vim.list_extend(group.items, window.items) end
+        group.active = item.current and item.current.active
         return group
       end, sessions)
     end,
     pages = function(group)
-      if not session or group.id ~= session.id then return {} end
       return vim.tbl_map(function(window)
         return { id = window.id, title = window.named and window.title or "", item = window.active }
-      end, windows)
+      end, group.session.windows)
     end,
     activate_group = function(group)
-      if session and group.id ~= session.id then switch_session(group) end
+      if group.session ~= session then show_session(group.session) end
     end,
     rename_window = function(group, name)
       run({ "rename-session", "-t", group.id, "--", (name:gsub("#", "##")) }, refresh)
@@ -386,9 +442,10 @@ function M.create(opts)
       batch(commands, refresh)
     end,
     reorder_pages = function(pages)
-      window_order = vim.tbl_map(function(page) return page.id end, pages)
-      tmux:save_window_order(session.id, window_order)
-      sort_windows()
+      local target = pages[1].items[1].session
+      target.window_order = vim.tbl_map(function(page) return page.id end, pages)
+      tmux:save_window_order(target.id, target.window_order)
+      sort_windows(target)
       bar:refresh(true)
     end,
     active_window = active_window,
@@ -414,6 +471,7 @@ function M.create(opts)
       if focus_sidebar and bar:visible() then
         focus_sidebar = nil
         bar:focus()
+        bar:redraw()
       end
     end
     views.panel_painted(panel)
@@ -430,14 +488,15 @@ function M.create(opts)
     end
   end
 
-  local function apply_snapshot(records, completed_selection)
-    local by_window, listed, next_windows, selected = {}, {}, {}, nil
+  -- Takes over what tmux listed for one session. `listed` collects the panes of all of them.
+  local function apply_records(target, records, listed)
+    local by_window, next_windows, selected = {}, {}, nil
     local selected_pane
     for _, record in ipairs(records) do
       local data = record.data
       local group = by_window[data.group]
       if not group then
-        group = { id = data.group, title = data.title, index = data.window_order, items = {}, named = true }
+        group = { id = data.group, title = data.title, index = data.window_order, items = {}, named = true, session = target }
         by_window[group.id] = group
         next_windows[#next_windows + 1] = group
       end
@@ -452,7 +511,8 @@ function M.create(opts)
       end
       local old_cwd = pane.cwd
       for key, value in pairs(record) do pane[key] = value end
-      pane.group, pane.page = group, group.id
+      pane.group, pane.page, pane.session = group, group.id, target
+      if pane.term and pane.client ~= target.client then move_pane(pane, target) end
       if pane.bufnr and pane.cwd ~= old_cwd then
         terminal_pane.set_reference_cwd(pane.bufnr, pane.cwd)
       end
@@ -465,11 +525,16 @@ function M.create(opts)
       pane_order.sort(group.items, pane_position)
       group.active = group.active or group.items[1]
     end
-    local old = panes
-    windows, panes = next_windows, listed
-    window_order = window_order or tmux:load_window_order(session.id) or {}
-    sort_windows()
-    current = selected or windows[1]
+    target.windows = next_windows
+    target.window_order = target.window_order or tmux:load_window_order(target.id) or {}
+    sort_windows(target)
+    target.current = selected or next_windows[1]
+  end
+
+  local function apply_snapshot(by_session, completed_selection)
+    local old, listed = panes, {}
+    for _, item in ipairs(sessions) do apply_records(item, by_session[item.id] or {}, listed) end
+    panes, current = listed, session.current
     bar:invalidate()
     if current then
       if selection then
@@ -484,9 +549,12 @@ function M.create(opts)
     elseif tiles:anchor() then
       panel.teardown()
     end
-    if client and restored ~= client then
-      restored = client
-      restore_statuses()
+    for _, item in ipairs(client and sessions or {}) do
+      if not item.client and not item.closed then connect(item) end
+      if item.client and not item.restored then
+        item.restored = true
+        restore_statuses(item)
+      end
     end
     for id, pane in pairs(old) do
       if not listed[id] then
@@ -507,21 +575,44 @@ function M.create(opts)
       refresh_queued, refresh_pending = false, true
       local completed_selection = selection and selection.done and selection
       client:request_batch({
-        { "list-panes", "-s", "-t", session.id, "-F", model.format },
+        { "list-panes", "-a", "-F", model.format },
         { "list-sessions", "-F", "#{session_id}\t#{session_name}" },
       }, function(replies)
         if client ~= connection then return end
         refresh_pending = false
         local ok, lines = replies[1].ok, replies[1].lines
+        local known = { [session.id] = session }
+        for _, item in ipairs(sessions) do known[item.id] = item end
         sessions = {}
         for _, line in ipairs(replies[2].ok and replies[2].lines or {}) do
           local id, name = line:match("^(%$%d+)\t(.*)$")
-          if id then sessions[#sessions + 1] = { id = id, title = name } end
+          if id then
+            local item = known[id] or { id = id, windows = {} }
+            item.title, sessions[#sessions + 1] = name, item
+          end
         end
         table.sort(sessions, function(a, b) return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2)) end)
         if ok and not creating and not closing_pane then
+          -- A window that is in several sessions is listed for each: it goes to the one on screen.
+          local by_session, home = {}, {}
           local records = model.read(lines)
-          local commands = model.migrate(records)
+          for _, record in ipairs(records) do
+            if not home[record.id] or record.session_id == session.id then home[record.id] = record.session_id end
+          end
+          for _, record in ipairs(records) do
+            if home[record.id] == record.session_id then
+              by_session[record.session_id] = by_session[record.session_id] or {}
+              table.insert(by_session[record.session_id], record)
+            end
+          end
+          -- Only the session on screen is changed in tmux: one that was not opened here may be in use
+          -- in another terminal, with its splits.
+          local commands = {}
+          for _, item in ipairs(sessions) do
+            local changes = model.migrate(by_session[item.id] or {})
+            item.unprepared = #changes > 0
+            if item == session then commands = changes end
+          end
           if #commands > 0 then
             refresh_pending = true
             batch(commands, function(migrated)
@@ -531,7 +622,7 @@ function M.create(opts)
             end)
             return
           end
-          apply_snapshot(records, completed_selection)
+          apply_snapshot(by_session, completed_selection)
         end
         if refresh_again then
           refresh_again = false
@@ -548,18 +639,18 @@ function M.create(opts)
     return true
   end
 
-  -- Ends the connection and drops the panes: the session went away or the connection failed.
+  -- Ends the connections and drops the panes: the session went away or the connection failed.
   function panel.teardown(closing)
     if not client and not tiles:is_open() then return false end
     shown = false
     bar:reset_order()
-    local connection, old = client, panes
+    local old = panes
+    disconnect()
     client, session, current = nil, nil, nil
-    sessions, windows, panes, window_order = {}, {}, {}, nil
+    sessions, panes = {}, {}
     refresh_queued, refresh_pending, refresh_again = nil, nil, nil
     creating, focus_on_render, selection, closing_pane = nil, nil, nil, nil
     focus_sidebar = nil
-    if connection then connection:detach() end
     tiles:hide(closing)
     vim.schedule(function()
       for _, pane in pairs(old) do
@@ -569,36 +660,46 @@ function M.create(opts)
     return true
   end
 
-  local topology_events = {
-    ["layout-change"] = true, ["window-add"] = true, ["window-close"] = true, ["window-renamed"] = true,
-    ["window-pane-changed"] = true, ["session-window-changed"] = true,
-    ["sessions-changed"] = true, ["session-renamed"] = true,
-  }
-
   open = function(target)
     views.show_panel(panel, true)
     shown, session = true, target
-    client = connection.attach(tmux, target, {
-      flags = "ignore-size,pause-after=5",
-      ready = function()
-        previous_session = target.id
-        refresh()
-      end,
-      pane = function(id) return panes[id] end,
-      can_paint = can_paint,
-      event = function(event, payload)
-        if event == "session-window-changed" and current then
-          local window = payload:match("^%$%d+ (@%d+)")
-          if (selection and selection.visible and window == selection.window)
-            or (not selection and current.active and window == current.active.window) then return end
-        end
-        if topology_events[event] then refresh() end
-      end,
-      exit = function(code, message)
-        panel.teardown()
-        if code ~= 0 then vim.notify(message or "tmux client disconnected", vim.log.levels.WARN) end
-      end,
-    })
+    connect(target)
+    client = target.client
+  end
+
+  -- Puts another session on screen, at `pane` or where it was. All of them are connected and have their
+  -- panes, so what is known is shown right away.
+  show_session = function(target, pane, keep_sidebar)
+    if target == session then return end
+    if not target.client then connect(target) end
+    if not target.client then return end
+    if not shown then
+      views.show_panel(panel, true)
+      shown = true
+    end
+    -- Requests of the session before are not waited for: their replies are ignored.
+    refresh_queued, refresh_pending, refresh_again = nil, nil, nil
+    creating, selection, closing_pane = nil, nil, nil
+    session, client, previous_session = target, target.client, target.id
+    focus_on_render, focus_sidebar = not keep_sidebar, keep_sidebar
+    client:request(tmux_client.save_last_session(target.id), function() end)
+    if target.unprepared or not target.current then
+      if pane then
+        client:request({ "select-pane", "-t", pane.id }, function() end)
+        client:request({ "select-window", "-t", target.id .. ":" .. pane.window }, function() end)
+      end
+      refresh()
+      return true
+    end
+    pane = pane or target.current.active
+    local commands = select_commands(pane)
+    pane.group.active.data.active = false
+    pane.group.active, pane.data.active = pane, true
+    target.current, current = pane.group, pane.group
+    bar:invalidate()
+    render()
+    batch(commands, function() refresh() end)
+    return true
   end
 
   function panel.visible()
@@ -644,7 +745,7 @@ function M.create(opts)
   api.nvim_create_autocmd("User", {
     group = events, pattern = "LuanphanWorktreeSwitchPre", callback = function() panel.hide() end,
   })
-  api.nvim_create_autocmd("VimLeavePre", { group = events, callback = function() if client then client:detach() end end })
+  api.nvim_create_autocmd("VimLeavePre", { group = events, callback = disconnect })
 
   return panel
 end

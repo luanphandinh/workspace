@@ -4,7 +4,7 @@ Client.__index = Client
 
 local Server = {}
 Server.__index = Server
-local window_order = "@luanphan-window-order"
+local window_order, last_session = "@luanphan-window-order", "@luanphan-last-session"
 
 function M.new(options)
   return setmetatable({ options = options }, Server)
@@ -79,8 +79,15 @@ function Server:new_session(name, width, height)
   return nil, reason ~= "" and reason or "Could not create a tmux session"
 end
 
+-- The session the panel showed last, for the next Neovim: with a connection to each session, tmux's own
+-- activity times say nothing about it.
+function M.save_last_session(id)
+  return { "set-option", "-s", last_session, id }
+end
+
 function Server:ensure_session(previous, width, height)
   local sessions = self:sessions()
+  previous = previous or #sessions > 1 and vim.trim(self:run({ "show-options", "-sqv", last_session }).stdout or "")
   for _, session in ipairs(sessions) do
     if session.id == previous then return session end
   end

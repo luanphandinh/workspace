@@ -4,7 +4,7 @@ local option = "@luanphan-view-window"
 M.format = table.concat({
   "#{window_id}", "#{window_index}", "#{window_active}", "#{pane_id}", "#{pane_active}",
   "#{pane_index}", "#{pane_width}", "#{pane_height}", "#{pane_current_command}",
-  "#{window_name}", "#{history_limit}", "#{" .. option .. "}", "#{automatic-rename}", "#{pane_current_path}",
+  "#{window_name}", "#{history_limit}", "#{" .. option .. "}", "#{automatic-rename}", "#{session_id}", "#{pane_current_path}",
 }, "\t")
 
 function M.read(lines)
@@ -25,7 +25,7 @@ function M.read(lines)
         selected = field[3] == "1" and field[5] == "1", active = field[5] == "1",
         pane_order = tonumber(field[6]), width = tonumber(field[7]), height = tonumber(field[8]),
         label = name or field[9] ~= "" and field[9] or "shell", title = name or field[10],
-        history_limit = tonumber(field[11]), data = data, cwd = table.concat(field, "\t", 14),
+        history_limit = tonumber(field[11]), data = data, cwd = table.concat(field, "\t", 15), session_id = field[14],
         -- tmux names the window after its program: nobody gave it a name.
         auto_named = field[13] == "1",
       }
@@ -43,6 +43,8 @@ function M.rename(window, title)
   return { "rename-window", "-t", window, "--", (title:gsub("#", "##")) }
 end
 
+-- Gives the panes of one session, `records`, their place in the panel. The commands it returns store that
+-- in tmux and move the panes of a split window to windows of their own.
 function M.migrate(records)
   local by_id, windows, last_order, commands = {}, {}, {}, {}
   local newest_window

@@ -430,7 +430,7 @@ local function tab_row()
   return ""
 end
 assert(tab_row():find("^ 1 .*%[2 "), "the row of tabs does not show two windows: " .. tab_row())
-for _, move in ipairs({ { "gt", first }, { "2gt", third }, { "gT", first }, { "<C-2>", third }, { "<C-1>", first } }) do
+for _, move in ipairs({ { "<Tab>", first }, { "<S-Tab>", third }, { "gt", first }, { "2gt", third }, { "gT", first }, { "g2", third }, { "g1", first } }) do
   key(move[1])
   wait(function() return active() == move[2] end, move[1] .. " between the tabs")
 end
@@ -439,10 +439,6 @@ key("<C-h>")
 wait(function() return active() == second end, "tile navigation within the tab")
 key("<C-l>")
 wait(function() return active() == first end, "tile navigation back")
-for _, move in ipairs({ { "<Tab>", second }, { "<Tab>", first }, { "<S-Tab>", second }, { "<S-Tab>", first } }) do
-  key(move[1])
-  wait(function() return active() == move[2] end, move[1] .. " between the panes of the tab")
-end
 key("2gt")
 wait(function() return active() == third end, "the second tab")
 local prompt, rename
@@ -470,20 +466,59 @@ local function session_sidebar(id)
   return win and vim.w[vim.w[win].luanphan_view_anchor or win].luanphan_window_bar == api.nvim_get_current_win()
 end
 key("<leader>e")
--- The sidebar lists the sessions; only the open one shows its panes.
+-- The sidebar lists every session with its panes, and each stays connected.
 local function session_rows()
   return table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
 end
 wait(function() return session_rows():find("%[2%] example%-a") and session_rows():find("%[3%] example%-b") end,
   "the other sessions in the sidebar")
--- Three sessions, the open one's tab with two panes, and its tab with one, which is a single line.
-assert(#vim.split(session_rows(), "\n") == 7, "another session lists its panes: " .. session_rows())
+-- Three sessions: the first one's tab with two panes and its tab with one, then a line for each other pane.
+wait(function() return #vim.split(session_rows(), "\n") == 9 end, "the panes of every session: " .. session_rows())
+local function connections()
+  return vim.split(tmux("list-clients", "-F", "#{session_name}"), "\n")
+end
+wait(function() return #connections() == 3 end, "a connection to each session: " .. vim.inspect(connections()))
+-- A command that ends in a session that was never opened shows in the sidebar.
+local function session_status(id)
+  local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item:on_screen() end)
+  local row = vim.iter(bar.rows):find(function(item) return item.item and item.item.id == id end)
+  return row and row.item.status
+end
+tmux("send-keys", "-t", session_b, "printf '\\033]133;C\\007\\033]133;D;1\\007'", "Enter")
+wait(function() return session_status(session_b) == "error" end, "the status of a session that is not on screen")
+local first_buffer = api.nvim_win_get_buf(assert(pane_window(third)))
 for _, switch in ipairs({ { "<C-S-l>", session_a }, { "<C-S-l>", session_b },
   { "<C-S-h>", session_a }, { "<C-S-h>", third } }) do
   key(switch[1])
   wait(function() return session_sidebar(switch[2]) end, "session switch kept focus in the sidebar")
 end
 assert(terminal.running(api.nvim_win_get_buf(assert(pane_window(third)))), "session switch lost the selected shell")
+assert(api.nvim_win_get_buf(pane_window(third)) == first_buffer, "coming back to a session loaded its pane again")
+-- Output that arrives while another session is on screen is there right away.
+key("<C-S-l>")
+wait(function() return session_sidebar(session_a) end, "the second session again")
+tmux("send-keys", "-t", third, "printf 'AWAY_%s\\n' OUTPUT", "Enter")
+wait(function() return table.concat(api.nvim_buf_get_lines(first_buffer, 0, -1, false), "\n"):find("AWAY_OUTPUT", 1, true) end,
+  "output of a session that is not on screen")
+key("<C-S-h>")
+wait(function() return session_sidebar(third) end, "the first session again")
+-- Split windows of another program's session keep their splits until the session is opened.
+tmux("split-window", "-d", "-t", session_b)
+local function split_panes() return #vim.split(tmux("list-panes", "-t", "=example-b:", "-F", "#{pane_id}"), "\n") end
+wait(function() return #vim.split(session_rows(), "\n") == 10 end, "the panes of a split window")
+assert(split_panes() == 2, "a session that is not open lost its split")
+-- Enter on a pane of another session opens that session at the pane.
+local function pane_line(id)
+  local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item:on_screen() end)
+  return (vim.iter(bar.rows):enumerate():find(function(_, row) return row.item and row.item.id == id end))
+end
+api.nvim_win_set_cursor(0, { pane_line(session_b), 0 })
+key("<CR>")
+wait(function() return active() == session_b end, "the pane of another session")
+wait(function() return split_panes() == 1 end, "the opened session's panes in windows of their own")
+api.nvim_feedkeys(vim.keycode("<D-1>"), "xt", false)
+wait(function() return active() == third end, "Cmd+1 back to the first session")
+key("<leader>e")
 tmux("kill-session", "-t", "=example-a")
 tmux("kill-session", "-t", "=example-b")
 -- <leader>nw makes a session and opens it; on its heading in the sidebar e renames it.
@@ -829,6 +864,122 @@ assert(vim.wait(4000, function()
   local win = require("luanphan.view_container.editor").window(anchor)
   return win and api.nvim_win_get_buf(win) == editor_buf
 end), "tmux did not restore the editor tile after reopening")
+]=])
+  end, debug.traceback)
+  vim.system({ "tmux", "-S", socket, "kill-server" }):wait()
+  vim.fn.delete(root, "rf")
+  assert_true(ok, tostring(err))
+end
+
+-- Every tmux session stays loaded: the panel has a connection to each, whatever else uses them.
+local function test_tmux_sessions_stay_loaded()
+  if vim.fn.executable("tmux") == 0 then return end
+  local root = H.short_temp("nvim-tmux-sessions")
+  local script, socket = root .. "/test.lua", root .. "/socket"
+  write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
+  local setup = [=[
+local root = ROOT
+vim.g.luanphan_floating_tmux_socket = root .. "/socket"
+vim.g.luanphan_floating_tmux_config = root .. "/tmux.conf"
+vim.g.luanphan_global_settings_path = root .. "/settings.toml"
+vim.g.luanphan_recent_paths_file = root .. "/recent.json"
+vim.o.columns, vim.o.lines = 160, 48
+local api = vim.api
+local function tmux(...)
+  local result = vim.system({ "tmux", "-S", root .. "/socket", "-f", root .. "/tmux.conf", ... }, { text = true }):wait(2000)
+  assert(result.code == 0, result.stderr)
+  return vim.trim(result.stdout)
+end
+local function active() return vim.b.luanphan_tmux_pane end
+local function key(keys) api.nvim_feedkeys(vim.keycode((keys:gsub("<leader>", vim.g.mapleader))), "xt", false) end
+local function wait(what, predicate) assert(vim.wait(4000, predicate, 20), "timeout waiting for " .. what) end
+local function text(buf) return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") end
+local function connections()
+  local names = vim.split(tmux("list-clients", "-F", "#{session_name}"), "\n")
+  table.sort(names)
+  return table.concat(names, " ")
+end
+local function listed()
+  local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item:on_screen() end)
+  local groups = {}
+  for _, group in ipairs(bar.cached_groups or {}) do
+    local ids = vim.tbl_map(function(item) return item.id end, group.items)
+    table.sort(ids)
+    groups[#groups + 1] = group.title .. ":" .. table.concat(ids, ",")
+  end
+  return table.concat(groups, " ")
+end
+local function count(buf, word) return select(2, text(buf):gsub(word, "")) end
+]=]
+  setup = setup:gsub("ROOT", function() return string.format("%q", root) end)
+  local function run_child(body)
+    write(script, vim.split(setup .. body, "\n", { plain = true }))
+    local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
+    assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+  end
+  local ok, err = xpcall(function()
+    run_child([=[
+local panes = {}
+for index, name in ipairs({ "one", "two", "three" }) do
+  panes[index] = tmux("new-session", "-d", "-x", "100", "-y", "40", "-s", name, "-P", "-F", "#{pane_id}")
+end
+local one, two, three = unpack(panes)
+key("<leader>t")
+wait("the panel", function() return active() and vim.bo.buftype == "terminal" end)
+wait("a connection to each session", function() return connections() == "one three two" end)
+wait("the panes of each session", function() return listed() == ("one:%s two:%s three:%s"):format(one, two, three) end)
+local function open(number, pane)
+  key("<D-" .. number .. ">")
+  wait("session " .. number, function() return active() == pane and vim.bo.buftype == "terminal" end)
+  return api.nvim_get_current_buf()
+end
+local buffers = { open(1, one), open(2, two), open(3, three) }
+assert(open(1, one) == buffers[1], "coming back to a session loaded its pane again")
+
+-- Another terminal can take a session over. The others stay, and it is connected again when it is opened.
+local warned
+vim.notify = function(message) warned = message end
+tmux("detach-client", "-s", "two")
+wait("the lost connection", function() return connections() == "one three" end)
+vim.wait(200)
+assert(active() == one and connections() == "one three", "losing one session changed the one on screen")
+tmux("send-keys", "-t", two, "printf 'MISSED_%s\\n' OUTPUT", "Enter")
+wait("output nobody received", function() return tmux("capture-pane", "-p", "-t", two):find("MISSED_OUTPUT", 1, true) end)
+assert(open(2, two) == buffers[2] and connections() == "one three two", "the session was not connected again")
+wait("the missed output", function() return text(buffers[2]):find("MISSED_OUTPUT", 1, true) end)
+assert(not warned, "losing a session that is not on screen warned: " .. tostring(warned))
+
+-- A window that moves to another session keeps its pane, which works from there.
+local extra = tmux("new-window", "-d", "-t", "three:", "-P", "-F", "#{pane_id}")
+tmux("move-window", "-d", "-s", three, "-t", "two:")
+wait("the moved window", function() return listed() == ("one:%s two:%s three:%s"):format(one, table.concat({ two, three }, ","), extra) end)
+tmux("send-keys", "-t", three, "printf 'MOVED_%s\\n' OUTPUT", "Enter")
+key("g2")
+wait("the moved pane", function() return active() == three and text(0):find("MOVED_OUTPUT", 1, true) end)
+
+-- A window that is in two sessions is listed once, and its output comes once.
+tmux("link-window", "-d", "-s", three, "-t", "one:")
+vim.wait(300)
+assert(select(2, listed():gsub(vim.pesc(three) .. "%f[%D]", "")) == 1, "a shared window is listed twice: " .. listed())
+tmux("send-keys", "-t", three, "printf 'SHARED_%s\\n' OUTPUT", "Enter")
+wait("the shared window's output", function() return count(0, "SHARED_OUTPUT") > 0 end)
+vim.wait(200)
+assert(count(0, "SHARED_OUTPUT") == 1, "the output of a shared window came twice")
+tmux("unlink-window", "-t", "one:" .. tmux("display-message", "-p", "-t", three, "#{window_id}"))
+
+-- A session that ends leaves the sidebar, and the rest stays.
+tmux("kill-session", "-t", "=three")
+wait("the ended session to go", function() return not listed():find("three", 1, true) and connections() == "one two" end)
+assert(active() == three, "ending another session moved the focus")
+vim.cmd("qa!")
+]=])
+    run_child([=[
+-- The next Neovim opens the session that was on screen last, with the others beside it.
+assert(vim.wait(2000, function() return tmux("list-clients") == "" end), "Neovim left connections behind: " .. tmux("list-clients"))
+key("<leader>t")
+wait("the panel", function() return active() and vim.bo.buftype == "terminal" end)
+assert(tmux("display-message", "-p", "-t", active(), "#{session_name}") == "two", "a restart opened another session")
+wait("both sessions", function() return connections() == "one two" end)
 ]=])
   end, debug.traceback)
   vim.system({ "tmux", "-S", socket, "kill-server" }):wait()
@@ -1894,6 +2045,7 @@ end
 
 return {
   test_tmux_floating_terminal = test_tmux_floating_terminal,
+  test_tmux_sessions_stay_loaded = test_tmux_sessions_stay_loaded,
   test_tmux_resize_rebuilds_inline_output = test_tmux_resize_rebuilds_inline_output,
   test_tmux_paint_keeps_split_escape_sequence = test_tmux_paint_keeps_split_escape_sequence,
   test_drawn_cursor_follows_painted_cell = test_drawn_cursor_follows_painted_cell,

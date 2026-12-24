@@ -70,6 +70,7 @@ local agent_tests = {
   view_container = T.test_agent_view_container,
   floating_terminal = T.test_floating_terminal_windows,
   tmux_terminal = T.test_tmux_floating_terminal,
+  tmux_sessions = T.test_tmux_sessions_stay_loaded,
   tmux_resize = T.test_tmux_resize_rebuilds_inline_output,
   tmux_split_sequence = T.test_tmux_paint_keeps_split_escape_sequence,
   drawn_cursor = T.test_drawn_cursor_follows_painted_cell,
@@ -376,6 +377,7 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
+  test("tmux sessions all stay loaded", agent_tests.tmux_sessions)
   test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)
   test("tmux terminal keeps escape sequences split across a repaint", agent_tests.tmux_split_sequence)
   test("a program's painted cursor gets the terminal's real cursor", agent_tests.drawn_cursor)

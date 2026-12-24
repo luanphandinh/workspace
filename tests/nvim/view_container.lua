@@ -442,19 +442,13 @@ local function test_agent_view_container(repo)
       -- The sidebar lists the panes in the order of their tabs.
       assert_true(bar.rows_by_buffer[claudes[1]] < bar.rows_by_buffer[first_cursor_buf], "the sidebar ignored the tab order")
 
-      for _, key in ipairs({ "<Tab>", "<S-Tab>" }) do
-        invoke_map(key)
-        assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, key .. " left a tab with one pane")
-      end
-      invoke_map("gt")
+      invoke_map("<Tab>")
       assert_true(vim.api.nvim_get_current_buf() == claudes[2] and visible_agent_window_count() == 2,
-        "gt did not wrap to the first tab, at its last used pane")
-      -- Tab goes round the panes of the tab on screen, and never to another tab.
-      for _, move in ipairs({ { "<Tab>", 1 }, { "<Tab>", 2 }, { "<S-Tab>", 1 }, { "<S-Tab>", 2 } }) do
-        invoke_map(move[1])
-        assert_true(vim.api.nvim_get_current_buf() == claudes[move[2]] and visible_agent_window_count() == 2,
-          move[1] .. " did not go round the panes of the tab")
-      end
+        "Tab did not wrap to the first tab, at its last used pane")
+      invoke_map("<Tab>")
+      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "Tab went to a tile, not to the next tab")
+      invoke_map("<S-Tab>")
+      assert_true(vim.api.nvim_get_current_buf() == claudes[2], "Shift-Tab did not go to the previous tab")
       invoke_map("<C-h>")
       assert_true(vim.api.nvim_get_current_buf() == claudes[1], "Ctrl+h did not go to the tile on the left")
       invoke_map("gt")
@@ -841,16 +835,10 @@ local function test_agent_view_container(repo)
     assert_true(tile_config(3).col == 128 and tile_config(3).row == cut and tile_config(3).height + 2 == lower_cut
       and tile_config(4).col == 128 and tile_config(4).row == cut + lower_cut,
       "the later tiles did not shift and split")
-    for _, key in ipairs({ "gt", "gT" }) do
+    for _, key in ipairs({ "<Tab>", "<S-Tab>", "gt", "gT" }) do
       invoke_map(key)
       assert_true(vim.api.nvim_get_current_buf() == inserted, key .. " went to another tile of the only tab")
     end
-    local visited = {}
-    for _ = 1, 5 do
-      invoke_map("<Tab>")
-      visited[vim.api.nvim_get_current_buf()] = true
-    end
-    assert_true(vim.tbl_count(visited) == 5 and vim.api.nvim_get_current_buf() == inserted, "Tab did not go round the five tiles")
     terminal_io.stop(inserted)
     wait_until("inserted tile closed", function()
       return not vim.api.nvim_buf_is_valid(inserted) and visible_agent_window_count() == 4
@@ -1556,42 +1544,26 @@ assert(#floats() == 2 and tab_row():find('[2 Window 2', 1, true), 'new tab did n
 key('gT')
 assert(#floats() == 4 and api.nvim_get_current_buf() == lower and tab_row():find('[1 Window 1', 1, true),
   'tab switch did not restore its panes and focus')
-for _, lhs in ipairs({ '<Tab>', '<S-Tab>' }) do
-  local seen = {}
-  for _ = 1, 3 do
-    key(lhs)
-    seen[api.nvim_get_current_buf()] = true
-  end
-  assert(#floats() == 4 and vim.tbl_count(seen) == 3 and api.nvim_get_current_buf() == lower, lhs .. ' did not go round the panes of the tab')
-end
-for _, lhs in ipairs({ 'gt', 'gT' }) do
+for _, lhs in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT' }) do
   key(lhs)
   assert(#floats() == 2 and api.nvim_get_current_buf() == other_window, lhs .. ' did not go to the other tab')
   key('gt')
   assert(#floats() == 4 and api.nvim_get_current_buf() == lower, 'gt did not come back to the pane it left')
 end
--- Ctrl+number goes to that tab: from a pane, while typing in one, and from the sidebar.
+-- g and a number goes to that tab, from a pane and from the sidebar. A number without a tab does nothing.
 do
-  local function press(keys) api.nvim_feedkeys(vim.keycode(keys), 'xt', false) end
-  press('<C-2>')
-  assert(api.nvim_get_current_buf() == other_window, 'Ctrl+2 did not go to the second tab')
-  for _, lhs in ipairs({ '<C-2>', '<C-9>' }) do
-    press(lhs)
-    assert(api.nvim_get_current_buf() == other_window, lhs .. ' left the tab')
+  local function press(keys, buf)
+    api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
+    assert(api.nvim_get_current_buf() == buf, keys .. ' went to the wrong tab')
   end
-  local kept, mode
-  vim.defer_fn(function() api.nvim_input('<C-9>') end, 50)
-  vim.defer_fn(function() kept = api.nvim_get_mode().mode api.nvim_input('<C-1>') end, 150)
-  vim.defer_fn(function() mode = api.nvim_get_mode().mode api.nvim_input('<C-\\><C-n>') end, 300)
-  api.nvim_feedkeys('i', 'xt!', false)
-  assert(kept == 't', 'Ctrl+9 without a ninth tab stopped the typing: ' .. tostring(kept))
-  assert(vim.wait(1000, function() return api.nvim_get_current_buf() == lower and #floats() == 4 end), 'Ctrl+1 while typing did not go to the first tab')
-  assert(mode ~= 't', 'the first tab came up in typing mode')
+  for _, move in ipairs({ { 'g2', other_window }, { 'g2', other_window }, { 'g8', other_window }, { 'g1', lower } }) do
+    press(unpack(move))
+  end
+  assert(#floats() == 4, 'g1 did not restore the panes of the first tab')
   key('<leader>e')
-  press('<C-2>')
-  assert(api.nvim_get_current_buf() == other_window, 'Ctrl+2 in the sidebar did not go to the second tab')
-  press('<C-1>')
-  assert(api.nvim_get_current_buf() == lower)
+  press('g2', other_window)
+  press('g1', lower)
+  assert(vim.fn.maparg('g1', 't') == '', 'g1 is not left to the program while typing')
 end
 key('<leader>n>')
 assert(tab_row():find('1 Window 2.*%[2 Window 1') and api.nvim_get_current_buf() == lower, 'the tab did not move right: ' .. tab_row())
