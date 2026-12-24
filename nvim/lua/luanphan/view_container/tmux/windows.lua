@@ -4,7 +4,7 @@ local option = "@luanphan-view-window"
 M.format = table.concat({
   "#{window_id}", "#{window_index}", "#{window_active}", "#{pane_id}", "#{pane_active}",
   "#{pane_index}", "#{pane_width}", "#{pane_height}", "#{pane_current_command}",
-  "#{window_name}", "#{history_limit}", "#{" .. option .. "}", "#{pane_current_path}",
+  "#{window_name}", "#{history_limit}", "#{" .. option .. "}", "#{automatic-rename}", "#{pane_current_path}",
 }, "\t")
 
 function M.read(lines)
@@ -25,7 +25,9 @@ function M.read(lines)
         selected = field[3] == "1" and field[5] == "1", active = field[5] == "1",
         pane_order = tonumber(field[6]), width = tonumber(field[7]), height = tonumber(field[8]),
         label = name or field[9] ~= "" and field[9] or "shell", title = name or field[10],
-        history_limit = tonumber(field[11]), data = data, cwd = table.concat(field, "\t", 13),
+        history_limit = tonumber(field[11]), data = data, cwd = table.concat(field, "\t", 14),
+        -- tmux names the window after its program: nobody gave it a name.
+        auto_named = field[13] == "1",
       }
     end
   end
@@ -87,7 +89,9 @@ function M.migrate(records)
     if #group.panes > 1 then
       for _, pane in ipairs(group.panes) do
         if not pane.active then
-          commands[#commands + 1] = { "break-pane", "-d", "-s", pane.id, "-n", pane.data.title }
+          local command = { "break-pane", "-d", "-s", pane.id }
+          if not pane.auto_named then vim.list_extend(command, { "-n", pane.data.title }) end
+          commands[#commands + 1] = command
         end
       end
     end

@@ -273,6 +273,11 @@ local function live_items(groups)
   return live
 end
 
+-- The tab a row of the sidebar stands for: a tab's heading, or the only pane of a tab.
+local function tab_of(row)
+  return row and (row.tab or row.only_of)
+end
+
 function Bar:refresh(keep_cursor, groups)
   if not valid(self.win) or not valid(self.anchor) then return end
   local active = self:active()
@@ -300,9 +305,12 @@ function Bar:refresh(keep_cursor, groups)
   self.live_items = live_items(groups)
   local held = self:focused_tab()
   local selected = sidebar.render(self, groups, active, offsets)
-  -- The cursor stays on a tab's heading when the tabs are renamed or moved.
-  for index, row in ipairs(held and self.rows or {}) do
-    if row.tab and row.tab.id == held.tab.id and row.group.id == held.group.id then selected, keep_cursor = index, false end
+  -- The cursor stays on a tab when the tabs are renamed or moved.
+  for index, row in ipairs(held and (held.tab or keep_cursor) and self.rows or {}) do
+    if tab_of(row) and tab_of(row).id == tab_of(held).id and row.group.id == held.group.id then
+      selected, keep_cursor = index, false
+      break
+    end
   end
   if selected and (not keep_cursor or api.nvim_get_current_win() ~= self.win) then
     api.nvim_win_set_cursor(self.win, { selected, 0 })
@@ -440,17 +448,17 @@ function Bar:cycle_page(step)
   if group then return self:go_to_page((current - 1 + step) % #group.pages + 1) end
 end
 
--- The heading of a tab under the sidebar's cursor.
+-- The row of a tab under the sidebar's cursor.
 function Bar:focused_tab()
   if self.style ~= "vertical" or not valid(self.win) or api.nvim_get_current_win() ~= self.win then return end
   local row = self:focused_row()
-  return row and row.tab and row
+  return tab_of(row) and row
 end
 
 -- The tab the tab keys change: the one under the sidebar's cursor, or the one on screen.
 function Bar:target_page()
   local row = self:focused_tab()
-  if row then return row.group, row.index end
+  if row then return row.group, row.tab_index or row.index end
   return self:current_page()
 end
 
@@ -462,7 +470,7 @@ function Bar:rename_page(page)
   end
   vim.ui.input({ prompt = "Tab name: ", default = page_title(page) }, function(value)
     local name = vim.trim(value or "")
-    if name ~= "" and name ~= page.title and not name:find("%c") then self.opts.rename_page(page, name) end
+    if name ~= "" and name ~= page_title(page) and not name:find("%c") then self.opts.rename_page(page, name) end
   end)
 end
 
@@ -528,12 +536,12 @@ function Bar:rename_pane(item)
   end)
 end
 
--- Renames what is under the bar's cursor: a workspace, a tab or a pane.
+-- Renames what is under the bar's cursor: a workspace, a tab or a pane. The only pane of a tab is the tab.
 function Bar:rename()
   local row = self:focused_row()
   if not row or row.saved or (row.item and row.item.separate_window) then return end
+  if tab_of(row) then return self:rename_page(tab_of(row)) end
   if row.item then return self:rename_pane(row.item) end
-  if row.tab then return self:rename_page(row.tab) end
   return self:rename_window(row.group)
 end
 
@@ -562,7 +570,7 @@ end
 function Bar:move(delta)
   local row = self:focused_row()
   if not row or not row.index then return end
-  if row.tab then return self:move_page(delta) end
+  if tab_of(row) and #row.group.pages > 1 then return self:move_page(delta) end
   local items, index = row.item and row.group.items or row.groups, row.index
   local target = index + delta
   if row.page then

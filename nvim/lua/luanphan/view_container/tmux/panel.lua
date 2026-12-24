@@ -133,8 +133,9 @@ function M.create(opts)
         focus_new_pane()
       end
       creating = true
-      run({ "new-window", "-P", "-F", "#{pane_id}", "-t", session.id .. ":", "-c", "#{pane_current_path}",
-        "-n", group.title }, function(lines)
+      local command = { "new-window", "-P", "-F", "#{pane_id}", "-t", session.id .. ":", "-c", "#{pane_current_path}" }
+      if group.named then vim.list_extend(command, { "-n", group.title }) end
+      run(command, function(lines)
         local pane = { id = lines[1], data = vim.tbl_extend("force", active.data, { name = "" }) }
         local commands = {}
         pane_order.assign(place(pane), function(item, index)
@@ -365,7 +366,9 @@ function M.create(opts)
     end,
     pages = function(group)
       if not session or group.id ~= session.id then return {} end
-      return vim.tbl_map(function(window) return { id = window.id, title = window.title, item = window.active } end, windows)
+      return vim.tbl_map(function(window)
+        return { id = window.id, title = window.named and window.title or "", item = window.active }
+      end, windows)
     end,
     activate_group = function(group)
       if session and group.id ~= session.id then switch_session(group) end
@@ -434,10 +437,11 @@ function M.create(opts)
       local data = record.data
       local group = by_window[data.group]
       if not group then
-        group = { id = data.group, title = data.title, index = data.window_order, items = {} }
+        group = { id = data.group, title = data.title, index = data.window_order, items = {}, named = true }
         by_window[group.id] = group
         next_windows[#next_windows + 1] = group
       end
+      if record.auto_named then group.named = false end
       local pane = panes[record.id]
       if not pane then
         -- Output that arrives while no repaint has it (the pane is not shown, or a repaint is on

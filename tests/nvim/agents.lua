@@ -3134,10 +3134,13 @@ app_has("the moved tab", { { page(a), "row(" .. address(a) .. " " .. address(b) 
 wait("the moved tab in the row", function() return row():find("[2 logs", 1, true) end)
 
 -- The sidebar lists the panes under their tabs, and its keys work on the tab under the cursor.
+-- A tab with one pane is a single line, written here as "tab ID pane BUFFER".
+local function only(buf) return "tab " .. page(buf) .. " pane " .. buf end
 local function listed()
   local rows = {}
   for _, line in ipairs(bar.rows) do
-    rows[#rows + 1] = line.tab and "tab " .. line.tab.id or line.item and line.item.bufnr or "workspace"
+    rows[#rows + 1] = line.tab and "tab " .. line.tab.id or line.only_of and only(line.item.bufnr)
+      or line.item and line.item.bufnr or "workspace"
   end
   return rows
 end
@@ -3146,22 +3149,25 @@ local function lists(...)
   wait("the sidebar's rows", function() return vim.deep_equal(listed(), wanted) end)
 end
 local function heading(id)
-  local index = vim.iter(bar.rows):enumerate():find(function(_, line) return line.tab and line.tab.id == id end)
+  local index = vim.iter(bar.rows):enumerate():find(function(_, line)
+    local tab = line.tab or line.only_of
+    return tab and tab.id == id
+  end)
   return index, api.nvim_buf_get_lines(api.nvim_win_get_buf(bar.win), index - 1, index, false)[1]
 end
-local A, C, D = "tab " .. page(a), "tab " .. page(c), "tab " .. page(d)
-lists("workspace", A, a, b, D, d, C, c)
-assert(select(2, heading(page(d))) == "  logs", "the tab's heading: " .. select(2, heading(page(d))))
+local A, C, D = "tab " .. page(a), only(c), only(d)
+lists("workspace", A, a, b, D, C)
+assert(select(2, heading(page(d))):find("^  logs %- terminal"), "the tab's heading: " .. select(2, heading(page(d))))
 bar:focus()
 api.nvim_win_set_cursor(bar.win, { (heading(page(c))), 0 })
 press("<C-S-k>")
-lists("workspace", A, a, b, C, c, D, d)
+lists("workspace", A, a, b, C, D)
 assert(api.nvim_win_get_cursor(bar.win)[1] == heading(page(c)), "the cursor did not stay on the moved tab")
 press("<C-S-j>")
-lists("workspace", A, a, b, D, d, C, c)
+lists("workspace", A, a, b, D, C)
 vim.ui.input = function(_, callback) callback("extra") end
 press("e")
-wait("the renamed heading", function() return select(2, heading(page(c))) == "  extra" end)
+wait("the renamed heading", function() return select(2, heading(page(c))):find("^  extra %- terminal") end)
 assert(row():find("[2 logs", 1, true), "renaming a tab in the sidebar renamed the one on screen")
 -- The same key names a pane, over its program's title; an empty name brings the title back.
 local function pane_row(buf)
@@ -3173,6 +3179,20 @@ local function name_pane(buf, name)
   vim.ui.input = function(_, callback) callback(name) end
   press("e")
 end
+-- A tab without a name follows its first pane's title, and keeps its own color.
+local first_label = pane_row(a)
+bar:update_title(a, "First title")
+assert(select(2, heading(page(a))) == "  First title" and pane_row(a) == "First title", "the tab's heading: " .. select(2, heading(page(a))))
+local function color(line)
+  local top = {}
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(bar.win), -1, { line - 1, 0 }, { line - 1, -1 }, { details = true })) do
+    if mark[4].line_hl_group and mark[4].priority >= (top.priority or 0) then top = mark[4] end
+  end
+  return top.line_hl_group
+end
+assert(color(heading(page(a))) == "LuanphanWindowBarTab" and color(bar.rows_by_buffer[a]) == "LuanphanWindowBarTabPane",
+  "a new title gave the pane its tab's color: " .. vim.inspect({ color(heading(page(a))), color(bar.rows_by_buffer[a]) }))
+bar:update_title(a, first_label)
 local own = pane_row(b)
 name_pane(b, "worker")
 assert(pane_row(b) == "worker" and pane_row(a) ~= "worker", "the pane did not get its name: " .. pane_row(b))
@@ -3183,14 +3203,16 @@ end
 assert(title(d) ~= "[worker]", "another pane's title shows the name")
 name_pane(b, "")
 assert(pane_row(b) == own, "an empty name did not bring the title back: " .. pane_row(b))
-name_pane(c, "server log")
+-- A tab's only pane has its name in the tab's line, and keeps it over a restart.
+bar.opts.rename_pane(bar.rows[bar.rows_by_buffer[c]].item, "server log")
+assert(pane_row(c) == "extra - server log", "the tab's line does not show its pane's name: " .. pane_row(c))
 vim.ui.input = input
 -- A pane moves within its tab only.
 api.nvim_win_set_cursor(bar.win, { bar.rows_by_buffer[b], 0 })
 press("<C-S-j>")
-lists("workspace", A, b, a, D, d, C, c)
+lists("workspace", A, b, a, D, C)
 press("<C-S-j>")
-lists("workspace", A, a, b, D, d, C, c)
+lists("workspace", A, a, b, D, C)
 api.nvim_win_set_cursor(bar.win, { (heading(page(a))), 0 })
 press("<CR>")
 assert(shown(a, b), "Enter on a tab's heading did not open the tab")

@@ -30,7 +30,7 @@ make help
     - `<leader>nw` new session.
   - `<leader>np` new terminal pane, `<leader>na` / `<leader>nA` new agent pane (default / picked), all in this tab.
   - `<leader>nta` / `<leader>ntp`: new tab with the default agent / a terminal.
-  - The sidebar lists the panes under their tabs once a workspace has two. `<CR>` opens the line under the cursor, `<C-S-j/k>` move it.
+  - The sidebar lists the panes under their tabs once a workspace has two. A tab with one pane is one line, `tab - pane`, and its keys work on the tab. `<CR>` opens the line under the cursor, `<C-S-j/k>` move it.
   - `e` in the sidebar renames what is under the cursor: a tmux session, a tab or a pane (empty name: the pane's own title).
   - `<Tab>` / `<S-Tab>`, `gt` / `gT` / `2gt`: tabs. `<C-h/j/k/l>`: panes.
   - `<leader>nr` renames the tab you are in, `<leader>n<` / `<leader>n>` move it.

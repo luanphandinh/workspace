@@ -446,8 +446,9 @@ local input = vim.ui.input
 vim.ui.input = function(opts, callback) prompt, rename = opts, callback end
 key("<leader>nr")
 vim.ui.input = input
-assert(prompt and prompt.default == tmux("display-message", "-p", "-t", third, "#{window_name}"),
-  "rename prompt did not use the selected tmux window name")
+-- Nobody named this tab yet: it goes by the program in its pane.
+assert(prompt and prompt.default == tmux("display-message", "-p", "-t", third, "#{pane_current_command}"),
+  "rename prompt did not use the selected tab's program: " .. vim.inspect(prompt))
 local new_name = "-Example 100% #{window_id}"
 rename(new_name)
 wait(function() return tab_row():find("[2 -Example 100% #{window", 1, true) end, "renamed window in the row of tabs")
@@ -471,8 +472,8 @@ local function session_rows()
 end
 wait(function() return session_rows():find("%[2%] example%-a") and session_rows():find("%[3%] example%-b") end,
   "the other sessions in the sidebar")
--- Three sessions, and the open one's three panes under its two tabs.
-assert(#vim.split(session_rows(), "\n") == 8, "another session lists its panes: " .. session_rows())
+-- Three sessions, the open one's tab with two panes, and its tab with one, which is a single line.
+assert(#vim.split(session_rows(), "\n") == 7, "another session lists its panes: " .. session_rows())
 for _, switch in ipairs({ { "<C-S-l>", session_a }, { "<C-S-l>", session_b },
   { "<C-S-h>", session_a }, { "<C-S-h>", third } }) do
   key(switch[1])
@@ -510,18 +511,26 @@ assert(api.nvim_win_get_cursor(0)[1] == heading, "the cursor left the renamed se
 key("<C-S-h>")
 wait(function() return session_sidebar(third) end, "back to the first session")
 tmux("kill-session", "-t", made)
--- The same key renames the tab or the pane under the cursor. Its rows: session, tab, two panes, tab, pane.
+-- The same key renames the tab or the pane under the cursor. Its rows: session, tab, two panes, and a
+-- tab with its only pane.
 assert(vim.fn.maparg("<leader>nr", "n") == "", "the sidebar has a second key to rename")
-local function rename_row(row, before, name)
+-- A row without its indent and jump number.
+local function row_text(row) return (vim.trim(vim.split(session_rows(), "\n")[row]):gsub("^%-?%d+%s+", "")) end
+local function rename_row(row, before, name, shown)
   api.nvim_win_set_cursor(0, { row, 0 })
   key("e")
   assert(prompt.default == before, "e on row " .. row .. " offered to rename " .. prompt.default)
   rename(name)
-  wait(function() return vim.trim(vim.split(session_rows(), "\n")[row]) == name end, name .. " in the sidebar")
+  wait(function() return row_text(row) == (shown or name) end, name .. " in the sidebar")
   assert(api.nvim_win_get_cursor(0)[1] == row, "the cursor left the renamed row")
 end
-local function row_text(row) return vim.trim(vim.split(session_rows(), "\n")[row]) end
 local names = { row_text(2), row_text(3), row_text(4) }
+assert(names[1] == names[2], "a tab without a name does not go by its first pane: " .. session_rows())
+local both, program = row_text(5), tmux("display-message", "-p", "-t", third, "#{pane_current_command}")
+assert(vim.startswith(both, "-Example 100%"), "the tab with one pane is not a line of its own: " .. session_rows())
+rename_row(5, "-Example 100% #{window_id}", "logs", "logs - " .. program)
+assert(tab_row():find("2 logs", 1, true) and tmux("display-message", "-p", "-t", third, "#{window_name}") == "logs",
+  "e on a tab with one pane did not rename the tab: " .. tab_row())
 rename_row(2, names[1], "servers")
 assert(tab_row():find("1 servers", 1, true), "the row of tabs kept the old name: " .. tab_row())
 rename_row(3, names[2], 'worker "#1" #{pane_id}')

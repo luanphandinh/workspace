@@ -52,8 +52,16 @@ local function tab_text(row, width)
   return fit(row.saved and "Saved" or M.page_title(row.tab), width - row.prefix_width)
 end
 
+-- A pane's text. The only pane of a tab stands for the tab too: "tab - pane", or the pane's name for a
+-- tab without a name of its own.
+local function item_text(row, label)
+  local name = row.only_of and not row.only_of.auto_named and row.only_of.title
+  return fit(name and name ~= "" and name ~= label and name .. " - " .. label or label, row.label_width)
+end
+
 -- What a workspace lists: its panes under a heading for each of its tabs, and its saved sessions
--- under one of their own. A workspace with a single tab has no such headings.
+-- under one of their own. A workspace with a single tab has no such headings, and neither has a tab
+-- with a single pane.
 local function sections(group, editors)
   local pages, list, listed = group.pages or {}, {}, 0
   if #pages < 2 then
@@ -72,6 +80,12 @@ local function sections(group, editors)
       return vim.iter(candidate.items):any(function(pane) return pane.id == item.host end)
     end) or list[1]
     table.insert(section.items, math.min(item.position or #section.items + 1, #section.items + 1), item)
+    section.editor = true
+  end
+  for index, page in ipairs(pages) do
+    if #page.items == 1 and not list[index].editor then
+      list[index].heading, list[index].only_of, list[index].tab_index = nil, page, index
+    end
   end
   return list
 end
@@ -116,7 +130,8 @@ end
 local function mark_active(bar, row)
   local buf = api.nvim_win_get_buf(bar.win)
   if row then
-    local group = bar.rows[row].nested and active_tab_pane or "Title"
+    local in_tab = bar.rows[row].nested or bar.rows[row].only_of and #bar.rows[row].group.pages > 1
+    local group = in_tab and active_tab_pane or "Title"
     api.nvim_buf_set_extmark(buf, active_ns, row - 1, 0, { id = 1, line_hl_group = group })
   else
     api.nvim_buf_del_extmark(buf, active_ns, 1)
@@ -179,7 +194,9 @@ function M.render(bar, groups, active, offsets)
     for _, section in ipairs(sections(group, editors[group.id])) do
       if section.heading then items[#items + 1] = { heading = section.heading } end
       for _, item in ipairs(section.items) do
-        items[#items + 1] = { item = item, page = (section.heading or {}).tab, nested = section.heading ~= nil }
+        local only = section.only_of and item == section.only_of.items[1]
+        items[#items + 1] = { item = item, page = (section.heading or {}).tab, nested = section.heading ~= nil,
+          only_of = only and section.only_of or nil, tab_index = only and section.tab_index or nil }
       end
     end
     for _, entry in ipairs(items) do
@@ -206,7 +223,8 @@ function M.render(bar, groups, active, offsets)
         local left = icon == "" and (status_col or width) or lead ~= "" and lead_col or icon_col
         local label_width = bar.opts.status and left - #offset - 1 or left - #offset
         local row = {
-          group = group, page = entry.page, nested = entry.nested, item = item, index = not item.separate_window and item_index or nil,
+          group = group, page = entry.page, nested = entry.nested, only_of = entry.only_of, tab_index = entry.tab_index,
+          item = item, index = not item.separate_window and item_index or nil,
           offset = offsets[item.bufnr], prefix_width = #offset, icon_col = icon_col, label_width = label_width,
           lead_col = icon ~= "" and lead ~= "" and lead_col or nil,
         }
@@ -214,7 +232,7 @@ function M.render(bar, groups, active, offsets)
           row.status_col = status_col
         end
         rows[#rows + 1] = row
-        lines[#lines + 1] = offset .. fit(item.label, label_width)
+        lines[#lines + 1] = offset .. item_text(row, item.label)
       end
       if item.bufnr then rows_by_buffer[item.bufnr] = #rows end
       ::continue::
@@ -285,7 +303,7 @@ function M.update_title(bar, bufnr, label)
     if row.item and row.item.bufnr == bufnr then
       local line = api.nvim_buf_get_lines(buf, index - 1, index, false)[1]
       vim.bo[buf].modifiable = true
-      api.nvim_buf_set_text(buf, index - 1, row.prefix_width, index - 1, #line, { fit(label, row.label_width) })
+      api.nvim_buf_set_text(buf, index - 1, row.prefix_width, index - 1, #line, { item_text(row, label) })
       vim.bo[buf].modifiable = false
       return
     end

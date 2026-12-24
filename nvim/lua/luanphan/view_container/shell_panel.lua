@@ -311,14 +311,15 @@ function M.create(opts)
         local group = { id = "terminals", title = "Terminals", items = {}, pages = {} }
         for _, window in ipairs(windows()) do
           vim.list_extend(group.items, window.items)
-          group.pages[#group.pages + 1] = { id = window.id, title = window.title, item = window.active, source = window.source }
+          group.pages[#group.pages + 1] = { id = window.id, title = window.title, item = window.active, source = window.source,
+            auto_named = not window.source.named }
           if window.source == owner.active then group.active = window.active end
         end
         return { group }
       end,
       pages = not opts.docked and function(group) return group.pages end or nil,
       rename_page = function(page, name)
-        page.source.title = name
+        page.source.title, page.source.named = name, true
         owner.bar:refresh(true)
       end,
       reorder_pages = show_order,

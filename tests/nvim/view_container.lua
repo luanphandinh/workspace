@@ -592,10 +592,10 @@ local function test_agent_view_container(repo)
 
     local repo_row = assert(group_row(original_rows, vim.fn.fnamemodify(repo, ":t")))
     assert_true(repo_row > 0, "sidebar fixture missing repository workspace")
-    -- Its panes are listed under their tabs. Moving a pane stays in its tab, moving a tab takes its panes.
-    local tree = { "", "  reviews", "   claude 1", "   claude 2", "  cursor", "   cursor" }
+    -- Its panes are listed under their tabs, and a tab with one pane is a single line. Moving a pane stays in its tab, moving a tab takes its panes.
+    local tree = { "", "  reviews", "   claude 1", "   claude 2", "  cursor" }
     tree[1] = original_rows[repo_row]
-    local function repo_rows() return vim.list_slice(read_sidebar(), repo_row, repo_row + 5) end
+    local function repo_rows() return vim.list_slice(read_sidebar(), repo_row, repo_row + 4) end
     local function assert_tree(message)
       assert_true(vim.deep_equal(repo_rows(), tree), message .. ":\n" .. table.concat(repo_rows(), "\n"))
     end
@@ -623,9 +623,9 @@ local function test_agent_view_container(repo)
     focus_sidebar_row(repo_row + 1)
     invoke_map("<C-S-j>")
     bar:refresh(true)
-    tree = { tree[1], "  cursor", "   cursor", "  reviews", "   claude 1", "   claude 2" }
+    tree = { tree[1], "  cursor", "  reviews", "   claude 1", "   claude 2" }
     assert_tree("moving a tab did not take its panes along")
-    assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 3, "cursor did not follow the moved tab")
+    assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 2, "cursor did not follow the moved tab")
     invoke_map("<C-S-k>")
     assert_true(vim.deep_equal(read_sidebar(), original_rows), "moving the tab back did not restore its order")
 
@@ -752,13 +752,10 @@ local function test_agent_view_container(repo)
     terminal_io.send(first_cursor_buf, "\27]2;" .. renamed .. "\7")
     wait_until("renamed sidebar thread keeps its jump number and fits", function()
       local line = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 1, thread_row, false)[1]
-      local heading = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 2, thread_row - 1, false)[1]
-      return vim.startswith(line, "  1  Renamed thread 界") and vim.endswith(line, "…")
-        and vim.startswith(heading, "    Renamed thread 界")
+      return vim.startswith(line, "  1 Renamed thread 界") and vim.endswith(line, "…")
         and vim.fn.strdisplaywidth(line) < vim.api.nvim_win_get_width(sidebar)
     end, 3000)
-    assert_true(row_color(thread_row - 1) == "LuanphanWindowBarTab" and row_color(thread_row) == "LuanphanWindowBarTabPane",
-      "a new thread title gave the pane its tab's color: " .. tostring(row_color(thread_row)))
+    assert_true(row_color(thread_row) == nil, "a tab with one pane is as dim as a pane under a tab")
     invoke_map("<C-i>")
     assert_true(vim.api.nvim_win_get_buf(main) == first_cursor_buf, "sidebar Ctrl+i did not jump to the newer agent")
     assert_true(vim.api.nvim_get_current_win() == sidebar and vim.api.nvim_get_current_buf() == sidebar_buf,
