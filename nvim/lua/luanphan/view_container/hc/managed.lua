@@ -64,18 +64,29 @@ function M.create(opts)
     return address:find("/", 1, true) ~= nil
   end
 
-  -- The herdr app shows only terminals in its layout document: spaces > tabs > panes. Each pane
-  -- gets a tab in the space for its workspace folder, made when missing.
-  local function rpc(method, params)
-    local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n"
-    local ok, job = pcall(vim.system, { binary, "connect" }, { text = true, stdin = request, clear_env = true, env = environment() })
-    if not ok then return end
-    local reply = decode(vim.split(job:wait(5000).stdout or "", "\n")[1])
-    return reply and reply.result, reply and reply.error
+  -- Tabs. The herdr app keeps its layout in a document of the core: spaces > tabs > a tree of
+  -- panes. It is where this panel's tabs come from too: a pane is in the tab the document has it in,
+  -- and what changes here is written there. The app's splits and sizes are its own: a pane added here
+  -- takes an equal share of its tab.
+  -- `placed` has the tab of each terminal, `pages` each tab's name and place in its space.
+  local placed, pages, layout_read, page_listener = {}, {}, false, nil
+  local consider, read_app_layout
+
+  local function rpc_command(method, params)
+    return { binary, "connect" }, {
+      text = true, clear_env = true, env = environment(),
+      stdin = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n",
+    }
   end
 
-  local function new_id(prefix, seed)
-    return prefix .. vim.fn.sha256(seed .. uv.hrtime() .. math.random()):sub(1, 32)
+  local function rpc_reply(result)
+    return decode(vim.split(result.stdout or "", "\n")[1]) or {}
+  end
+
+  local function rpc(method, params, callback)
+    local command, options = rpc_command(method, params)
+    local ok = pcall(vim.system, command, options, vim.schedule_wrap(function(result) callback(rpc_reply(result)) end))
+    if not ok then callback({}) end
   end
 
   local function each_block(node, callback)
@@ -84,70 +95,251 @@ function M.create(opts)
     for _, child in ipairs(node.children or {}) do each_block(child, callback) end
   end
 
-  -- change(spaces) edits the layout in place and returns true when it changed.
-  local function edit_layout(change)
-    if not opts.app_layout then return end
-    for _ = 1, 3 do
-      local current = rpc("doc.get", { name = opts.app_layout })
-      if not current then return end
-      local layout = type(current.value) == "table" and current.value or {}
-      layout.spaces = type(layout.spaces) == "table" and layout.spaces or {}
-      if not change(layout.spaces) then return end
-      local _, err = rpc("doc.set", { name = opts.app_layout, value = layout, version = current.version })
-      if not err or vim.tbl_get(err, "data", "kind") ~= "conflict" then return end
+  local function terminal_of(block)
+    return vim.tbl_get(block, "content", "terminal")
+  end
+
+  -- Calls visit(tab, space, index) for this core's tabs until it returns true. A space of another
+  -- machine names that machine's terminals.
+  local function each_tab(spaces, visit)
+    for _, space in ipairs(type(spaces) == "table" and spaces or {}) do
+      if type(space) == "table" and not space.machine and type(space.tabs) == "table" then
+        for index, tab in ipairs(space.tabs) do
+          if type(tab) == "table" and visit(tab, space, index) then return end
+        end
+      end
     end
   end
 
-  local function show_in_app(panes)
-    edit_layout(function(spaces)
-      local shown = {}
-      for _, space in ipairs(spaces) do
-        for _, tab in ipairs(space.tabs or {}) do
-          each_block(tab.root, function(block) shown[vim.tbl_get(block, "content", "terminal") or ""] = true end)
-        end
+  -- Takes in the layout, and tells the panel when it moved one of its panes or changed their tabs.
+  local function apply_layout(layout)
+    local old = pages
+    placed, pages, layout_read = {}, {}, true
+    each_tab(type(layout) == "table" and layout.spaces, function(tab, _, index)
+      if type(tab.id) ~= "string" then return end
+      pages[tab.id] = { name = type(tab.name) == "string" and tab.name or "", position = index }
+      each_block(tab.root, function(block)
+        local address = terminal_of(block)
+        if type(address) == "string" then placed[address] = tab.id end
+      end)
+    end)
+    local changed = false
+    for _, pane in pairs(state.buffers) do
+      local page = placed[pane.address]
+      if page and page ~= pane.data.page then pane.data.page, changed = page, true end
+      if page and not vim.deep_equal(old[page], pages[page]) then changed = true end
+    end
+    if changed and page_listener then page_listener() end
+    for address in pairs(placed) do consider(address) end
+  end
+
+  -- Changes to the document are made one after the other, in the background. Each one is applied to
+  -- the document as it is then, and again when another program wrote it in between.
+  local edits, editing, edited = {}, false, 0
+  local function run_edits(attempt)
+    rpc("doc.get", { name = opts.app_layout }, function(reply)
+      local current, count = reply.result, #edits
+      local layout = current and type(current.value) == "table" and current.value or {}
+      layout.spaces = type(layout.spaces) == "table" and layout.spaces or {}
+      local function finish(written)
+        edits, edited = vim.list_slice(edits, count + 1), edited + 1
+        if #edits > 0 then return run_edits(1) end
+        editing = false
+        if written and not state.leaving then apply_layout(layout) else read_app_layout() end
       end
+      if not current then return finish(false) end
       local changed = false
-      for _, pane in ipairs(panes) do
-        if not shown[pane.address] then
-          local folder = pane.data.workspace or pane.data.cwd
-          local space = vim.iter(spaces):find(function(item) return item.folder == folder and not item.machine end)
-          if not space then
-            space = { id = new_id("sp", folder), name = "", folder = folder, tabs = {} }
-            spaces[#spaces + 1] = space
-          end
-          space.tabs = space.tabs or {}
-          local tab = new_id("tb", pane.address)
-          space.tabs[#space.tabs + 1] = { id = tab, name = "", root = {
-            id = tab, type = "row",
-            children = { { id = new_id("pd", pane.address), type = "block", content = { terminal = pane.address } } },
-          } }
-          shown[pane.address], changed = true, true
-        end
-      end
-      return changed
+      for index = 1, count do changed = edits[index](layout.spaces) or changed end
+      if not changed then return finish(true) end
+      rpc("doc.set", { name = opts.app_layout, value = layout, version = current.version }, function(answer)
+        if vim.tbl_get(answer, "error", "data", "kind") == "conflict" and attempt < 8 then return run_edits(attempt + 1) end
+        finish(answer.error == nil and answer.result ~= nil)
+      end)
     end)
   end
 
-  -- Drops the terminal's tab, and its space when that was the last tab.
-  local function hide_in_app(address)
-    edit_layout(function(spaces)
-      local changed = false
-      for index = #spaces, 1, -1 do
-        local space, emptied = spaces[index], false
-        for tab_index = #(space.tabs or {}), 1, -1 do
-          local only = true
-          local found = false
-          each_block(space.tabs[tab_index].root, function(block)
-            if vim.tbl_get(block, "content", "terminal") == address then found = true else only = false end
-          end)
-          if found and only then
-            table.remove(space.tabs, tab_index)
-            changed, emptied = true, true
+  -- change(spaces) edits the layout in place and returns true when it changed.
+  local function edit_layout(change)
+    if not opts.app_layout then return end
+    edits[#edits + 1] = change
+    if editing then return end
+    editing = true
+    run_edits(1)
+  end
+
+  local function scale(children, factor)
+    for _, child in ipairs(children) do
+      if vim.tbl_get(child, "size", "weight") then child.size.weight = child.size.weight * factor end
+    end
+  end
+
+  -- Adds a terminal to a tab, at an equal share of the room.
+  local function add_block(tab, address)
+    local root = tab.root
+    if type(root) ~= "table" or type(root.children) ~= "table" then
+      root = { id = tab.id, type = "row", children = { root } }
+      tab.root = root
+    end
+    local children = root.children
+    local count, total = #children, 0
+    for _, child in ipairs(children) do total = total + (vim.tbl_get(child, "size", "weight") or 0) end
+    if total == 0 then
+      total = 1
+      for _, child in ipairs(children) do child.size = child.size or { weight = 1 / count } end
+    end
+    scale(children, count / (count + 1))
+    children[count + 1] = {
+      id = "pd" .. vim.fn.sha256(address .. uv.hrtime()):sub(1, 32), type = "block", content = { terminal = address },
+      size = count > 0 and { weight = total / (count + 1) } or nil,
+    }
+  end
+
+  -- Takes a terminal out of a tab's tree; the panes beside it share its room.
+  local function drop_block(node, address)
+    local children = type(node.children) == "table" and node.children or {}
+    for index = #children, 1, -1 do
+      local child = children[index]
+      if type(child) == "table" then
+        local gone = child.type == "block" and terminal_of(child) == address
+        if not gone and drop_block(child, address) then
+          if #child.children > 0 then
+            if #child.children == 1 then
+              child.children[1].size = child.size
+              children[index] = child.children[1]
+            end
+            return true
           end
+          gone = true
         end
-        if emptied and #space.tabs == 0 then table.remove(spaces, index) end
+        if gone then
+          table.remove(children, index)
+          local left, taken = 0, vim.tbl_get(child, "size", "weight") or 0
+          for _, other in ipairs(children) do left = left + (vim.tbl_get(other, "size", "weight") or 0) end
+          if left > 0 then scale(children, (left + taken) / left) end
+          return true
+        end
       end
-      return changed
+    end
+    return false
+  end
+
+  -- Drops the terminal's pane, its tab when that was the last pane, and its space with the last tab.
+  local function drop_terminal(spaces, address)
+    local tab, space, index
+    each_tab(spaces, function(candidate, owner, position)
+      each_block(candidate.root, function(block)
+        if terminal_of(block) == address then tab, space, index = candidate, owner, position end
+      end)
+      return tab ~= nil
+    end)
+    if not tab then return false end
+    local empty = tab.root.type == "block"
+    if not empty then
+      drop_block(tab.root, address)
+      empty = #tab.root.children == 0
+    end
+    if empty then table.remove(space.tabs, index) end
+    if #space.tabs == 0 then
+      for position, candidate in ipairs(spaces) do
+        if candidate == space then table.remove(spaces, position) break end
+      end
+    end
+    return true
+  end
+
+  -- Puts a pane's terminal in its tab, which is made in the space of its workspace when the layout
+  -- has no such tab. One that the app placed itself stays there, unless Neovim just started it.
+  local function place(address, data, started)
+    local folder, page = data.workspace or data.cwd, data.page
+    placed[address] = page
+    edit_layout(function(spaces)
+      if type(folder) ~= "string" then return false end
+      local target, present
+      each_tab(spaces, function(tab)
+        if tab.id == page then target = tab end
+        each_block(tab.root, function(block) present = present or terminal_of(block) == address end)
+      end)
+      if present and not started then return false end
+      if present then
+        drop_terminal(spaces, address)
+        target = nil
+        each_tab(spaces, function(tab) if tab.id == page then target = tab return true end end)
+      end
+      if not target then
+        local space = vim.iter(spaces):find(function(item) return item.folder == folder and not item.machine end)
+        if not space then
+          space = { id = "sp" .. vim.fn.sha256(folder .. uv.hrtime()):sub(1, 32), name = "", folder = folder, tabs = {} }
+          spaces[#spaces + 1] = space
+        end
+        space.tabs = type(space.tabs) == "table" and space.tabs or {}
+        target = { id = page, name = "", root = { id = page, type = "row", children = {} } }
+        space.tabs[#space.tabs + 1] = target
+      end
+      add_block(target, address)
+      return true
+    end)
+  end
+
+  local function hide_in_app(address)
+    placed[address] = nil
+    edit_layout(function(spaces) return drop_terminal(spaces, address) end)
+  end
+
+  -- Gives an adopted terminal its tab: the app's, or else the one it was last in, or one of its own.
+  local function settle_page(record)
+    local page = placed[record.address]
+    if page then
+      record.data.page = page
+    else
+      record.data.page = record.data.page or backend_panes.new_page()
+      place(record.address, record.data)
+    end
+    return record
+  end
+
+  -- The first panes are laid out by tab, so they wait for the layout, once.
+  local function read_layout_first()
+    if layout_read or not opts.app_layout then return end
+    local command, options = rpc_command("doc.get", { name = opts.app_layout })
+    local ok, job = pcall(vim.system, command, options)
+    local reply = ok and rpc_reply(job:wait(5000)) or {}
+    if reply.result then apply_layout(reply.result.value) end
+  end
+
+  -- callback() runs when a pane is in another tab, or a tab got another name or place.
+  function backend.on_pages(callback)
+    page_listener = callback
+  end
+
+  function backend.page_info(id)
+    return pages[id]
+  end
+
+  function backend.rename_page(id, name)
+    edit_layout(function(spaces)
+      local found
+      each_tab(spaces, function(tab)
+        if tab.id == id then tab.name, found = name, true end
+        return found
+      end)
+      return found
+    end)
+  end
+
+  -- Puts these tabs of one space in this order; its other tabs keep their places.
+  function backend.order_pages(ids)
+    edit_layout(function(spaces)
+      local by_id, places, owner = {}, {}, nil
+      each_tab(spaces, function(tab, space, index)
+        if vim.tbl_contains(ids, tab.id) and (not owner or owner == space) then
+          by_id[tab.id], places[#places + 1], owner = tab, index, space
+        end
+      end)
+      local next_place = 1
+      for _, id in ipairs(ids) do
+        if by_id[id] then owner.tabs[places[next_place]], next_place = by_id[id], next_place + 1 end
+      end
+      return next_place > 2
     end)
   end
 
@@ -348,7 +540,8 @@ function M.create(opts)
   -- Attaches again at the window's size, when Neovim's copy may differ from hc's (pane.dirty) or
   -- that size is not the attach's.
   refresh = function(pane)
-    if not pane.job then return end
+    -- A job started while Neovim ends its jobs is one it waits for forever.
+    if not pane.job or state.leaving then return end
     local width, height = window_size(pane)
     if not width then return end
     if not pane.dirty and width == pane.width and height == pane.height then return end
@@ -458,9 +651,6 @@ function M.create(opts)
   -- becomes a pane of this panel: it gets the panel's labels, so every Neovim lists it from then
   -- on, and its kind follows the program hc sees running in it. Other programs stay out.
   local known, external = {}, nil
-  -- Terminals in this core's spaces of the app's layout document: the app keeps a terminal's
-  -- space there (older apps also labelled it `herdr.space`), so a shell it opens counts as placed.
-  local in_app = {}
 
   -- Names hc gives the running program: what it reports as itself, then its process.
   local function program_names(item)
@@ -523,7 +713,7 @@ function M.create(opts)
     end)
   end
 
-  local function consider(address)
+  function consider(address)
     local item = known[address]
     if not external or not item or not item.live or item.adopting or pane_at(address) then return end
     local labels = item.labels
@@ -533,7 +723,7 @@ function M.create(opts)
       if not record or not record.data.external then return end
     elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
       -- Outside the app's spaces only an agent joins; it may show as a shell until hc sees it.
-      local kind = external.kind(program_names(item), not (labels["herdr.space"] or in_app[address]))
+      local kind = external.kind(program_names(item), not (labels["herdr.space"] or placed[address]))
       if not kind then return end
       local data = external.describe(item.cwd, kind)
       data.external = true
@@ -543,10 +733,14 @@ function M.create(opts)
       return
     end
     item.adopting = true
-    vim.schedule(function()
+    -- The app writes a terminal it started into its layout a moment after hc reports it: give it
+    -- that moment before the pane gets a tab of its own.
+    vim.defer_fn(function()
       item.adopting = nil
-      if known[address] == item and item.live and not pane_at(address) then external.added(record) end
-    end)
+      if known[address] ~= item or not item.live or pane_at(address) then return end
+      read_layout_first()
+      external.added(settle_page(record))
+    end, placed[address] and 0 or 300)
   end
 
   -- whole: `data` is a terminal's full record (the first line lists every terminal that way).
@@ -627,31 +821,13 @@ function M.create(opts)
     if ok and job > 0 then state.status_job = job end
   end
 
-  -- Reads which terminals the app's layout places in this core's spaces, then considers each:
-  -- the app may list a terminal only after hc reported it created.
-  local function read_app_layout()
-    if state.leaving then return end
-    local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = "doc.get", params = { name = opts.app_layout } }) .. "\n"
-    pcall(vim.system, { binary, "connect" }, { text = true, stdin = request, clear_env = true, env = environment() }, function(result)
-      local reply = decode(vim.split(result.stdout or "", "\n")[1])
-      if not reply or type(reply.result) ~= "table" then return end
-      local layout = reply.result.value
-      local listed = {}
-      for _, space in ipairs(type(layout) == "table" and type(layout.spaces) == "table" and layout.spaces or {}) do
-        -- A space of another machine names that machine's terminals.
-        if type(space) == "table" and not space.machine and type(space.tabs) == "table" then
-          for _, tab in ipairs(space.tabs) do
-            each_block(type(tab) == "table" and tab.root, function(block)
-              local address = vim.tbl_get(block, "content", "terminal")
-              if type(address) == "string" then listed[address] = true end
-            end)
-          end
-        end
-      end
-      vim.schedule(function()
-        in_app = listed
-        for address in pairs(listed) do consider(address) end
-      end)
+  -- Reads the app's layout. A read that a change made here overtook is dropped: that change ends
+  -- with the newer layout.
+  function read_app_layout()
+    if state.leaving or editing then return end
+    local before = edited
+    rpc("doc.get", { name = opts.app_layout }, function(reply)
+      if reply.result and not state.leaving and not editing and edited == before then apply_layout(reply.result.value) end
     end)
   end
 
@@ -771,7 +947,7 @@ function M.create(opts)
     local record = { address = info.address, width = width, height = height, data = data }
     local attached = attach(buf, record, { path = path, command = command })
     if not attached then run({ "kill", record.address }) end
-    if attached then show_in_app({ record }) end
+    if attached then place(record.address, data, true) end
     return attached
   end
 
@@ -781,6 +957,7 @@ function M.create(opts)
   -- and, when they find a terminal this Neovim does not show, make the next call block again.
   local listed, unknown_seen
   function backend.restore(callback)
+    read_layout_first()
     -- What the event stream already told needs no listing: asking hc takes a noticeable moment.
     -- A listing is still made when the background check below finds a terminal the stream never
     -- mentioned.
@@ -798,7 +975,7 @@ function M.create(opts)
         local item = known[address]
         if item.live and not shown[address] and item.labels["luanphan-panel"] == opts.panel then
           local record = record_of({ address = address, labels = item.labels, cols = item.cols, rows = item.rows })
-          if record then callback(record) end
+          if record then callback(settle_page(record)) end
         end
       end
       listed = true
@@ -832,7 +1009,7 @@ function M.create(opts)
       if item.state == "live" and not shown[item.address] and not elsewhere(item.address) then
         local info = run({ "get", item.address, "--json" })
         local record = info and record_of(info)
-        if record then callback(record) end
+        if record then callback(settle_page(record)) end
       end
     end
   end
@@ -840,7 +1017,6 @@ function M.create(opts)
   function backend.adopt(buf, record)
     if record.data.title then vim.b[buf].term_title = record.data.title end
     if not attach(buf, record, nil) then return false end
-    show_in_app({ record })
     follow_program(record.address)
     return true
   end
@@ -922,6 +1098,8 @@ function M.create(opts)
       if state.status_job then pcall(vim.fn.jobstop, state.status_job) end
       if state.layout_job then pcall(vim.fn.jobstop, state.layout_job) end
       flush()
+      -- A tab closed or made just before leaving is still on its way to the layout.
+      vim.wait(1000, function() return not editing end, 5)
     end,
   })
 

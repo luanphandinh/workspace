@@ -15,7 +15,10 @@ function M.create(opts)
   local panel = {}
   local tmux = tmux_client.new(opts.server)
   local client, session, previous_session
-  local windows, panes = {}, {}
+  -- The sidebar lists the server's sessions. The windows of the one that is open are its tabs, in
+  -- the order the user gave them (`window_order`).
+  local sessions, windows, panes = {}, {}, {}
+  local window_order
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
   -- Hidden keeps the connection, panes and buffers; showing again only lays them out.
@@ -31,7 +34,7 @@ function M.create(opts)
   end
 
   local function geometry()
-    return views.layout(settings.read()[opts.settings])
+    return views.layout(settings.read()[opts.settings], { tabs = true })
   end
 
   local function run(args, after, failed)
@@ -121,7 +124,7 @@ function M.create(opts)
     if session then run({ "new-window", "-t", session.id .. ":", "-c", vim.fn.getcwd() }, focus_new_pane) end
   end
 
-  local function new_tab()
+  local function new_pane()
     if not current or not current.active or creating then return end
     local group, active = current, current.active
     return tiles:open_tile(group, function(place)
@@ -172,9 +175,9 @@ function M.create(opts)
 
   local function new_keys()
     return {
-      { "<leader>nw", new_window, "New tmux window" },
-      { "<leader>nt", function() new_tab() end, "New terminal pane" },
-      { "<leader>fn", function() new_tab() end, "New terminal pane" },
+      { "<leader>np", function() new_pane() end, "New terminal pane" },
+      { "<leader>fn", function() new_pane() end, "New terminal pane" },
+      { "<leader>ntp", new_window, "New tab with a terminal" },
       { "<leader>ns", pick_session, "Select tmux session" },
     }
   end
@@ -304,6 +307,7 @@ function M.create(opts)
     context = function() return current end,
     tabs = function(group) return group.items end,
     insert_after_active = true,
+    paged = true,
     relayout = function() render() end,
     navigate = navigate,
     bar = function() return bar end,
@@ -315,26 +319,56 @@ function M.create(opts)
     },
     reorder = reorder_panes,
     activate = activate,
-    cycle_desc = "Next tmux pane",
   })
 
+  local function sort_windows()
+    table.sort(windows, function(a, b)
+      if a.index ~= b.index then return a.index < b.index end
+      return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2))
+    end)
+    local places = {}
+    for place, id in ipairs(window_order or {}) do places[id] = place end
+    for place, group in ipairs(windows) do group.place = places[group.id] or #(window_order or {}) + place end
+    table.sort(windows, function(a, b) return a.place < b.place end)
+  end
+
   bar = tiles:create_bar({
-    title = function() return session and ("Tmux · " .. session.title) or "Tmux Windows" end,
+    title = "Tmux Sessions",
     status = function(item, frame) return pane_status.icon(item.status, frame) end,
     cycle_session = cycle_session,
-    groups = function() return windows end,
-    load_order = function() if session then return tmux:load_window_order(session.id) end end,
-    save_order = function(order) return session and tmux:save_window_order(session.id, order) end,
-    active_window = active_window,
-    activate = activate,
-    rename_window = function(group, name)
+    groups = function()
+      return vim.tbl_map(function(item)
+        local group = { id = item.id, title = item.title, items = {} }
+        if session and item.id == session.id then
+          for _, window in ipairs(windows) do vim.list_extend(group.items, window.items) end
+          group.active = current and current.active
+        end
+        return group
+      end, sessions)
+    end,
+    pages = function(group)
+      if not session or group.id ~= session.id then return {} end
+      return vim.tbl_map(function(window) return { id = window.id, title = window.title, item = window.active } end, windows)
+    end,
+    activate_group = function(group)
+      if session and group.id ~= session.id then switch_session(group) end
+    end,
+    rename_page = function(page, name)
       local commands = {}
-      for _, pane in ipairs(group.items) do
+      for _, pane in ipairs(page.items) do
         commands[#commands + 1] = model.write(pane, { title = name })
         commands[#commands + 1] = model.rename(pane.window, name)
       end
       batch(commands, refresh)
     end,
+    reorder_pages = function(pages)
+      window_order = vim.tbl_map(function(page) return page.id end, pages)
+      tmux:save_window_order(session.id, window_order)
+      sort_windows()
+      bar:refresh(true)
+    end,
+    active_window = active_window,
+    activate = activate,
     reorder = function(_, items) reorder_panes(items) end,
   })
 
@@ -393,7 +427,7 @@ function M.create(opts)
       end
       local old_cwd = pane.cwd
       for key, value in pairs(record) do pane[key] = value end
-      pane.group = group
+      pane.group, pane.page = group, group.id
       if pane.bufnr and pane.cwd ~= old_cwd then
         terminal_pane.set_reference_cwd(pane.bufnr, pane.cwd)
       end
@@ -402,16 +436,15 @@ function M.create(opts)
       if record.selected then selected, selected_pane = group, pane end
     end
     if selected then selected.active = selected_pane end
-    table.sort(next_windows, function(a, b)
-      if a.index ~= b.index then return a.index < b.index end
-      return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2))
-    end)
     for _, group in ipairs(next_windows) do
       pane_order.sort(group.items, pane_position)
       group.active = group.active or group.items[1]
     end
     local old = panes
-    windows, panes, current = next_windows, listed, selected or next_windows[1]
+    windows, panes = next_windows, listed
+    window_order = window_order or tmux:load_window_order(session.id) or {}
+    sort_windows()
+    current = selected or windows[1]
     bar:invalidate()
     if current then
       if selection then
@@ -448,9 +481,19 @@ function M.create(opts)
       if creating or closing_pane then refresh_queued = false return end
       refresh_queued, refresh_pending = false, true
       local completed_selection = selection and selection.done and selection
-      client:request({ "list-panes", "-s", "-t", session.id, "-F", model.format }, function(ok, lines)
+      client:request_batch({
+        { "list-panes", "-s", "-t", session.id, "-F", model.format },
+        { "list-sessions", "-F", "#{session_id}\t#{session_name}" },
+      }, function(replies)
         if client ~= connection then return end
         refresh_pending = false
+        local ok, lines = replies[1].ok, replies[1].lines
+        sessions = {}
+        for _, line in ipairs(replies[2].ok and replies[2].lines or {}) do
+          local id, name = line:match("^(%$%d+)\t(.*)$")
+          if id then sessions[#sessions + 1] = { id = id, title = name } end
+        end
+        table.sort(sessions, function(a, b) return tonumber(a.id:sub(2)) < tonumber(b.id:sub(2)) end)
         if ok and not creating and not closing_pane then
           local records = model.read(lines)
           local commands = model.migrate(records)
@@ -476,8 +519,6 @@ function M.create(opts)
   function panel.hide(closing)
     if not shown and not tiles:is_open() then return false end
     shown, focus_on_render, selection, focus_sidebar = false, nil, nil, nil
-    -- Save a pending window reorder now; the loaded order stays for the next show.
-    bar:flush_order()
     tiles:hide(closing)
     return true
   end
@@ -489,7 +530,7 @@ function M.create(opts)
     bar:reset_order()
     local connection, old = client, panes
     client, session, current = nil, nil, nil
-    windows, panes = {}, {}
+    sessions, windows, panes, window_order = {}, {}, {}, nil
     refresh_queued, refresh_pending, refresh_again = nil, nil, nil
     creating, focus_on_render, selection, closing_pane = nil, nil, nil, nil
     focus_sidebar = nil
@@ -506,6 +547,7 @@ function M.create(opts)
   local topology_events = {
     ["layout-change"] = true, ["window-add"] = true, ["window-close"] = true, ["window-renamed"] = true,
     ["window-pane-changed"] = true, ["session-window-changed"] = true,
+    ["sessions-changed"] = true, ["session-renamed"] = true,
   }
 
   open = function(target)

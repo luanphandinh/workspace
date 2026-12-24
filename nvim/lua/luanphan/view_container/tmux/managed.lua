@@ -225,6 +225,8 @@ function M.create(opts)
   function backend.launch(buf, command, data, width, height, position)
     local path, err = launch_file()
     if not path then return false, err end
+    local page = backend.page_info(data.page)
+    if page then data.page_name, data.page_position = page.name, page.position end
     local gate = "pane-" .. vim.fn.sha256(path):sub(1, 16)
     data.gate = gate
     local group = state.groups[data.workspace]
@@ -288,6 +290,38 @@ function M.create(opts)
   function backend.running(buf)
     local pane = state.buffers[buf]
     return pane ~= nil and pane.group.panes[pane.id] == pane
+  end
+
+  -- Tabs. Each pane's record names its tab, with the tab's own name and place once it was given one.
+  local page_listener
+  local function each_in_page(id, callback)
+    for buf, pane in pairs(state.buffers) do
+      if (pane.data.page or "") == id then callback(buf, pane) end
+    end
+  end
+
+  function backend.on_pages(callback)
+    page_listener = callback
+  end
+
+  function backend.page_info(id)
+    local info
+    each_in_page(id, function(_, pane)
+      if not info then info = { name = pane.data.page_name, position = pane.data.page_position } end
+    end)
+    return info
+  end
+
+  function backend.rename_page(id, name)
+    each_in_page(id, function(buf) backend.update(buf, { page_name = name }) end)
+    page_listener()
+  end
+
+  function backend.order_pages(ids)
+    for position, id in ipairs(ids) do
+      each_in_page(id, function(buf) backend.update(buf, { page_position = position }) end)
+    end
+    page_listener()
   end
 
   function backend.panes(kind, cwd) return backend_panes.list(state, kind, cwd) end

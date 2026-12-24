@@ -36,6 +36,41 @@ local function fit(text, width)
   return prefix .. "…"
 end
 
+M.fit = fit
+
+function M.page_title(page)
+  return page.title and page.title ~= "" and page.title or page.items[1].label
+end
+
+local function tab_line(row, width)
+  local title = row.saved and "Saved" or row.index .. " " .. M.page_title(row.tab)
+  return fit(" ─ " .. title, width)
+end
+
+-- What a workspace lists: its panes under a heading for each of its tabs, and its saved sessions
+-- under one of their own. A workspace with a single tab has no such headings.
+local function sections(group, editors)
+  local pages, list, listed = group.pages or {}, {}, 0
+  if #pages < 2 then
+    list[1] = { items = vim.list_slice(group.items) }
+  else
+    for index, page in ipairs(pages) do
+      list[index] = { items = vim.list_slice(page.items), heading = { tab = page, index = index } }
+      listed = listed + #page.items
+    end
+    local rest = vim.list_slice(group.items, listed + 1)
+    if #rest > 0 then list[#list + 1] = { items = rest, heading = { saved = true } } end
+  end
+  for _, item in ipairs(editors or {}) do
+    -- The editor's tile is in the tab of the pane it was opened from.
+    local section = vim.iter(list):find(function(candidate)
+      return vim.iter(candidate.items):any(function(pane) return pane.id == item.host end)
+    end) or list[1]
+    table.insert(section.items, math.min(item.position or #section.items + 1, #section.items + 1), item)
+  end
+  return list
+end
+
 local bufferless = 2 ^ 30
 
 function M.statuses(bar)
@@ -131,19 +166,27 @@ function M.render(bar, groups, active, offsets)
     local prefix = (folded and "▸ " or " ") .. ("[%d] "):format(index)
     lines[#lines + 1] = fit(prefix .. group.title, width)
     rows[#rows + 1] = { group = group, groups = groups, index = index }
-    local items = group.items
-    if editors[group.id] then
-      items = vim.list_slice(items)
-      for _, item in ipairs(editors[group.id]) do
-        table.insert(items, math.min(item.position or #items + 1, #items + 1), item)
+    local items, item_index = {}, 0
+    for _, section in ipairs(sections(group, editors[group.id])) do
+      if section.heading then items[#items + 1] = { heading = section.heading } end
+      for _, item in ipairs(section.items) do
+        items[#items + 1] = { item = item, page = (section.heading or {}).tab, nested = section.heading ~= nil }
       end
     end
-    local item_index = 0
-    for _, item in ipairs(items) do
+    for _, entry in ipairs(items) do
+      local item = entry.item
+      if not item then
+        if not folded then
+          local row = vim.tbl_extend("error", { group = group }, entry.heading)
+          rows[#rows + 1], lines[#lines + 1] = row, tab_line(row, width)
+        end
+        goto continue
+      end
       if not item.separate_window then item_index = item_index + 1 end
       if item.bufnr and item.bufnr == active and not item.separate_window then group.active = item end
       if not folded then
-        local offset = string.format(number, offsets[item.bufnr] or "")
+        -- Under a heading the names are one step further in; the numbers keep their column.
+        local offset = string.format(number, offsets[item.bufnr] or "") .. (entry.nested and "  " or "")
         -- From the right edge: the status, the item's icon, then the icon of what runs it
         -- (`lead_icon`), which ends where it starts. Each has its own column, so they line up
         -- down the rows.
@@ -154,7 +197,7 @@ function M.render(bar, groups, active, offsets)
         local left = icon == "" and (status_col or width) or lead ~= "" and lead_col or icon_col
         local label_width = bar.opts.status and left - #offset - 1 or left - #offset
         local row = {
-          group = group, item = item, index = not item.separate_window and item_index or nil,
+          group = group, page = entry.page, item = item, index = not item.separate_window and item_index or nil,
           offset = offsets[item.bufnr], prefix_width = #offset, icon_col = icon_col, label_width = label_width,
           lead_col = icon ~= "" and lead ~= "" and lead_col or nil,
         }
@@ -165,6 +208,7 @@ function M.render(bar, groups, active, offsets)
         lines[#lines + 1] = offset .. fit(item.label, label_width)
       end
       if item.bufnr then rows_by_buffer[item.bufnr] = #rows end
+      ::continue::
     end
   end
   local buf = api.nvim_win_get_buf(bar.win)
@@ -175,7 +219,9 @@ function M.render(bar, groups, active, offsets)
   api.nvim_buf_clear_namespace(buf, status_ns, 0, -1)
   api.nvim_buf_clear_namespace(buf, finished_ns, 0, -1)
   for index, row in ipairs(rows) do
-    if not row.item then
+    if row.tab or row.saved then
+      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = row.tab and "Directory" or "Comment" })
+    elseif not row.item then
       local heading = { line_hl_group = window_title }
       if row.index > 1 then
         heading.virt_lines = { { { " " } } }
@@ -214,6 +260,13 @@ end
 function M.update_title(bar, bufnr, label)
   local buf = api.nvim_win_get_buf(bar.win)
   for index, row in ipairs(bar.rows) do
+    -- A tab without a name of its own goes by its first pane's.
+    if row.tab and row.tab.items[1].bufnr == bufnr then
+      vim.bo[buf].modifiable = true
+      api.nvim_buf_set_lines(buf, index - 1, index, false, { tab_line(row, api.nvim_win_get_width(bar.win) - 1) })
+      vim.bo[buf].modifiable = false
+      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = "Directory" })
+    end
     if row.item and row.item.bufnr == bufnr then
       local line = api.nvim_buf_get_lines(buf, index - 1, index, false)[1]
       vim.bo[buf].modifiable = true

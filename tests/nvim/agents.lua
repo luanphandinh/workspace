@@ -1271,7 +1271,11 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "vim.api.nvim_set_current_win(sidebar)",
     "vim.api.nvim_win_set_cursor(sidebar, { selected, 0 })",
     "vim.fn.maparg('o', 'n', false, true).callback()",
-    "assert(vim.api.nvim_get_current_win() == main and vim.b.luanphan_view_thread_id == first, 'wrong sidebar thread resumed')",
+    "assert(vim.b.luanphan_view_thread_id == first, 'wrong sidebar thread resumed')",
+    -- Both threads were in one tab, so the second one stays on screen as a tile.
+    "assert(require('luanphan.view_container').group_anchor(vim.api.nvim_get_current_win()) == main",
+    "  and vim.fn.bufwinid(second_buf) == main and vim.w[main].luanphan_window_bar == sidebar,",
+    "  'resuming a thread did not show it beside the other one of its tab')",
     "assert(vim.wait(3000, function()",
     "  return (vim.b.term_title or ''):find('Example', 1, true)",
     "end), 'missing agent title')",
@@ -1416,7 +1420,6 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     return
   end
   if agent == "cursor" then
-    write(root .. "/settings.toml", { "[agent_float]", 'display_style = "tile"' })
     write(script, vim.list_extend(vim.list_slice(setup), {
       "local open = agents.open",
       "agents.open = function(...) vim.g.smoke_shared_agent_open = 1; return open(...) end",
@@ -1456,7 +1459,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
         local editor = require('luanphan.view_container.editor').window(anchor)
         assert(editor == vim.api.nvim_get_current_win() and vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(file),
           'the reference did not open in an editor tile')
-        assert(views.group_anchor(vim.fn.bufwinid(peer)) == anchor and #views.group_windows(anchor) == 4,
+        assert(views.group_anchor(vim.fn.bufwinid(peer)) == anchor and #views.group_windows(anchor) == 5,
           'opening the reference lost a pane or the sidebar')
       ]], { reference, first })
     end, debug.traceback)
@@ -1821,7 +1824,6 @@ local function test_panel_shell_sessions(repo)
     [[printf 'pty=%s/%s/%s/%s/%s/%s\n' "$TERM" "$COLORTERM" "${NO_COLOR-unset}" "${TMUX-unset}" "${TMUX_PANE-unset}" "${TERM_PROGRAM-unset}"]],
     "exec cat",
   })
-  write(root .. "/settings.toml", { "[agent_float]", 'display_style = "tile"' })
   local editor_lines = { "first", "second", "third" }
   for line = 4, 80 do editor_lines[line] = "line " .. line end
   write(root .. "/editor-source.txt", editor_lines)
@@ -1905,7 +1907,7 @@ assert(editor ~= main_win and api.nvim_get_current_buf() == main_buf, 'editor ti
 api.nvim_feedkeys(vim.keycode('<C-o>'), 'xt', false)
 assert(api.nvim_get_current_win() == editor and api.nvim_get_current_buf() == main_buf
   and api.nvim_win_get_cursor(editor)[1] == 4, 'Ctrl+O in the editor tile did not follow the editor jump list')
--- The key as a GUI sends it: Ctrl+I, apart from Tab, which cycles the tiles.
+-- The key as a GUI sends it: Ctrl+I, apart from Tab, which goes to the next tab.
 api.nvim_feedkeys(api.nvim_eval([["\<*C-i>"]]), 'xt', false)
 assert(api.nvim_get_current_win() == editor and vim.deep_equal(api.nvim_win_get_cursor(editor), { 2, 1 }),
   'Ctrl+I in the editor tile did not return from the editor jump')
@@ -1962,8 +1964,26 @@ local right = api.nvim_win_get_config(editor).col
 tile_key('<C-S-h>', function() return api.nvim_win_get_config(editor).col < right end)
 assert(api.nvim_get_current_win() == editor, 'moving editor tile lost focus')
 tile_key('<C-S-l>', function() return api.nvim_win_get_config(editor).col == right end)
-tile_key('<Tab>', function() return api.nvim_get_current_buf() == agent end)
-tile_key('<S-Tab>', function() return api.nvim_get_current_win() == editor end)
+-- The panel's tabs, from the editor tile too: another tab, and back to this one with its editor tile.
+local agent_page = vim.b[agent].luanphan_view_page
+press('<leader>ntp')
+local other_tab = api.nvim_get_current_buf()
+assert(vim.b[other_tab].luanphan_view_page ~= agent_page and vim.fn.bufwinid(agent) == -1, 'leader-ntp on the editor tile opened no tab')
+press('<Tab>')
+assert(api.nvim_get_current_buf() == agent and vim.fn.bufwinid(other_tab) == -1, 'Tab did not return to the first tab')
+editor = assert(require('luanphan.view_container.editor').window(require('luanphan.view_container').group_anchor(api.nvim_get_current_win())),
+  'the tab came back without its editor tile')
+api.nvim_set_current_win(editor)
+for _, key in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT' }) do
+  tile_key(key, function() return api.nvim_get_current_buf() == other_tab end)
+  press('gt')
+  assert(api.nvim_get_current_buf() == agent)
+  editor = assert(require('luanphan.view_container.editor').window(require('luanphan.view_container').group_anchor(api.nvim_get_current_win())))
+  api.nvim_set_current_win(editor)
+end
+terminal.stop(other_tab)
+assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(other_tab) end), 'the shell of the other tab did not close')
+assert(api.nvim_get_current_win() == editor, 'closing a tab that is not on screen moved the focus')
 local insert_border
 vim.defer_fn(function()
   insert_border = api.nvim_win_get_config(editor).border[1][2]
@@ -1995,11 +2015,11 @@ api.nvim_set_current_win(reopened)
 -- The panel's <leader>n keys work on the editor tile, and the file keeps none of them elsewhere.
 assert(vim.fn.maparg('<leader>na', 'n', false, true).buffer == 1 and vim.fn.maparg('<leader>nA', 'n', false, true).buffer == 1,
   'the editor tile has no keys for a new agent')
-press('<leader>nt')
+press('<leader>np')
 local tile_shell = api.nvim_get_current_buf()
 assert(tile_shell ~= agent and vim.bo[tile_shell].buftype == 'terminal' and current_editor_tile() == reopened,
-  'leader-nt on the editor tile did not open a terminal tile beside it')
-for _, key in ipairs({ '<leader>nt', '<leader>na', '<leader>nA' }) do
+  'leader-np on the editor tile did not open a terminal tile beside it')
+for _, key in ipairs({ '<leader>np', '<leader>ntp', '<leader>nta', '<leader>na', '<leader>nA', '<leader>nr' }) do
   assert(vim.tbl_isempty(api.nvim_buf_call(main_buf, function() return vim.fn.maparg(key, 'n', false, true) end)),
     'the file kept the panel key ' .. key .. ' off the editor tile')
 end
@@ -2151,20 +2171,21 @@ pick_file(linked)
 close_files_from(vim.fn.bufwinid(agent), 'picker')
 keep_tile_file(pick_file(linked), 'picker')
 close_files_from(vim.fn.bufwinid(agent), 'picker, after the tile')
-press('<leader>nt')
+press('<leader>np')
 local first = vim.api.nvim_get_current_buf()
 assert(vim.b[first].luanphan_view_kind == 'terminal', 'new terminal did not create a shell')
 press('<leader>e')
 assert(vim.bo.filetype == 'agent-window-bar', 'could not focus the sidebar from the shell')
-press('<leader>nt')
+press('<leader>np')
 local second = vim.api.nvim_get_current_buf()
 assert(first ~= second and vim.b[second].luanphan_view_kind == 'terminal', 'sidebar reused the first shell')
 for _, buf in ipairs({ agent, first, second }) do
   local win = vim.fn.bufwinid(buf)
   assert(win ~= -1 and vim.w[win].luanphan_view_anchor, 'shell and agent do not share the tiled panel')
-  press('<Tab>')
-  assert(vim.api.nvim_get_current_buf() == buf, 'Tab did not follow shell and agent order')
 end
+local function tile(buf) return api.nvim_win_get_config(vim.fn.bufwinid(buf)) end
+assert(tile(agent).col < tile(first).col and tile(first).col == tile(second).col and tile(first).row < tile(second).row,
+  'the tiles are not in the order the agent and shells were opened')
 assert(agents.send_selection('terminal') == false, 'shell was accepted as an agent prompt destination')
 local marker = 'PANEL_SHELL_OUTPUT'
 local send = require('luanphan.view_container.terminal').send
@@ -2296,21 +2317,20 @@ assert(is_left_of_agent(shell.bufnr), 'recovering the server lost the shell tile
 ]=])
 end
 
--- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
--- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
--- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
-local function test_herdr_agents_panel(repo)
+-- An isolated hc core for one test, and a Neovim child with its agents panel on it. Nothing when hc
+-- is not installed.
+local function herdr_fixture(repo, name, session_prefix)
   local hc = vim.fn.exepath("herdr-core")
   if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
   if vim.fn.executable(hc) == 0 then
-    print("skip herdr panel: herdr-core is not installed")
+    print("skip " .. name .. ": herdr-core is not installed")
     return
   end
-  local root = temp_root .. "/herdr-panel"
-  local session = "smk" .. uv.os_getpid()
+  local root = temp_root .. "/" .. name
+  local session = session_prefix .. uv.os_getpid()
   local script = root .. "/session.lua"
   local setup = {
-    -- The test's own settings, not the user's: terminals open as tiles side by side.
+    -- The test's own settings, not the user's.
     "vim.g.luanphan_global_settings_path = " .. string.format("%q", root .. "/settings.toml"),
     "vim.o.shell = '/bin/sh'",
     "vim.o.columns, vim.o.lines = 120, 40",
@@ -2334,7 +2354,16 @@ local function test_herdr_agents_panel(repo)
     return vim.v.shell_error == 0, table.concat(output, "\n")
   end
   vim.fn.mkdir(root, "p")
-  write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"', 'display_style = "tile"' })
+  write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"' })
+  return root, session, hc, child
+end
+
+-- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
+-- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
+-- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
+local function test_herdr_agents_panel(repo)
+  local root, session, hc, child = herdr_fixture(repo, "herdr-panel", "smk")
+  if not root then return end
   -- Asks its terminal for the background and text colors, and prints the answer.
   write(root .. "/ask-colors.py", {
     "import os, sys, tty, termios, select, time",
@@ -2639,8 +2668,13 @@ end
 wait("the painting program as a pane", function() return painter_pane() ~= nil end)
 local paint_buf = painter_pane()
 wait("the painting program's kind", function() return vim.b[paint_buf].luanphan_view_kind == "cursor" end)
+-- It came with a tab of its own, which is not on screen.
+assert(vim.fn.bufwinid(paint_buf) == -1 and vim.b[paint_buf].luanphan_view_page ~= vim.b[buf].luanphan_view_page,
+  "a terminal of another program did not get a tab of its own")
+bar:select(bar.rows[bar.rows_by_buffer[paint_buf]], true)
 wait("the painting program's window", function() return vim.fn.win_findbuf(paint_buf)[1] ~= nil end)
-local paint_win, back = vim.fn.win_findbuf(paint_buf)[1], vim.api.nvim_get_current_win()
+vim.wait(100) -- opening it in view mode leaves terminal mode a moment later
+local paint_win = vim.fn.win_findbuf(paint_buf)[1]
 vim.api.nvim_set_current_win(paint_win)
 -- In terminal mode the window's cursor is the terminal's: the row it is on, and the cell.
 local function terminal_cursor()
@@ -2711,7 +2745,7 @@ local sizes_before, sizes_after = text(paint_buf):match("BEFORE (%d+)%."), text(
 assert(sizes_before == sizes_after, ("attaching again changed the program's terminal size %d times"):format(sizes_after - sizes_before))
 in_terminal_mode({ { "the program's answer to a line", "end", function() return text(paint_buf):find("END") ~= nil end } })
 assert(not text(paint_buf):find("STRAY"), "the program was sent something it did not ask for: " .. vim.inspect(text(paint_buf)))
-vim.api.nvim_set_current_win(back)
+herdr.focus("terminal", buf, { view_mode = true })
 vim.system({ hc, "kill", painter.address }, { env = app_env }):wait()
 wait("the painting program's pane closing", function() return painter_pane() == nil or not terminal.running(paint_buf) end)
 vim.system({ hc, "kill", started.address }, { env = app_env }):wait()
@@ -2947,12 +2981,256 @@ assert(vim.b[buf].term_title == "hc-title", "adopted title " .. tostring(vim.b[b
 assert(terminal.stop(buf), "stop")
 local list = vim.system({ hc, "ls", "--all", "--json" }, { text = true, env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
 assert(not list.stdout:find('"' .. address .. '"', 1, true), "hc terminal still listed: " .. list.stdout)
-assert(not app_layout():find('"terminal":"' .. address .. '"', 1, true), "stopped terminal still in the app layout")
+wait("the stopped terminal gone from the app layout", function()
+  return not app_layout():find('"terminal":"' .. address .. '"', 1, true)
+end)
 ]=])
   end
   vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
   assert_true(ok, output)
   assert_true(adopted_ok, adopted)
+end
+
+-- The panel's tabs on herdr-core are the herdr app's: they live in its layout document, and a
+-- change made on either side shows on the other.
+local function test_herdr_tabs(repo)
+  local root, session, hc, child = herdr_fixture(repo, "herdr-tabs", "smt")
+  if not root then return end
+  local helpers = [=[
+local api = vim.api
+local env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
+local bar = herdr.window_bar().bar
+-- As typed: a key called through its callback would take the count of the key before it.
+local function press(lhs) api.nvim_feedkeys(vim.keycode((lhs:gsub("<leader>", vim.g.mapleader))), "xt", false) end
+local function row() return api.nvim_buf_get_lines(api.nvim_win_get_buf(bar.page_win), 0, 1, false)[1] end
+local function address(buf) return vim.b[buf].luanphan_hc_terminal end
+local function page(buf) return vim.b[buf].luanphan_view_page end
+local function shown(...)
+  for _, buf in ipairs({ ... }) do if vim.fn.bufwinid(buf) == -1 then return false end end
+  local tiles = 0
+  for _, win in ipairs(api.nvim_list_wins()) do
+    if vim.b[api.nvim_win_get_buf(win)].luanphan_hc_terminal then tiles = tiles + 1 end
+  end
+  return tiles == select("#", ...)
+end
+local function rpc(method, params)
+  local request = vim.json.encode({ jsonrpc = "2.0", id = 1, method = method, params = params }) .. "\n"
+  local out = vim.system({ hc, "connect" }, { text = true, stdin = request, env = env }):wait().stdout
+  return vim.json.decode(vim.split(out, "\n")[1])
+end
+local function spaces()
+  local layout = rpc("doc.get", { name = "herdr-app" }).result.value
+  return type(layout) == "table" and layout.spaces or {}
+end
+-- The tree of a tab: "a" for a pane, "row(a b)" for a split.
+local function tree(node)
+  if node.type == "block" then return node.content.terminal end
+  return node.type .. "(" .. table.concat(vim.tbl_map(tree, node.children), " ") .. ")"
+end
+local function app_tabs()
+  local space = spaces()[1]
+  return space and vim.tbl_map(function(tab) return { id = tab.id, name = tab.name, tree = tree(tab.root) } end, space.tabs) or {}
+end
+-- Waits until the app's tabs are { page, tree } in this order.
+local function app_has(label, wanted)
+  local seen
+  local ok = vim.wait(5000, function()
+    seen = app_tabs()
+    if #seen ~= #wanted then return false end
+    for index, tab in ipairs(wanted) do
+      if seen[index].id ~= tab[1] or seen[index].tree ~= tab[2] or (tab[3] and seen[index].name ~= tab[3]) then return false end
+    end
+    return true
+  end, 50)
+  assert(ok, label .. ": the app has " .. vim.inspect(seen) .. ", not " .. vim.inspect(wanted))
+end
+-- Another program changes the layout.
+local function app_edit(change)
+  for _ = 1, 10 do
+    local current = rpc("doc.get", { name = "herdr-app" }).result
+    change(current.value.spaces[1])
+    if not rpc("doc.set", { name = "herdr-app", value = current.value, version = current.version }).error then return end
+  end
+  error("could not change the app layout")
+end
+]=]
+  local ok, output = child(helpers .. [=[
+assert(herdr.new("terminal", { view_mode = true }))
+local a = api.nvim_get_current_buf()
+app_has("the first pane", { { page(a), "row(" .. address(a) .. ")" } })
+assert(spaces()[1].folder == vim.fn.getcwd(), "the space is not the folder's")
+press("<leader>np")
+local b = api.nvim_get_current_buf()
+assert(b ~= a and page(b) == page(a) and shown(a, b), "leader-np did not open a tile in this tab")
+app_has("a pane in the same tab", { { page(a), "row(" .. address(a) .. " " .. address(b) .. ")" } })
+for _, block in ipairs(spaces()[1].tabs[1].root.children) do
+  assert(math.abs(block.size.weight - 0.5) < 0.001, "the panes of the app's tab are not equally large")
+end
+press("<leader>ntp")
+local c = api.nvim_get_current_buf()
+assert(page(c) ~= page(a) and shown(c), "leader-ntp did not open a tab")
+press("<leader>ntp")
+local d = api.nvim_get_current_buf()
+app_has("two more tabs", {
+  { page(a), "row(" .. address(a) .. " " .. address(b) .. ")" },
+  { page(c), "row(" .. address(c) .. ")" }, { page(d), "row(" .. address(d) .. ")" } })
+assert(row():find("^ 1 .* 2 .* %[3 "), "the row of tabs: " .. row())
+
+-- Going round the tabs changes no pane's size: none attaches again, and its program sees no resize.
+-- The panes opened within a moment of each other: each first settles at its size on screen.
+local panes = vim.luanphan_agent_hc.buffers
+for _ = 1, 3 do
+  press("<Tab>")
+  vim.wait(400)
+end
+local jobs, sizes, resized = {}, {}, 0
+for _, buf in ipairs({ a, b, c, d }) do jobs[buf], sizes[buf] = panes[buf].job, panes[buf].width .. "x" .. panes[buf].height end
+for round = 1, 2 do
+  for _, tab in ipairs({ { b, a, b }, { c, c }, { d, d } }) do
+    press("<Tab>")
+    assert(api.nvim_get_current_buf() == tab[1] and shown(unpack(tab, 2)), "Tab did not show the next tab with its panes")
+    vim.wait(150)
+  end
+end
+press("<S-Tab>")
+assert(api.nvim_get_current_buf() == c, "Shift-Tab did not go back a tab")
+api.nvim_feedkeys("3gt", "xt", false)
+assert(api.nvim_get_current_buf() == d, "3gt did not go to the third tab")
+vim.wait(300)
+for buf, job in pairs(jobs) do
+  assert(panes[buf].job == job, "going round the tabs attached a pane again: " .. sizes[buf])
+end
+
+local input = vim.ui.input
+vim.ui.input = function(_, callback) callback("logs") end
+press("<leader>nr")
+vim.ui.input = input
+app_has("the new name", { { page(a), "row(" .. address(a) .. " " .. address(b) .. ")", "" },
+  { page(c), "row(" .. address(c) .. ")", "" }, { page(d), "row(" .. address(d) .. ")", "logs" } })
+wait("the new name in the row", function() return row():find("[3 logs", 1, true) end)
+press("<leader>n<lt>")
+app_has("the moved tab", { { page(a), "row(" .. address(a) .. " " .. address(b) .. ")" },
+  { page(d), "row(" .. address(d) .. ")" }, { page(c), "row(" .. address(c) .. ")" } })
+wait("the moved tab in the row", function() return row():find("[2 logs", 1, true) end)
+
+-- The sidebar lists the panes under their tabs, and its keys work on the tab under the cursor.
+local function listed()
+  local rows = {}
+  for _, line in ipairs(bar.rows) do
+    rows[#rows + 1] = line.tab and "tab " .. line.tab.id or line.item and line.item.bufnr or "workspace"
+  end
+  return rows
+end
+local function lists(...)
+  local wanted = { ... }
+  wait("the sidebar's rows", function() return vim.deep_equal(listed(), wanted) end)
+end
+local function heading(id)
+  local index = vim.iter(bar.rows):enumerate():find(function(_, line) return line.tab and line.tab.id == id end)
+  return index, api.nvim_buf_get_lines(api.nvim_win_get_buf(bar.win), index - 1, index, false)[1]
+end
+local A, C, D = "tab " .. page(a), "tab " .. page(c), "tab " .. page(d)
+lists("workspace", A, a, b, D, d, C, c)
+assert(select(2, heading(page(d))) == " ─ 2 logs", "the tab's heading: " .. select(2, heading(page(d))))
+bar:focus()
+api.nvim_win_set_cursor(bar.win, { (heading(page(c))), 0 })
+press("<C-S-k>")
+lists("workspace", A, a, b, C, c, D, d)
+assert(api.nvim_win_get_cursor(bar.win)[1] == heading(page(c)), "the cursor did not stay on the moved tab")
+press("<C-S-j>")
+lists("workspace", A, a, b, D, d, C, c)
+vim.ui.input = function(_, callback) callback("extra") end
+press("<leader>nr")
+vim.ui.input = input
+wait("the renamed heading", function() return select(2, heading(page(c))) == " ─ 3 extra" end)
+assert(row():find("[2 logs", 1, true), "renaming a tab in the sidebar renamed the one on screen")
+-- A pane moves within its tab only.
+api.nvim_win_set_cursor(bar.win, { bar.rows_by_buffer[b], 0 })
+press("<C-S-j>")
+lists("workspace", A, b, a, D, d, C, c)
+press("<C-S-j>")
+lists("workspace", A, a, b, D, d, C, c)
+api.nvim_win_set_cursor(bar.win, { (heading(page(a))), 0 })
+press("<CR>")
+assert(shown(a, b), "Enter on a tab's heading did not open the tab")
+press("2gt")
+assert(api.nvim_get_current_buf() == d, "2gt did not go back to the second tab")
+
+-- The other way: the app renames a tab, moves one, and moves a pane to another tab, in a split.
+app_edit(function(space)
+  local first, logs, last = unpack(space.tabs)
+  last.name = "build"
+  local moved = table.remove(first.root.children, 2)
+  moved.size = { weight = 0.5 }
+  logs.root.children = { { id = "pd-split", type = "column", children = {
+    { id = "pd-one", type = "block", content = logs.root.children[1].content, size = { weight = 0.5 } }, moved } } }
+  space.tabs = { last, first, logs }
+end)
+wait("the app's changes", function()
+  return page(b) == page(d) and shown(d, b) and row():find("^ 1 build.* 2 .* %[3 logs")
+end)
+assert(api.nvim_get_current_buf() == d, "the app's changes moved the focus")
+
+-- A shell the app opens in a tab joins that tab.
+local started = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
+  "--label", "herdr.space=x", "--", "/bin/sh", "-c", "sleep 60" }, { text = true, env = env }):wait().stdout)
+app_edit(function(space)
+  table.insert(space.tabs[1].root.children, { id = "pd-new", type = "block", content = { terminal = started.address } })
+end)
+local function app_pane()
+  return vim.iter(api.nvim_list_bufs()):find(function(buf) return address(buf) == started.address end)
+end
+wait("the app's shell in its tab", function() return app_pane() and page(app_pane()) == page(c) end)
+assert(shown(d, b), "a pane of another tab came on screen")
+app_has("the app's own place for its shell", {
+  { page(c), "row(" .. address(c) .. " " .. started.address .. ")" }, { page(a), "row(" .. address(a) .. ")" },
+  { page(d), "row(column(" .. address(d) .. " " .. address(b) .. "))" } })
+
+-- Closing a pane of a split leaves the other one; closing a tab's last pane closes the tab.
+assert(terminal.stop(b))
+app_has("a closed pane", {
+  { page(c), "row(" .. address(c) .. " " .. started.address .. ")" }, { page(a), "row(" .. address(a) .. ")" },
+  { page(d), "row(" .. address(d) .. ")" } })
+wait("the closed pane's tile", function() return shown(d) end)
+local before = row()
+press("<S-Tab>")
+assert(api.nvim_get_current_buf() == a, "Shift-Tab went to the wrong tab: " .. before .. " -> " .. row())
+local kept = { page(c), page(d) }
+assert(terminal.stop(a))
+wait("the tab before the closed one", function() return shown(c, app_pane()) end)
+app_has("a closed tab", { { kept[1], "row(" .. address(c) .. " " .. started.address .. ")" }, { kept[2], "row(" .. address(d) .. ")" } })
+assert(row():find("^ %[1 build.* 2 logs"), "the row after closing a tab: " .. row())
+-- Leaving right after a change does not lose it.
+press("<leader>n>")
+vim.fn.writefile({ address(c), address(d), started.address }, "tabs")
+-- A pane that was just resized attaches again a moment later. Due only once Neovim is ending its
+-- jobs, that attach must not start: Neovim would wait for it forever.
+api.nvim_create_autocmd("VimLeave", { callback = function()
+  api.nvim_win_set_width(vim.fn.bufwinid(c), 30)
+  vim.cmd.redraw()
+  vim.wait(10)
+  vim.uv.sleep(150)
+end })
+vim.cmd("qa!")
+]=])
+  local again, reopened = false, ""
+  if ok then
+    again, reopened = child(helpers .. [=[
+local c, d, e = unpack(vim.fn.readfile("tabs"))
+herdr.toggle()
+wait("the panel", function() return bar.page_win and address(api.nvim_get_current_buf()) end)
+wait("the tabs of the earlier Neovim", function() return row():find("^ 1 logs.*%[2 build") end)
+local bufs = {}
+for _, buf in ipairs(api.nvim_list_bufs()) do if address(buf) then bufs[address(buf)] = buf end end
+assert(bufs[c] and bufs[d] and bufs[e] and shown(bufs[c], bufs[e]), "the tab came back without its two panes")
+press("<Tab>")
+assert(shown(bufs[d]), "the other tab lost its pane")
+app_has("the layout after a restart", { { page(bufs[d]), "row(" .. d .. ")", "logs" }, { page(bufs[c]), "row(" .. c .. " " .. e .. ")", "build" } })
+]=])
+  end
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  assert_true(ok, output)
+  assert_true(again, reopened)
 end
 
 return {
@@ -2974,4 +3252,5 @@ return {
   test_running_command_status_after_reopen = test_running_command_status_after_reopen,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
+  test_herdr_tabs = test_herdr_tabs,
 }

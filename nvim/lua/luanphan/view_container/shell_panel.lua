@@ -63,7 +63,10 @@ function M.create(opts)
   end
 
   local function geometry()
-    return views.layout(settings.read()[opts.settings], { docked = opts.docked, win = dock, border = "none" })
+    -- The floating panel shows one window at a time as a tab, its panes as tiles. The terminal split
+    -- lists its windows in its bar.
+    return views.layout(settings.read()[opts.settings], opts.docked and { docked = true, win = dock, border = "none" }
+      or { tabs = true })
   end
 
   local function create_dock()
@@ -243,10 +246,14 @@ function M.create(opts)
     relayout = function() render(current, false) end,
     navigate = navigate,
     prepare_pane = prepare_pane,
+    paged = not opts.docked,
     new_keys = function(sidebar)
-      local keys = {
+      local keys = opts.docked and {
         { "<leader>nw", panel.new_window, "New terminal window" },
         { "<leader>nt", panel.new_tab, "New terminal tab" },
+      } or {
+        { "<leader>np", panel.new_tab, "New terminal pane" },
+        { "<leader>ntp", panel.new_window, "New tab with a terminal" },
       }
       if not sidebar then keys[#keys + 1] = { "<leader>fn", panel.new_tab, "New terminal tab" } end
       return keys
@@ -270,36 +277,64 @@ function M.create(opts)
       for _, pane in ipairs(group.panes) do originals[pane.id] = pane end
       group.panes = vim.tbl_map(function(pane) return originals[pane.id] end, panes)
       group.scope.bar:invalidate()
-      render(group, false)
+      -- The panes of a tab that is not on screen only change their order.
+      if opts.docked or group == current then render(group, false) end
     end,
     activate = activate,
     cycle_desc = "Next terminal pane",
   })
 
   function create_bar(owner)
-    return inner:create_bar({
-      title = "Windows",
-      status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
-      groups = function()
-        local groups = {}
-        for _, group in ipairs(owner.windows) do
-          local items = inner:pane_tabs(group)
-          local active
-          for _, pane in ipairs(items) do
-            pane.label = views.tab_label(pane.bufnr, pane.label)
-            if pane.bufnr == group.bufnr then active = pane end
-          end
-          groups[#groups + 1] = { id = group.id, title = group.title, items = items, active = active, source = group }
+    -- Each window with its panes as items of the bar.
+    local function windows()
+      return vim.tbl_map(function(group)
+        local items = inner:pane_tabs(group)
+        local active
+        for _, pane in ipairs(items) do
+          pane.label, pane.page = views.tab_label(pane.bufnr, pane.label), group.id
+          if pane.bufnr == group.bufnr then active = pane end
         end
-        return groups
+        return { id = group.id, title = group.title, items = items, active = active, source = group }
+      end, owner.windows)
+    end
+    local function show_order(order)
+      local places = {}
+      for place, page in ipairs(order) do places[page.id] = place end
+      table.sort(owner.windows, function(a, b) return places[a.id] < places[b.id] end)
+      owner.bar:refresh(true)
+    end
+
+    return inner:create_bar({
+      title = opts.docked and "Windows" or "Terminals",
+      status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
+      groups = opts.docked and windows or function()
+        local group = { id = "terminals", title = "Terminals", items = {}, pages = {} }
+        for _, window in ipairs(windows()) do
+          vim.list_extend(group.items, window.items)
+          group.pages[#group.pages + 1] = { id = window.id, title = window.title, item = window.active, source = window.source }
+          if window.source == owner.active then group.active = window.active end
+        end
+        return { group }
       end,
-      active_window = active_window,
-      activate = activate,
-      rename_window = function(group, name)
-        group.source.title = name
+      pages = not opts.docked and function(group) return group.pages end or nil,
+      rename_page = function(page, name)
+        page.source.title = name
         owner.bar:refresh(true)
       end,
-      reorder = function(group, items) inner.opts.reorder(items, group.source) end,
+      reorder_pages = show_order,
+      active_window = active_window,
+      activate = activate,
+      rename_window = opts.docked and function(group, name)
+        group.source.title = name
+        owner.bar:refresh(true)
+      end or nil,
+      reorder = function(group, items)
+        if group.source then return inner.opts.reorder(items, group.source) end
+        -- The list holds the panes of every tab: each tab keeps its own, in the new order.
+        for _, window in ipairs(owner.windows) do
+          inner.opts.reorder(vim.tbl_filter(function(item) return item.page == window.id end, items), window)
+        end
+      end,
     })
   end
 

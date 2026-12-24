@@ -1007,7 +1007,6 @@ local function test_workspace_folder_browser()
     "local agents = require('luanphan.agents.main')",
     "local global_settings = vim.g.luanphan_global_settings_path",
     "vim.g.luanphan_global_settings_path = " .. string.format("%q", temp_root .. "/folder-picker-agent-settings.toml"),
-    "vim.fn.writefile({'[agent_float]', 'display_style = \"tile\"'}, vim.g.luanphan_global_settings_path)",
     "local first_tile = agents.new('codex')",
     "local agent_buf = agents.new('codex')",
     "local main = vim.api.nvim_get_current_win()",

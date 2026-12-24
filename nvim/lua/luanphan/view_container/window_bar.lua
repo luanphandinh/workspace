@@ -6,6 +6,7 @@ local api = vim.api
 local windows = require("luanphan.view_container.window")
 local editor = require("luanphan.view_container.editor")
 local sidebar = require("luanphan.view_container.sidebar")
+local page_title = sidebar.page_title
 local tabs = require("luanphan.view_container.tab_render")
 local pane_order = require("luanphan.view_container.pane_order")
 local jump_lists = require("luanphan.view_container.jumplist")
@@ -19,6 +20,11 @@ end
 
 function Bar:visible()
   return valid(self.win) and not api.nvim_win_get_config(self.win).hide
+end
+
+-- The bar or its row of tabs, which stays when the bar is hidden.
+function Bar:on_screen()
+  return self:visible() or valid(self.page_win)
 end
 
 function Bar:stop_timer()
@@ -67,10 +73,34 @@ function M.workspace_groups(records, item_for)
   return groups
 end
 
+-- Splits a workspace's items over its pages, the tabs that show one at a time (see Container:page).
+-- `pages` lists them in order: { id, title, item }, where `item` is the page's active pane (the last
+-- used one when it is not given). The workspace's items follow the order of its pages; items of no
+-- live page, such as saved sessions, come last.
+local function split_pages(group, pages)
+  local by_id, rest = {}, {}
+  for _, page in ipairs(pages) do page.items, by_id[page.id] = {}, page end
+  for _, item in ipairs(group.items) do
+    local page = by_id[item.page]
+    table.insert(page and page.items or rest, item)
+  end
+  group.items, group.pages = {}, vim.tbl_filter(function(page) return #page.items > 0 end, pages)
+  for _, page in ipairs(group.pages) do
+    for _, item in ipairs(page.items) do
+      if not page.item or (item.last_used or 0) > (page.item.last_used or 0) then page.item = item end
+    end
+    vim.list_extend(group.items, page.items)
+  end
+  vim.list_extend(group.items, rest)
+end
+
 function Bar:groups()
   local groups = self.opts.groups()
   if self.opts.order_panes then
     for _, group in ipairs(groups) do pane_order.sort(group.items) end
+  end
+  if self.opts.pages then
+    for _, group in ipairs(groups) do split_pages(group, self.opts.pages(group)) end
   end
   if self.opts.load_order and not self.order_loaded then
     self.order_loaded = true
@@ -128,7 +158,8 @@ function Bar:focus_content()
 end
 
 function Bar:select(row, view_mode)
-  local item = row and (row.item or row.group.active or row.group.items[1])
+  if row and row.saved then return end
+  local item = row and (row.item or row.tab and row.tab.item or row.group.active or row.group.items[1])
   if item and item.separate_window then
     return editor.select_sidebar(self.anchor, item.key, function()
       local host = vim.iter(row.group.items):find(function(pane) return pane.id == item.host end)
@@ -138,6 +169,8 @@ function Bar:select(row, view_mode)
   end
   editor.select_sidebar(self.anchor)
   if item then return self.opts.activate(item, view_mode) end
+  -- A workspace whose panes are not listed, such as another tmux session.
+  if row and self.opts.activate_group then return self.opts.activate_group(row.group) end
 end
 
 -- The session a workspace comes back to: its last active one.
@@ -146,25 +179,41 @@ local function live_item(group)
   return vim.iter(group.items):find(function(item) return item.bufnr end)
 end
 
--- The history holds workspaces, not sessions: moving between a workspace's tiles adds nothing.
-function Bar:record(buf)
-  local groups = self.cached_groups or self:groups()
-  self.cached_groups = groups
+local function item_of(items, buf)
+  return buf and vim.iter(items):find(function(item) return item.bufnr == buf end)
+end
+
+-- Calls visit(key, item, group, page) for every place the panel can show: each page of each
+-- workspace, or the whole workspace where it has none. `item` is the pane a place comes back to.
+local function each_place(groups, visit)
   for _, group in ipairs(groups) do
-    if vim.iter(group.items):any(function(item) return item.bufnr == buf end) then
-      return self.history.record(group.id)
-    end
+    for _, page in ipairs(group.pages or {}) do visit(group.id .. "\0" .. page.id, page.item, group, page) end
+    if #(group.pages or {}) == 0 then visit(group.id, live_item(group), group) end
   end
 end
 
--- A workspace's place in the history, shown on its last active session.
+-- The history holds pages, not sessions: moving between a page's tiles adds nothing.
+function Bar:record(buf)
+  local groups = self.cached_groups or self:groups()
+  self.cached_groups = groups
+  local found
+  each_place(groups, function(key, _, group, page)
+    if not found and item_of((page or group).items, buf) then found = key end
+  end)
+  if found then self.history.record(found) end
+end
+
+-- A page's place in the history, shown on its last active session.
 function Bar:history_offsets(groups, active)
   local live = {}
-  for _, group in ipairs(groups) do
-    local focused = active and vim.iter(group.items):find(function(item) return item.bufnr == active end)
-    if focused then group.active = focused end
-    live[group.id] = live_item(group)
-  end
+  each_place(groups, function(key, item, group, page)
+    local focused = item_of((page or group).items, active)
+    if focused then
+      item, group.active = focused, focused
+      if page then page.item = focused end
+    end
+    if item and item.bufnr then live[key] = item end
+  end)
   local offsets = {}
   for id, offset in pairs(self.history.offsets(live)) do offsets[live[id].bufnr] = offset end
   return offsets
@@ -172,7 +221,9 @@ end
 
 function Bar:jump(direction, count, keep_focus)
   local live = {}
-  for _, group in ipairs(self.cached_groups or self:groups()) do live[group.id] = live_item(group) end
+  each_place(self.cached_groups or self:groups(), function(key, item)
+    if item and item.bufnr then live[key] = item end
+  end)
   local win = keep_focus and self.win
   return self.history.jump(direction, count, function(id) return live[id] ~= nil end, function(id)
     local focused = self:select({ item = live[id] }, true)
@@ -223,17 +274,23 @@ function Bar:refresh(keep_cursor, groups)
       end
     end
     self.selected = math.max(1, math.min(self.selected, #self.rows))
-    tabs.render_windows(self)
+    self:render_statuses()
     self:animate()
     return
   end
   local offsets = self:history_offsets(groups, active)
   active = self:sidebar_active(active)
   self.live_items = live_items(groups)
+  local held = self:focused_tab()
   local selected = sidebar.render(self, groups, active, offsets)
+  -- The cursor stays on a tab's heading when the tabs are renamed or moved.
+  for index, row in ipairs(held and self.rows or {}) do
+    if row.tab and row.tab.id == held.tab.id and row.group.id == held.group.id then selected, keep_cursor = index, false end
+  end
   if selected and (not keep_cursor or api.nvim_get_current_win() ~= self.win) then
     api.nvim_win_set_cursor(self.win, { selected, 0 })
   end
+  self:render_pages()
   self:animate()
 end
 
@@ -283,25 +340,102 @@ function Bar:follow(buf, refresh_history)
   end
 end
 
-local function render_statuses(bar)
-  if bar.style == "horizontal" then tabs.render_windows(bar) else sidebar.statuses(bar) end
+-- The workspace on screen and the number of its page.
+function Bar:current_page()
+  local active = self:active()
+  for _, group in ipairs(self.cached_groups or self:groups()) do
+    for index, page in ipairs(group.pages or {}) do
+      if item_of(page.items, active) then return group, index end
+    end
+  end
+end
+
+-- The row of tabs above the panes: each page's name, the icon of its first pane, and a status, a
+-- running pane's before any other.
+function Bar:render_pages()
+  if not valid(self.page_win) then return end
+  local group, current = self:current_page()
+  -- The active pane is closing: the row is drawn again with the next one.
+  if not group then return end
+  local rows = {}
+  for index, page in ipairs(group.pages) do
+    local first = page.items[1]
+    local item = { page = page, icon = first.icon, lead_icon = first.lead_icon, icon_hl = first.icon_hl }
+    rows[index] = {
+      group = { title = index .. " " .. sidebar.fit(page_title(page), 24), active = item },
+      active = index == current and item or nil, page = page,
+    }
+  end
+  local row = self.page_row
+  row.rows, row.frame = rows, self.frame
+  tabs.render_windows(row)
+  self.animating = self.animating or row.animating
+end
+
+function Bar:render_statuses()
+  self.animating = false
+  if self.style == "horizontal" then tabs.render_windows(self) else sidebar.statuses(self) end
+  self:render_pages()
 end
 
 -- The timer only runs while a status glyph is animated (the status callback's third value).
 function Bar:animate()
-  if not self.opts.status or not self:visible() or self.timer or not self.animating then return end
+  if not self.opts.status or not self:on_screen() or self.timer or not self.animating then return end
   self.timer = vim.fn.timer_start(130, function()
-    if not self:visible() then self:stop_timer() return end
+    if not self:on_screen() then self:stop_timer() return end
     self.frame = self.frame + 1
-    render_statuses(self)
+    self:render_statuses()
     if not self.animating then self:stop_timer() end
   end, { ["repeat"] = -1 })
 end
 
 function Bar:status_changed()
-  if not self.opts.status or not self:visible() then return end
-  render_statuses(self)
+  if not self.opts.status or not self:on_screen() then return end
+  self:render_statuses()
   self:animate()
+end
+
+function Bar:go_to_page(number)
+  local group, current = self:current_page()
+  local page = group and group.pages[number]
+  if page and number ~= current then return self:select({ item = page.item }, true) end
+end
+
+function Bar:cycle_page(step)
+  local group, current = self:current_page()
+  if group then return self:go_to_page((current - 1 + step) % #group.pages + 1) end
+end
+
+-- The heading of a tab under the sidebar's cursor.
+function Bar:focused_tab()
+  if self.style ~= "vertical" or not valid(self.win) or api.nvim_get_current_win() ~= self.win then return end
+  local row = self:focused_row()
+  return row and row.tab and row
+end
+
+-- The tab the tab keys change: the one under the sidebar's cursor, or the one on screen.
+function Bar:target_page()
+  local row = self:focused_tab()
+  if row then return row.group, row.index end
+  return self:current_page()
+end
+
+function Bar:rename_page()
+  local group, current = self:target_page()
+  if not group then return end
+  local page = group.pages[current]
+  vim.ui.input({ prompt = "Tab name: ", default = page_title(page) }, function(value)
+    local name = vim.trim(value or "")
+    if name ~= "" and name ~= page.title and not name:find("%c") then self.opts.rename_page(page, name) end
+  end)
+end
+
+function Bar:move_page(delta)
+  local group, current = self:target_page()
+  if not group or #group.pages < 2 then return end
+  local pages = vim.list_slice(group.pages)
+  table.insert(pages, (current - 1 + delta) % #pages + 1, table.remove(pages, current))
+  self.opts.reorder_pages(pages)
 end
 
 -- Moves the workspace that holds `buf` to the top of the bar. Focus stays where it is.
@@ -328,6 +462,7 @@ function Bar:update_title(buf, label)
     if item then item.label = label break end
   end
   if self.style == "vertical" and valid(self.win) then sidebar.update_title(self, buf, label) end
+  self:render_pages()
 end
 
 function Bar:focused_row()
@@ -371,9 +506,16 @@ end
 function Bar:move(delta)
   local row = self:focused_row()
   if not row or not row.index then return end
+  if row.tab then return self:move_page(delta) end
   local items, index = row.item and row.group.items or row.groups, row.index
   local target = index + delta
-  if row.item then target = (target - 1) % #items + 1 end
+  if row.page then
+    -- A pane moves within its tab.
+    local first = vim.iter(items):enumerate():find(function(_, item) return item == row.page.items[1] end)
+    target = first + (target - first) % #row.page.items
+  elseif row.item then
+    target = (target - 1) % #items + 1
+  end
   if target == index or not items[target] then return end
   if not row.item and self.opts.save_order and not self.saved_order then
     self.saved_order = vim.tbl_map(function(group) return group.id end, items)
@@ -408,20 +550,25 @@ function Bar:pick_window()
   local groups, active = self.cached_groups or self:groups(), self:active()
   local recency = self:history_offsets(groups)
   local choices, current = {}, nil
-  for index, group in ipairs(groups) do
+  -- One entry per workspace, or per tab of a workspace that has several.
+  each_place(groups, function(key, _, group, page)
     local rank, focused = -math.huge, false
-    for _, item in ipairs(group.items) do
+    local items = (page or group).items
+    for _, item in ipairs(items) do
       if item.bufnr then
         rank = math.max(rank, recency[item.bufnr] or -math.huge)
         if item.bufnr == active then focused = true end
       end
     end
-    if #group.items > 0 then
-      local choice = { id = group.id, display = (focused and "* " or "  ") .. group.title,
-        ordinal = group.title, rank = rank, index = index }
+    if #items > 0 then
+      local title = group.title
+      if page and #groups == 1 then title = page_title(page)
+      elseif page and #group.pages > 1 then title = title .. " / " .. page_title(page) end
+      local choice = { id = key, display = (focused and "* " or "  ") .. title,
+        ordinal = title, rank = rank, index = #choices }
       if focused then current = choice else choices[#choices + 1] = choice end
     end
-  end
+  end)
   table.sort(choices, function(a, b)
     if a.rank ~= b.rank then return a.rank > b.rank end
     return a.index < b.index
@@ -436,8 +583,11 @@ function Bar:pick_window()
   local view = require("luanphan.view_container")
   view.select("Switch Window", choices, function(choice)
     if not choice or self.anchor ~= anchor or not valid(anchor) then return end
-    local group = vim.iter(self:groups()):find(function(candidate) return candidate.id == choice.id end)
-    if group then self:select({ group = group }, true) end
+    local row
+    each_place(self:groups(), function(key, item, group, page)
+      if key == choice.id then row = { group = group, item = page and item } end
+    end)
+    if row then self:select(row, true) end
   end, view.compact_picker_opts())
 end
 
@@ -470,6 +620,14 @@ end
 
 function Bar:click()
   local mouse = vim.fn.getmousepos()
+  if valid(self.page_win) and mouse.winid == self.page_win then
+    local number = vim.iter(self.page_row.columns or {}):enumerate():find(function(_, col) return mouse.wincol <= col end)
+    vim.schedule(function()
+      vim.cmd.stopinsert()
+      if number then self:go_to_page(number) end
+    end)
+    return ""
+  end
   if not valid(self.win) or mouse.winid ~= self.win then return "<LeftMouse>" end
   local index = mouse.line
   if self.style == "horizontal" then
@@ -486,7 +644,7 @@ function Bar:set_hidden(hidden)
   if not valid(self.win) then return end
   if hidden and api.nvim_get_current_win() == self.win then self:focus_content() end
   api.nvim_win_set_config(self.win, { hide = hidden, focusable = not hidden, mouse = not hidden })
-  if hidden then self:stop_timer() else self:refresh() end
+  if hidden then self:status_changed() else self:refresh() end
 end
 
 function Bar:focus()
@@ -523,7 +681,7 @@ end
 
 function Bar:reset()
   if valid(self.anchor) then vim.w[self.anchor].luanphan_window_bar = nil end
-  self.win, self.anchor, self.rows = nil, nil, {}
+  self.win, self.page_win, self.page_row, self.anchor, self.rows = nil, nil, nil, nil, {}
   self.cached_groups = nil
   self.rows_by_buffer, self.active_row, self.live_items = nil, nil, nil
   self.editor_focused, self.focused_window = nil, nil
@@ -531,9 +689,51 @@ function Bar:reset()
 end
 
 function Bar:close()
-  local win = self.win
+  local open = { self.win, self.page_win }
   self:reset()
-  if valid(win) then api.nvim_win_close(win, true) end
+  for _, win in pairs(open) do
+    if valid(win) then api.nvim_win_close(win, true) end
+  end
+end
+
+-- Opens the row of tabs, or puts it at its place. Only the mouse and the panel's keys use it: it
+-- never takes the focus.
+function Bar:layout_pages(anchor, frame)
+  if not frame then
+    if valid(self.page_win) then api.nvim_win_close(self.page_win, true) end
+    self.page_win = nil
+    return
+  end
+  frame = vim.tbl_extend("force", frame, { focusable = false, mouse = true })
+  if valid(self.page_win) then return api.nvim_win_set_config(self.page_win, frame) end
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].filetype = "tab-row"
+  local win = require("luanphan.view_container.terminal").new_window(buf, false,
+    vim.tbl_extend("force", frame, { style = "minimal" }))
+  vim.w[win].luanphan_view_companion_anchor = anchor
+  vim.wo[win].wrap = false
+  vim.wo[win].winfixbuf = true
+  vim.wo[win].winhighlight = "NormalFloat:TabLineFill"
+  api.nvim_create_autocmd("WinEnter", {
+    buffer = buf,
+    callback = function() vim.schedule(function() if api.nvim_get_current_win() == win then self:focus_content() end end) end,
+  })
+  self.page_win = win
+  self.page_row = {
+    win = win, rows = {},
+    opts = {
+      status = self.opts.status and function(item, animation)
+        local shown
+        for _, pane in ipairs(item.page.items) do
+          local glyph, highlight, animated = self.opts.status(pane, animation)
+          if glyph and (animated or not shown) then shown = { glyph, highlight, animated } end
+          if animated then break end
+        end
+        if shown then return shown[1], shown[2], shown[3] end
+      end,
+    },
+  }
 end
 
 function Bar:layout(anchor, layout)
@@ -545,10 +745,11 @@ function Bar:layout(anchor, layout)
   end
   if valid(self.win) and self.anchor == anchor and self.style == style then
     api.nvim_win_set_config(self.win, frame)
-    return
+    return self:layout_pages(anchor, layout.tabs)
   end
   self:close()
   self.anchor, self.style = anchor, style
+  self:layout_pages(anchor, layout.tabs)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].filetype = self.opts.filetype or "window-bar"
@@ -589,13 +790,13 @@ function Bar:layout(anchor, layout)
   if self.opts.dismiss then
     vim.keymap.set("n", "d", function()
       local row = self:focused_row()
-      if row then self.opts.dismiss(row.item or row.group.active) end
+      if row and not row.tab and not row.saved then self.opts.dismiss(row.item or row.group.active) end
     end, opts)
   end
   for _, key in ipairs({ "<CR>", "o" }) do
     vim.keymap.set("n", key, function() self:select(self:focused_row()) end, opts)
   end
-  -- Inside a tile <Tab> cycles tiles; in the bar it goes back to the content.
+  -- Inside a tile <Tab> goes to the next tab; in the bar it goes back to the content.
   vim.keymap.set("n", "<Tab>", function() self:focus_content() end,
     vim.tbl_extend("force", opts, { desc = "Focus the panel content" }))
   for direction, delta in pairs({ h = -1, l = 1 }) do

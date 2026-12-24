@@ -179,7 +179,7 @@ tmux("send-keys", "-t", first, "Enter")
 wait(function()
   return tmux("display-message", "-p", "-t", first, "#{pane_current_path}") == vim.uv.fs_realpath("/tmp")
 end, "update the first shell working directory")
-key("<leader>nt")
+key("<leader>np")
 wait(function() return active() and active() ~= first end, "new terminal tile")
 local second = active()
 assert(tmux("display-message", "-p", "-t", second, "#{pane_current_path}") == vim.uv.fs_realpath("/tmp"),
@@ -313,7 +313,7 @@ api.nvim_feedkeys("i", "xt!", false)
 timer:close()
 assert(cursor_matches, "the caret did not follow a cursor-only tmux redraw: " .. vim.inspect(observed))
 
-key("<leader>nt")
+key("<leader>np")
 wait(function() return active() and active() ~= first and active() ~= second end, "third terminal tile")
 local bottom = active()
 wait(function() return same_grid(bottom) end, "exact PTY size for the small tile")
@@ -377,7 +377,7 @@ panel.toggle()
 wait(function() return active() == second end, "reattach after closing a tile")
 key("<C-h>")
 wait(function() return active() == first end, "select the first tile for insertion")
-key("<leader>nt")
+key("<leader>np")
 wait(function() return active() and active() ~= first and active() ~= second end, "create a tile for direct quit")
 local disposable = active()
 for order, id in ipairs({ first, disposable, second }) do
@@ -407,7 +407,7 @@ key("<C-S-h>")
 wait(function() return active() == second and config(second).col < right_edge end, "move the tmux pane left again")
 key("<C-l>")
 wait(function() return active() == first end, "tile navigation")
-key("<leader>nw")
+key("<leader>ntp")
 wait(function() return active() and active() ~= first and active() ~= second end, "native window")
 local third = active()
 -- The history holds windows, not panes: the second <C-o> has no older window to go to.
@@ -415,48 +415,43 @@ for _, jump in ipairs({ { "<C-o>", first }, { "<C-o>", first }, { "<C-i>", third
   vim.fn.maparg(jump[1], "n", false, true).callback()
   wait(function() return active() == jump[2] end, "tmux pane jump history")
 end
-for _, key_name in ipairs({ "<Tab>", "<S-Tab>" }) do
-  key(key_name)
-  assert(active() == third, "cycling left a one-pane tmux window")
+-- The row of tabs: the session's windows. Tab goes through them, and comes back to the pane it left.
+local function tab_row()
+  for _, win in ipairs(api.nvim_list_wins()) do
+    local buf = api.nvim_win_get_buf(win)
+    if vim.bo[buf].filetype == "tab-row" then return api.nvim_buf_get_lines(buf, 0, 1, false)[1] end
+  end
+  return ""
 end
-vim.fn.maparg("<C-o>", "n", false, true).callback()
-wait(function() return active() == first end, "previous window from history")
-key("<Tab>")
-wait(function() return active() == second end, "Tab wrapped within the tmux window")
-key("<S-Tab>")
-wait(function() return active() == first end, "Shift-Tab selected the previous tmux pane")
-key("<leader>e")
-vim.cmd.redraw({ bang = true })
-local sidebar_win = api.nvim_get_current_win()
-local last_pane_row = vim.fn.screenpos(sidebar_win, 3, 2).row
-local next_window_row = vim.fn.screenpos(sidebar_win, 4, 2).row
-assert(last_pane_row > 0 and next_window_row == last_pane_row + 2,
-  "vertical window bar did not leave one blank screen line between windows")
+assert(tab_row():find("^ 1 .* %[2 "), "the row of tabs does not show two windows: " .. tab_row())
+for _, move in ipairs({ { "<Tab>", first }, { "<S-Tab>", third }, { "gt", first }, { "2gt", third }, { "gT", first } }) do
+  key(move[1])
+  wait(function() return active() == move[2] end, move[1] .. " between the tabs")
+end
+assert(pane_window(second), "a tab came back without its other pane")
+key("<C-h>")
+wait(function() return active() == second end, "tile navigation within the tab")
+key("<C-l>")
+wait(function() return active() == first end, "tile navigation back")
+key("2gt")
+wait(function() return active() == third end, "the second tab")
 local prompt, rename
 local input = vim.ui.input
 vim.ui.input = function(opts, callback) prompt, rename = opts, callback end
-api.nvim_win_set_cursor(0, { 2, 0 })
-key("e")
-assert(not prompt, "pane row opened the window rename prompt")
-api.nvim_win_set_cursor(0, { 4, 0 })
-key("e")
+key("<leader>nr")
 vim.ui.input = input
 assert(prompt and prompt.default == tmux("display-message", "-p", "-t", third, "#{window_name}"),
   "rename prompt did not use the selected tmux window name")
 local new_name = "-Example 100% #{window_id}"
-local window_bar_buf = api.nvim_get_current_buf()
 rename(new_name)
-local displayed_name = " [2] " .. new_name
-local display_width = api.nvim_win_get_width(sidebar_win) - 1
-if #displayed_name > display_width then displayed_name = displayed_name:sub(1, display_width - 1) .. "…" end
-wait(function()
-  return vim.tbl_contains(api.nvim_buf_get_lines(window_bar_buf, 0, -1, false), displayed_name)
-end, "renamed window in the tmux bar")
+wait(function() return tab_row():find("[2 -Example 100% #{window", 1, true) end, "renamed window in the row of tabs")
 assert(tmux("display-message", "-p", "-t", third, "#{window_name}") == new_name, "tmux did not store the literal name")
-assert(api.nvim_get_current_buf() == window_bar_buf and api.nvim_win_get_cursor(0)[1] == 4,
-  "rename moved focus away from the window row")
-key("o")
-wait(function() return active() == third end, "window bar selected the second tmux window")
+assert(active() == third, "rename moved the focus")
+key("<leader>n<lt>")
+wait(function() return tab_row():find("^ %[1 %-Example") end, "the tab moved left")
+key("<leader>n>")
+wait(function() return tab_row():find(" %[2 %-Example") end, "the tab moved back")
+assert(active() == third, "moving a tab moved the focus")
 local session_a = tmux("new-session", "-d", "-s", "example-a", "-P", "-F", "#{pane_id}")
 local session_b = tmux("new-session", "-d", "-s", "example-b", "-P", "-F", "#{pane_id}")
 local function session_sidebar(id)
@@ -464,6 +459,14 @@ local function session_sidebar(id)
   return win and vim.w[vim.w[win].luanphan_view_anchor or win].luanphan_window_bar == api.nvim_get_current_win()
 end
 key("<leader>e")
+-- The sidebar lists the sessions; only the open one shows its panes.
+local function session_rows()
+  return table.concat(api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+end
+wait(function() return session_rows():find("%[2%] example%-a") and session_rows():find("%[3%] example%-b") end,
+  "the other sessions in the sidebar")
+-- Three sessions, and the open one's three panes under its two tabs.
+assert(#vim.split(session_rows(), "\n") == 8, "another session lists its panes: " .. session_rows())
 for _, switch in ipairs({ { "<C-S-l>", session_a }, { "<C-S-l>", session_b },
   { "<C-S-h>", session_a }, { "<C-S-h>", third } }) do
   key(switch[1])
@@ -528,8 +531,9 @@ vim.system({ "tmux", "-S", vim.g.luanphan_floating_tmux_socket, "send-keys", "-t
   "printf '\\033]133;C\\007\\033]133;D;0\\007'", "Enter" }):wait()
 assert(vim.wait(4000, function() return statuses() == "running ✓ ✗" end),
   "a command that finished in a pane not shown yet left the statuses at '" .. statuses() .. "'")
+-- Below the session: the first tab and its panes in their order, then the second tab.
 vim.fn.maparg("<leader>e", "n", false, true).callback()
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
+vim.api.nvim_win_set_cursor(0, { 4, 0 })
 vim.fn.maparg("o", "n", false, true).callback()
 assert(vim.wait(4000, function()
   if vim.b.luanphan_tmux_pane ~= saved[1] then return false end
@@ -576,9 +580,12 @@ local prompt_pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "python3 
 assert(vim.wait(4000, function()
   return tmux("capture-pane", "-p", "-t", prompt_pane):find("LIVE_PROMPT", 1, true)
 end), "prompt fixture did not produce scrollback")
-local bars = require("luanphan.view_container.window_bar")
 local function select_window(index, id)
-  assert(vim.wait(4000, function() return bars.focus_window(index) end), "could not switch tmux window")
+  local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item:on_screen() end)
+  assert(vim.wait(4000, function()
+    local group, shown = bar:current_page()
+    return group and group.pages[index] and (shown == index or bar:go_to_page(index))
+  end), "could not switch tmux window")
   assert(vim.wait(4000, function() return vim.b.luanphan_tmux_pane == id and vim.bo.buftype == "terminal" end),
     "switch did not focus the requested tmux pane")
 end
@@ -687,19 +694,16 @@ api.nvim_feedkeys("i", "xt!", false)
 assert(vim.wait(4000, function() return visible_output("USER_INPUT") end), "terminal mode lost typed input")
 assert(input_top == top and not visible_output("UNEXPECTED_FOCUS"),
   "entering or leaving terminal mode sent a focus report to tmux")
-vim.fn.maparg("<leader>e", "n", false, true).callback()
-local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item.win == api.nvim_get_current_win() end)
-local initial = vim.tbl_map(function(group) return group.id end, bar.rows[1].groups)
+local bar = vim.iter(pairs(vim.luanphan_window_bars)):find(function(item) return item:on_screen() end)
+local group, shown = bar:current_page()
+local order = vim.tbl_map(function(page) return page.id end, group.pages)
 local session_id = tmux("display-message", "-p", "-t", focus_pane, "#{session_id}")
-api.nvim_win_set_cursor(bar.win, { 1, 0 })
-api.nvim_feedkeys(vim.keycode("<C-S-j>"), "xt", false)
-assert(bar.rows[1].group.id == initial[2], "native terminal window did not move immediately")
-assert(not pcall(tmux, "show-options", "-v", "-t", session_id, "@luanphan-window-order"),
-  "moving a terminal window saved before the debounce")
+vim.fn.maparg("<leader>n<lt>", "n", false, true).callback()
+table.insert(order, shown - 1, table.remove(order, shown))
+assert(select(2, bar:current_page()) == shown - 1, "the tab did not move at once")
+assert(vim.deep_equal(vim.json.decode(tmux("show-options", "-v", "-t", session_id, "@luanphan-window-order")), order),
+  "tmux did not store the order of the tabs")
 panel.hide()
-initial[1], initial[2] = initial[2], initial[1]
-assert(vim.deep_equal(vim.json.decode(tmux("show-options", "-v", "-t", session_id, "@luanphan-window-order")), initial),
-  "detaching the terminal lost the pending window order")
 panel.toggle()
 assert(vim.wait(4000, function() return vim.b.luanphan_tmux_pane == focus_pane end))
 local ref = vim.uv.fs_realpath(root) .. "/example.txt"
@@ -1321,20 +1325,29 @@ local function test_agent_tab_switch_keeps_terminal_grid()
   local root = H.short_temp("nvim-agent-switch")
   local script = root .. "/test.lua"
   write(root .. "/settings.toml", {
-    "[agent_float]", 'display_style = "tabs"', 'window_bar_style = "vertical"',
+    "[agent_float]", 'window_bar_style = "vertical"',
     "[terminal_record]", "enabled = true", "max_mb = 4",
   })
-  write(script, vim.list_extend({
+  local setup = {
     "local root = " .. string.format("%q", root),
     "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
     "vim.g.luanphan_recent_paths_file = root .. '/recent.json'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/sessions'",
-  }, vim.split([=[
-local api = vim.api
-local agents = require("luanphan.agents.main")
+    "local api, agents = vim.api, require('luanphan.agents.main')",
+    "local function tab_row() return api.nvim_buf_get_lines(api.nvim_win_get_buf(agents.window_bar().bar.page_win), 0, 1, false)[1] end",
+  }
+  local ok, output = true, nil
+  local function run(body)
+    if not ok then return end
+    write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
+    output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
+    ok = vim.v.shell_error == 0
+  end
+  run([=[
 local tmux_pane = require("luanphan.view_container.tmux.pane")
 local function open()
-  assert(agents.new("terminal", { view_mode = true }), "could not open an agent shell")
+  local page = require("luanphan.view_container.backend_panes").new_page()
+  assert(agents.new("terminal", { view_mode = true, page = page }), "could not open an agent shell")
   local buf = api.nvim_get_current_buf()
   assert(vim.wait(5000, function() local pane = tmux_pane.for_buffer(buf); return pane and pane.ready end, 20),
     "agent shell did not attach to tmux")
@@ -1352,19 +1365,35 @@ local function sizes()
   return found
 end
 local before = #sizes()
+assert(vim.fn.bufwinid(first) == -1, "the two shells are not in tabs of their own")
+local win = api.nvim_get_current_win()
 -- Each switch puts the other shell on screen. Its grid must not change on the way in.
 for _, buf in ipairs({ first, second, first }) do
-  assert(agents.focus("terminal", buf, { view_mode = true }), "could not switch agent tabs")
+  vim.fn.maparg("<Tab>", "n", false, true).callback()
   assert(vim.wait(3000, function() return api.nvim_get_current_buf() == buf end, 20), "agent tab did not switch")
+  assert(api.nvim_get_current_win() == win, "a tab switch opened another window")
   vim.wait(200)
 end
 local after = sizes()
 assert(#after == before, "switching agent tabs resized a terminal:\n" .. table.concat(after, "\n", before + 1))
-]=], "\n", { plain = true })))
-  local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
+-- The tabs' names and order are kept with the panes, for the next Neovim.
+local input = vim.ui.input
+vim.ui.input = function(_, callback) callback("logs") end
+vim.fn.maparg("<leader>nr", "n", false, true).callback()
+vim.ui.input = input
+vim.fn.maparg("<leader>n>", "n", false, true).callback()
+assert(tab_row():find("^ 1 terminal.*%[2 logs"), "the tab was not renamed and moved: " .. tab_row())
+vim.cmd("qa!")
+]=])
+  run([=[
+agents.toggle()
+assert(tab_row():find("^ 1 terminal.*%[2 logs"), "a restart lost the tabs: " .. tab_row())
+vim.fn.maparg("gt", "n", false, true).callback()
+assert(tab_row():find("^ %[1 terminal.* 2 logs"), "gt after a restart: " .. tab_row())
+]=])
   vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()
   vim.fn.delete(root, "rf")
-  assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+  assert_true(ok, table.concat(output, "\n"))
 end
 
 local function test_terminal_record_limits()
@@ -1462,7 +1491,7 @@ local function test_agent_icon_colors()
   for _, style in ipairs({ "vertical", "horizontal" }) do
     local root = H.short_temp("nvim-agent-icons")
     local script = root .. "/test.lua"
-    write(root .. "/settings.toml", { "[agent_float]", 'display_style = "tile"', 'window_bar_style = "' .. style .. '"' })
+    write(root .. "/settings.toml", { "[agent_float]", 'window_bar_style = "' .. style .. '"' })
     write(script, vim.list_extend({
       "local root = " .. string.format("%q", root),
       "local style = " .. string.format("%q", style),

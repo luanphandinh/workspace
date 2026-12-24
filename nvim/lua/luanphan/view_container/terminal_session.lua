@@ -104,6 +104,7 @@ function M.create(profile)
   end
 
   local function show_terminal(bufnr, opts)
+    container:select_tab(profile.cwd(bufnr) or container:context(), { id = bufnr, bufnr = bufnr })
     -- The layout that `show` runs resizes a reused window before the terminal enters it.
     local fit = not container.opts.relayout
     -- A new window is the whole panel's size until the layout runs; only a terminal that will be

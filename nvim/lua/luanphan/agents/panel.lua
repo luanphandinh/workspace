@@ -58,12 +58,12 @@ function P.create(opts)
     view = {
       layout = function()
         return view_container.layout(require("luanphan.global_settings").read().agent_float,
-          { border = "single", zindex = 45, min_height = 12 })
+          { border = "single", zindex = 45, min_height = 12, tabs = true })
       end,
       bar = function() return M.window_bar().bar end,
       highlights = "NormalFloat:Normal,EndOfBuffer:,WinBar:Normal,WinBarNC:Normal,"
         .. "TabLineSel:Title,TabLine:LineNr,TabLineFill:Normal",
-      editor = { key = function(cwd) return "agent:" .. cwd end },
+      editor = { key = function(cwd) return "agent:" .. cwd .. ":" .. (M.container:page(cwd) or "") end },
       picker_title = "Terminal Agents",
       picker_opts = { layout_strategy = "center", layout_config = { width = 0.3, height = 0.25 } },
       empty_message = "no terminal agents registered",

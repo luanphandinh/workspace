@@ -11,7 +11,6 @@ local function positive(value) return value > 0 end
 
 local display_style = one_of("tabs", "tile")
 local direction = one_of("vertical", "horizontal")
-local TILE_LAYOUT_COMMENT = '# Tile layout: "vertical" splits left and right first, "horizontal" top and bottom.'
 local TILE_SHIFT_COMMENT =
   "# <leader>> gives the tiles on the left this percentage of the width, <leader>< the ones on the right."
 local PRIORITIZE_COMMENT =
@@ -25,9 +24,7 @@ local SECTIONS = {
   { name = "diff-repo-ignore", { "repositories", {} } },
   {
     name = "agent_float",
-    { "display_style", "tabs", display_style, comment = '# Display style: "tabs" or "tile".' },
     { "window_bar_style", "vertical", direction },
-    { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
     { "tile_shift_percent", 70, more_than_half, comment = TILE_SHIFT_COMMENT },
     { "backend", "herdr", one_of("herdr", "tmux"),
       comment = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.' },
@@ -45,10 +42,8 @@ local SECTIONS = {
   },
   {
     name = "floating_terminal",
-    { "display_style", "tile", display_style },
     { "window_bar_style", "vertical", direction },
     { "backend", "tmux", one_of("tmux", "shell") },
-    { "tile_layout", "vertical", direction, comment = TILE_LAYOUT_COMMENT },
     { "tile_shift_percent", 70, more_than_half, comment = TILE_SHIFT_COMMENT },
     { "total_width_percent", 100, percent },
     { "sidebar_width_percent", 25, percent },
@@ -56,7 +51,7 @@ local SECTIONS = {
   },
   {
     name = "terminal_split",
-    { "display_style", "tabs", display_style },
+    { "display_style", "tabs", display_style, comment = '# Display style: "tabs" or "tile".' },
     { "window_bar_style", "horizontal", direction },
   },
 }

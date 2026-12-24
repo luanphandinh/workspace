@@ -12,6 +12,13 @@ function M.terminal_size(buf)
   return width, height
 end
 
+-- An id for a new tab, in the form the herdr app gives its own. Later ids sort after earlier ones.
+function M.new_page()
+  local seconds, micros = vim.uv.gettimeofday()
+  return ("tb%012x"):format(seconds * 1000000 + micros)
+    .. vim.fn.sha256(vim.uv.hrtime() .. vim.fn.getpid() .. math.random()):sub(1, 18)
+end
+
 -- The live panes in state.buffers, oldest buffer first; of one kind or folder when given.
 -- The backend clears state.pane_index when a pane comes, goes or moves to another folder.
 function M.list(state, kind, cwd)

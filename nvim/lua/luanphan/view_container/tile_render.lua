@@ -46,21 +46,20 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 	callback = update_tile_colors,
 })
 
--- Each new tile takes the second half of the last one. The splits alternate, starting with left
--- and right for the "vertical" layout, or with top and bottom for "horizontal".
 -- Containers that have shown tiles: the ones a drag can be for.
 local tiled = setmetatable({}, { __mode = "k" })
 
--- Each tile takes a share of the room the tiles before it left, the tiles after it get the rest:
+-- Each new tile takes the second half of the last one. The splits alternate, starting with left and
+-- right. Each tile takes a share of the room the tiles before it left, the tiles after it get the rest:
 -- half, or what a drag of the line between them set (`shares`, by tile). Also returns those
 -- lines: where each one's room starts along and across the split, its size, and the tile's part.
-local function tile_geometry(geometry, count, tile_layout, shares)
+local function tile_geometry(geometry, count, shares)
 	local inset = geometry.border == "none" and 0 or 2
 	local last = { row = geometry.row, col = geometry.col, width = geometry.width + inset, height = geometry.height + inset }
 	local tiles, dividers = { last }, {}
 	for index = 2, count do
 		local next_tile = vim.tbl_extend("force", {}, last)
-		local vertical = (index % 2 == 0) == (tile_layout ~= "horizontal")
+		local vertical = index % 2 == 0
 		local axis, offset = vertical and "width" or "height", vertical and "col" or "row"
 		local share = shares and shares[index - 1]
 		last[axis] = share and math.floor(next_tile[axis] * share + 0.5) or math.floor(next_tile[axis] / 2)
@@ -83,8 +82,8 @@ local function tile_geometry(geometry, count, tile_layout, shares)
 	return tiles, dividers
 end
 
-function M.can_tile(geometry, count, tile_layout)
-	return tile_geometry(geometry, count, tile_layout) ~= nil
+function M.can_tile(geometry, count)
+	return tile_geometry(geometry, count) ~= nil
 end
 
 local function set_tile_highlights(win, border, inactive)
@@ -159,13 +158,13 @@ local function untile(self, anchor, context)
 	clear_tiles(self)
 end
 
-local function tile(self, anchor, context, geometry, tabs, tile_layout)
+local function tile(self, anchor, context, geometry, tabs)
 	if #tabs == 0 then return end
-	-- Dragged sizes are kept for each context, in memory only.
-	local key = type(context) == "table" and context.id or context
-	local layout, dividers = tile_geometry(geometry, #tabs, tile_layout, self.tile_shares and self.tile_shares[key])
+	-- Dragged sizes are kept for each tab, in memory only.
+	local key = self:layout_key(context)
+	local layout, dividers = tile_geometry(geometry, #tabs, self.tile_shares and self.tile_shares[key])
 	-- Sizes that no longer fit (the screen got smaller) give way to the even split.
-	if not layout then layout, dividers = tile_geometry(geometry, #tabs, tile_layout) end
+	if not layout then layout, dividers = tile_geometry(geometry, #tabs) end
 	if not layout then return end
 	if self.tile_anchor ~= anchor then
 		clear_tiles(self)
@@ -234,7 +233,7 @@ local function tile(self, anchor, context, geometry, tabs, tile_layout)
 	if scratch then vim.api.nvim_buf_delete(scratch, { force = true }) end
 	self.tile_windows = windows
 	self.tile_order = vim.tbl_map(function(pane) return pane.win end, panes)
-	self.tile_dividers, self.tile_share_key, self.tile_frame = dividers, key, { geometry, #tabs, tile_layout }
+	self.tile_dividers, self.tile_share_key, self.tile_frame = dividers, key, { geometry, #tabs }
 	tiled[self] = true
 	close_unused_tiles(anchor, windows)
 	return panes
@@ -260,8 +259,8 @@ function M.shift_tiles(self, share)
 	self.tile_shares = self.tile_shares or {}
 	local shares = vim.tbl_extend("force", {}, self.tile_shares[self.tile_share_key] or {})
 	shares[line] = share
-	local geometry, count, tile_layout = unpack(self.tile_frame)
-	if not tile_geometry(geometry, count, tile_layout, shares) then return end
+	local geometry, count = unpack(self.tile_frame)
+	if not tile_geometry(geometry, count, shares) then return end
 	self.tile_shares[self.tile_share_key] = shares
 	self:relayout()
 end
@@ -299,11 +298,11 @@ local function drag_to(row, col)
 	local along = divider.axis == "width" and col or row
 	local first = math.max(least, math.min(divider.size - least, along - drag.grab - divider.from))
 	if first == (drag.first or divider.first) then return end
-	local geometry, count, tile_layout = unpack(self.tile_frame)
+	local geometry, count = unpack(self.tile_frame)
 	self.tile_shares = self.tile_shares or {}
 	local shares = vim.tbl_extend("force", {}, self.tile_shares[self.tile_share_key] or {})
 	shares[drag.index] = first / divider.size
-	if not tile_geometry(geometry, count, tile_layout, shares) then return end
+	if not tile_geometry(geometry, count, shares) then return end
 	drag.first, self.tile_shares[self.tile_share_key] = first, shares
 	if drag.pending then return end
 	drag.pending = true
@@ -335,10 +334,10 @@ vim.on_key(function(key)
 	if ok and taken then return "" end
 end, vim.api.nvim_create_namespace("LuanphanTileResize"))
 
-function M.display(self, anchor, context, geometry, style, visible_tabs, tile_layout)
+function M.display(self, anchor, context, geometry, style, visible_tabs)
 	self.display_style = style
 	local panes = (style == "tile" or visible_tabs)
-		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context), tile_layout)
+		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context))
 	if panes then return panes end
 	untile(self, anchor, context)
 	vim.api.nvim_win_set_config(anchor, geometry)

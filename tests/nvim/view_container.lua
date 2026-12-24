@@ -46,6 +46,19 @@ local function terminal_grid_size(bufnr)
   return tonumber(rows), tonumber(columns)
 end
 
+-- The panel's row of tabs, as on screen: the selected tab is in brackets.
+local function tab_row()
+  local bar = require("luanphan.agents.main").window_bar().bar
+  assert_true(bar.page_win and vim.api.nvim_win_is_valid(bar.page_win), "the panel has no row of tabs")
+  return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(bar.page_win), 0, 1, false)[1]
+end
+
+-- A session in a tab of its own, as <leader>nta and <leader>ntp make it.
+local function new_tab(kind, options)
+  local page = require("luanphan.view_container.backend_panes").new_page()
+  return assert(require("luanphan.agents.main").new(kind, vim.tbl_extend("force", { page = page }, options or {})))
+end
+
 local function assert_terminal_grid_matches(bufnr, win, label)
   wait_until(label .. " terminal grid", function()
     local rows, columns = terminal_grid_size(bufnr)
@@ -135,7 +148,7 @@ local function test_agent_view_container(repo)
     invoke_map("<S-Tab>")
     assert_true(vim.api.nvim_get_current_buf() == codex_buf, "backward cycling changed a single agent tab")
 
-    assert_true(agents.open("cursor"), "could not open the second terminal agent")
+    new_tab("cursor")
     wait_until("second agent tab", function()
       return visible_agent_window_count() == 1
         and agent_bufnr("cursor") ~= nil
@@ -147,9 +160,8 @@ local function test_agent_view_container(repo)
     assert_true(vim.api.nvim_get_current_win() == agent_win, "opening another agent replaced the container window")
     assert_true(vim.api.nvim_win_get_height(agent_win) == agent_height, "opening another agent resized the container")
     assert_terminal_grid_matches(cursor_buf, agent_win, "second agent")
-    winbar = rendered_winbar(agent_win)
-    assert_true(winbar:find("codex", 1, true) ~= nil, "agent tab bar omitted the first terminal")
-    assert_true(winbar:find("[cursor]", 1, true) ~= nil, "agent tab bar did not select the current terminal")
+    assert_true(vim.trim(rendered_winbar(agent_win)) == "[cursor]", "the pane does not carry its own title only")
+    assert_true(tab_row():find(" 1 codex .* %[2 cursor .*%]"), "the row of tabs is wrong: " .. tab_row())
 
     vim.cmd("stopinsert")
     local next_map = vim.fn.maparg("<Tab>", "n", false, true)
@@ -159,7 +171,10 @@ local function test_agent_view_container(repo)
     assert_nonrecursive_map("<S-Tab>", "n", cursor_buf)
     assert_nonrecursive_map("<leader>na", "n", cursor_buf)
     assert_nonrecursive_map("<leader>nA", "n", cursor_buf)
-    assert_nonrecursive_map("<leader>nt", "n", cursor_buf)
+    for _, key in ipairs({ "<leader>np", "<leader>nta", "<leader>ntp", "<leader>nr", "<leader>n<lt>", "<leader>n>", "gt", "gT" }) do
+      assert_nonrecursive_map(key, "n", cursor_buf)
+    end
+    assert_true(vim.fn.maparg("<leader>nt", "n") == "", "<leader>nt is a key of its own, not a group")
     assert_true(vim.fn.maparg("<leader>fn", "n") == "" and vim.fn.maparg("<leader>fN", "n") == "",
       "old shortcuts are still active in the agent panel")
     assert_true(type(next_map) == "table" and type(next_map.callback) == "function", "agent view mode is missing tab cycling")
@@ -230,6 +245,16 @@ local function test_agent_view_container(repo)
     local selected = action_state.get_selected_entry()
     assert_true(selected and selected.value.id == "codex", "new-tab picker did not prioritize Codex")
     require("telescope.actions").select_default(prompt_buf)
+    -- The picked agent joins the current tab, as a tile.
+    wait_until("the picked agent's tile", function()
+      return visible_agent_window_count() == 2 and vim.fn.bufwinid(cursor_buf) ~= -1
+        and #registered_agent_bufnrs("codex", repo) == 2
+    end, 3000)
+    assert_true(vim.api.nvim_get_current_buf() ~= cursor_buf and tab_row():find("[2 cursor", 1, true) and not tab_row():find("3", 1, true),
+      "the picked agent did not open in the current tab: " .. tab_row())
+    terminal_io.stop(vim.api.nvim_get_current_buf())
+    wait_until("the picked agent's tile closed", function() return #registered_agent_bufnrs("codex", repo) == 1 end, 3000)
+    new_tab("codex")
     wait_until("second codex tab", function()
       return visible_agent_window_count() == 1
         and #registered_agent_bufnrs("codex", repo) == 2
@@ -254,7 +279,7 @@ local function test_agent_view_container(repo)
     end, 3000)
 
     vim.cmd("stopinsert")
-    for _, expected_buf in ipairs({ codex_buf, cursor_buf, second_codex_buf }) do
+    for _, expected_buf in ipairs({ cursor_buf, codex_buf, second_codex_buf }) do
       invoke_map("<S-Tab>")
       wait_until("backward agent tab cycle", function()
         return visible_agent_window_count() == 1
@@ -277,7 +302,7 @@ local function test_agent_view_container(repo)
       return vim.api.nvim_get_current_buf() == second_codex_buf
     end, 3000)
 
-    assert_true(agents.new("cursor"), "could not create a second Cursor terminal")
+    new_tab("cursor")
     wait_until("second cursor tab", function()
       return #registered_agent_bufnrs("cursor", repo) == 2
         and vim.api.nvim_get_current_buf() == agent_bufnr("cursor")
@@ -286,16 +311,22 @@ local function test_agent_view_container(repo)
     assert_true(second_cursor_buf ~= cursor_buf, "new Cursor tab reused the existing terminal")
     cursor_buf = second_cursor_buf
 
-    assert_true(agents.new("claude"), "could not create the first Claude terminal")
+    new_tab("claude")
     assert_true(agents.new("claude"), "could not create the second Claude terminal")
     wait_until("duplicate agent tabs", function()
       return #registered_agent_bufnrs("claude", repo) == 2
         and vim.api.nvim_get_current_buf() == agent_bufnr("claude")
     end, 3000)
 
-    winbar = rendered_winbar()
-    for _, label in ipairs({ "codex 1", "codex 2", "cursor 1", "cursor 2", "claude 1", "claude 2" }) do
-      assert_true(winbar:find(label, 1, true) ~= nil, "agent tab bar omitted " .. label)
+    -- A tab without a name is called after its first pane.
+    for _, label in ipairs({ "1 codex 1", "2 cursor 1", "3 codex 2", "4 cursor 2", "[5 claude 1" }) do
+      assert_true(tab_row():find(label, 1, true) ~= nil, "the row of tabs omitted " .. label .. ": " .. tab_row())
+    end
+    assert_true(vim.trim(rendered_winbar()) == "[claude 2]" and visible_agent_window_count() == 2,
+      "the second Claude session is not a tile beside the first")
+    for _, jump in ipairs({ { "1", codex_buf }, { "3", second_codex_buf }, { "5", agent_bufnr("claude") } }) do
+      vim.cmd.normal({ jump[1] .. "gt" }) -- fed keys would come after any an earlier test left waiting
+      assert_true(vim.api.nvim_get_current_buf() == jump[2], jump[1] .. "gt went to the wrong tab: " .. tab_row())
     end
     local active_instances = agents.instances()
     local repo_instances = 0
@@ -306,15 +337,15 @@ local function test_agent_view_container(repo)
     end
     assert_true(repo_instances == 6, "agent session discovery did not retain every terminal instance")
 
-    local hidden = assert(agents.new("claude", { view_mode = true }))
+    local hidden = new_tab("claude", { view_mode = true })
     assert_true(agents.open("cursor"), "could not reactivate the selected terminal agent")
     wait_until("active agent before send", function()
       return vim.api.nvim_get_current_buf() == cursor_buf
     end, 3000)
-    assert_true(rendered_winbar():find("claude 3", 1, true), "third terminal tab did not appear")
+    assert_true(tab_row():find("claude 3", 1, true), "third terminal tab did not appear")
     terminal_io.stop(hidden)
     wait_until("hidden agent exit updates tabs", function()
-      return not vim.api.nvim_buf_is_valid(hidden) and not rendered_winbar():find("claude 3", 1, true)
+      return not vim.api.nvim_buf_is_valid(hidden) and not tab_row():find("claude 3", 1, true)
     end, 3000)
     assert_true(vim.api.nvim_get_current_buf() == cursor_buf, "hidden agent exit changed focus")
 
@@ -357,7 +388,7 @@ local function test_agent_view_container(repo)
     wait_until("background agent title", function()
       return vim.b[codex_buf].term_title == "Background agent thread"
     end, 3000)
-    assert_true(rendered_winbar(reopened_win):find("Background agent thread", 1, true), "hidden agent title was not updated")
+    assert_true(tab_row():find("1 Background agent thread", 1, true), "hidden agent title was not updated: " .. tab_row())
     for _, title in ipairs({ "Agent thread title", "Renamed agent thread" }) do
       terminal_io.send(cursor_buf, "\27]2;" .. title .. "\7")
       wait_until("agent terminal title", function()
@@ -370,7 +401,7 @@ local function test_agent_view_container(repo)
     vim.cmd("quit")
     wait_until("agent close focuses left tab", function()
       return visible_agent_window_count() == 1
-        and vim.api.nvim_get_current_buf() == first_cursor_buf
+        and vim.api.nvim_get_current_buf() == second_codex_buf
     end, 3000)
     assert_true(not vim.api.nvim_buf_is_valid(cursor_buf), "agent terminal :q did not close its TUI")
 
@@ -381,54 +412,57 @@ local function test_agent_view_container(repo)
     vim.cmd("quit")
     wait_until("first agent close focuses right tab", function()
       return visible_agent_window_count() == 1
-        and vim.api.nvim_get_current_buf() == second_codex_buf
+        and vim.api.nvim_get_current_buf() == first_cursor_buf
     end, 3000)
+    assert_true(agents.open("codex", second_codex_buf, { view_mode = true }), "could not focus the tab after it")
     assert_true(not vim.api.nvim_buf_is_valid(codex_buf), "closing the first agent tab kept its TUI")
 
     terminal_io.stop(second_codex_buf)
-    wait_until("agent process exit focuses right tab", function()
+    wait_until("agent process exit focuses left tab", function()
       return visible_agent_window_count() == 1
         and vim.api.nvim_get_current_buf() == first_cursor_buf
     end, 3000)
     assert_true(not vim.api.nvim_buf_is_valid(second_codex_buf), "exited agent process kept its terminal buffer")
 
     do
-      local win = vim.api.nvim_get_current_win()
-      local last_claude = registered_agent_bufnrs("claude", repo)[2]
-      local function assert_tab_order(first, second, third)
-        local bar = rendered_winbar(win)
-        local a, b, c = bar:find(first, 1, true), bar:find(second, 1, true), bar:find(third, 1, true)
-        assert_true(a and b and c and a < b and b < c, "unexpected agent tab order: " .. bar)
+      local bar = agents.window_bar().bar
+      local claudes = registered_agent_bufnrs("claude", repo)
+      local function assert_tabs(pattern, what)
+        wait_until(what .. ": " .. tab_row(), function() return tab_row():find(pattern) ~= nil end, 3000)
       end
+      assert_tabs("%[1 cursor.*%] +2 claude 1", "the tabs that are left")
+      invoke_map("<leader>n>")
+      assert_tabs("1 claude 1.* %[2 cursor.*%]", "moving the tab right")
+      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "moving a tab changed the focus")
+      -- The sidebar lists the panes in the order of their tabs.
+      assert_true(bar.rows_by_buffer[claudes[1]] < bar.rows_by_buffer[first_cursor_buf], "the sidebar ignored the tab order")
 
-      invoke_map("<C-h>")
-      local menu = vim.api.nvim_get_current_win()
-      local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-      local cursor_row
-      for row, line in ipairs(lines) do
-        if line:match(" cursor$") then cursor_row = row end
-      end
-      assert_true(cursor_row, "sidebar omitted the Cursor session")
-      vim.api.nvim_win_set_cursor(menu, { cursor_row, 0 })
-      invoke_map("<C-S-j>")
-      assert_tab_order("claude 1", "[cursor]", "claude 2")
-      assert_true(vim.api.nvim_get_current_win() == menu, "reordering tabs moved focus out of the sidebar")
-
-      invoke_map("<C-l>")
       invoke_map("<Tab>")
-      assert_true(vim.api.nvim_get_current_buf() == last_claude, "Tab ignored the sidebar order")
-      assert_tab_order("claude 1", "cursor", "[claude 2]")
+      assert_true(vim.api.nvim_get_current_buf() == claudes[2] and visible_agent_window_count() == 2,
+        "Tab did not wrap to the first tab, at its last used pane")
+      invoke_map("<Tab>")
+      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "Tab went to a tile, not to the next tab")
       invoke_map("<S-Tab>")
-      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "Shift-Tab ignored the sidebar order")
-
+      assert_true(vim.api.nvim_get_current_buf() == claudes[2], "Shift-Tab did not go to the previous tab")
       invoke_map("<C-h>")
-      invoke_map("<C-S-k>")
-      assert_tab_order("[cursor]", "claude 1", "claude 2")
-      invoke_map("<C-S-k>")
-      assert_tab_order("claude 1", "claude 2", "[cursor]")
-      invoke_map("<C-S-j>")
-      assert_tab_order("[cursor]", "claude 1", "claude 2")
-      invoke_map("<C-l>")
+      assert_true(vim.api.nvim_get_current_buf() == claudes[1], "Ctrl+h did not go to the tile on the left")
+      invoke_map("gt")
+      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "gt did not go to the next tab")
+      invoke_map("gT")
+      assert_true(vim.api.nvim_get_current_buf() == claudes[1], "gT did not come back to the pane it left")
+
+      local input = vim.ui.input
+      vim.ui.input = function(options, callback)
+        assert_true(options.default == "claude 1", "the prompt starts with " .. options.default)
+        callback("reviews")
+      end
+      invoke_map("<leader>nr")
+      vim.ui.input = input
+      assert_tabs("%[1 reviews.*%] +2 cursor", "renaming the tab")
+      invoke_map("gt")
+      agents.hide()
+      agents.toggle()
+      assert_tabs("1 reviews.* %[2 cursor.*%]", "the tabs after the panel was hidden")
     end
 
     agents.hide()
@@ -449,7 +483,11 @@ local function test_agent_view_container(repo)
     local sidebar = vim.api.nvim_get_current_win()
     local sidebar_buf = vim.api.nvim_get_current_buf()
     assert_true(sidebar ~= main and vim.bo[sidebar_buf].filetype == "agent-window-bar", "Ctrl+h did not focus the sidebar")
-    local main_config = vim.api.nvim_win_get_config(main)
+    -- A tile's border shows the focus: a place is compared without it.
+    local function place(win)
+      return vim.tbl_extend("force", vim.api.nvim_win_get_config(win), { border = "" })
+    end
+    local main_config = place(main)
     local sidebar_config = vim.api.nvim_win_get_config(sidebar)
     local sidebar_lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
     local ns = vim.api.nvim_create_namespace("LuanphanWindowBar")
@@ -549,15 +587,31 @@ local function test_agent_view_container(repo)
 
     local repo_row = assert(group_row(original_rows, vim.fn.fnamemodify(repo, ":t")))
     assert_true(repo_row > 0, "sidebar fixture missing repository workspace")
-    focus_sidebar_row(repo_row + 1)
+    -- Its panes are listed under their tabs. Moving a pane stays in its tab, moving a tab takes its panes.
+    local tree = { "", " ─ 1 reviews", " -2   claude 1", "      claude 2", " ─ 2 cursor", " -1   cursor" }
+    tree[1] = original_rows[repo_row]
+    local function repo_rows() return vim.list_slice(read_sidebar(), repo_row, repo_row + 5) end
+    local function assert_tree(message)
+      assert_true(vim.deep_equal(repo_rows(), tree), message .. ":\n" .. table.concat(repo_rows(), "\n"))
+    end
+    assert_tree("the sidebar does not list the panes under their tabs")
+    local bar = require("luanphan.agents.main").window_bar().bar
+    focus_sidebar_row(repo_row + 2)
     invoke_map("<C-S-j>")
-    require("luanphan.agents.main").window_bar().bar:refresh(true)
-    local swapped = vim.deepcopy(original_rows)
-    swapped[repo_row + 1], swapped[repo_row + 2] = swapped[repo_row + 2], swapped[repo_row + 1]
-    assert_true(vim.deep_equal(read_sidebar(), swapped), "session order did not survive sidebar refresh")
-    assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 2, "cursor did not follow the moved session")
+    bar:refresh(true)
+    tree[3], tree[4] = tree[4], tree[3]
+    assert_tree("session order did not survive sidebar refresh")
+    assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 3, "cursor did not follow the moved session")
     invoke_map("<C-S-k>")
     assert_true(vim.deep_equal(read_sidebar(), original_rows), "moving the session back did not restore its order")
+    focus_sidebar_row(repo_row + 1)
+    invoke_map("<C-S-j>")
+    bar:refresh(true)
+    tree = { tree[1], " ─ 1 cursor", " -1   cursor", " ─ 2 reviews", " -2   claude 1", "      claude 2" }
+    assert_tree("moving a tab did not take its panes along")
+    assert_true(vim.api.nvim_win_get_cursor(sidebar)[1] == repo_row + 3, "cursor did not follow the moved tab")
+    invoke_map("<C-S-k>")
+    assert_true(vim.deep_equal(read_sidebar(), original_rows), "moving the tab back did not restore its order")
 
     local second_workspace = math.max(example_row, repo_row)
     local swapped_groups = vim.list_extend(vim.list_slice(original_rows, second_workspace),
@@ -577,7 +631,7 @@ local function test_agent_view_container(repo)
     assert_true(vim.api.nvim_get_current_win() == main, "Ctrl+l did not return to the terminal")
     invoke_map("<leader>b")
     assert_true(vim.api.nvim_win_get_config(sidebar).hide, "<leader>b did not hide the sidebar")
-    assert_true(vim.deep_equal(vim.api.nvim_win_get_config(main), main_config), "hiding the sidebar changed the agent float")
+    assert_true(vim.deep_equal(place(main), main_config), "hiding the sidebar changed the agent float")
     invoke_map("<leader>b")
     assert_true(not vim.api.nvim_win_get_config(sidebar).hide, "<leader>b did not show the sidebar")
     assert_true(vim.api.nvim_get_current_win() == main, "toggling the sidebar took focus from the terminal")
@@ -618,14 +672,14 @@ local function test_agent_view_container(repo)
     assert_true(vim.deep_equal(full_sidebar.border, sidebar_config.border), "fullscreen changed the sidebar border")
     assert_true(full_sidebar.col == 0 and full_sidebar.col + full_sidebar.width + 2 == full_main.col
       and full_main.col + full_main.width + 2 == vim.o.columns, "fullscreen panes did not fill the editor width")
-    assert_true(full_sidebar.row == full_main.row and full_sidebar.height == full_main.height,
-      "fullscreen terminal did not fill the sidebar's outer height")
+    assert_true(full_sidebar.row == full_main.row - 1 and full_sidebar.height == full_main.height + 1,
+      "fullscreen terminal and its row of tabs did not fill the sidebar's outer height")
     assert_terminal_grid_matches(other_buf, main, "fullscreen agent")
 
     invoke_map("<leader>sg")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, defaults)
     invoke_map("q")
-    assert_true(vim.deep_equal(vim.api.nvim_win_get_config(main), main_config), "saving defaults did not restore the terminal size")
+    assert_true(vim.deep_equal(place(main), main_config), "saving defaults did not restore the terminal size")
 
     local title = "Workspace switch thread"
     terminal_io.send(first_cursor_buf, "\27]2;" .. title .. "\7")
@@ -647,10 +701,10 @@ local function test_agent_view_container(repo)
     assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "sidebar opened the wrong thread")
     assert_true(vim.api.nvim_win_get_buf(sidebar) == sidebar_buf, "workspace switch replaced the sidebar")
     assert_true(terminal_io.running(other_buf), "workspace switch stopped the previous terminal")
-    assert_true(rendered_winbar(main):find(title, 1, true), "workspace switch lost the top tabs")
+    assert_true(tab_row():find("[2 " .. title, 1, true), "workspace switch lost the row of tabs: " .. tab_row())
     local function has_jump_number(number, label)
       local lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
-      return vim.tbl_contains(lines, string.format(" %2d %s", number, label))
+      return vim.iter(lines):any(function(line) return line:gsub("^( [ %d-]%d )  ", "%1") == string.format(" %2d %s", number, label) end)
     end
     assert_true(has_jump_number(0, title) and has_jump_number(-1, "codex"),
       "sidebar did not number the current and older sessions")
@@ -662,7 +716,9 @@ local function test_agent_view_container(repo)
     terminal_io.send(first_cursor_buf, "\27]2;" .. renamed .. "\7")
     wait_until("renamed sidebar thread keeps its jump number and fits", function()
       local line = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 1, thread_row, false)[1]
-      return vim.startswith(line, "  1 Renamed thread 界") and vim.endswith(line, "…")
+      local heading = vim.api.nvim_buf_get_lines(sidebar_buf, thread_row - 2, thread_row - 1, false)[1]
+      return vim.startswith(line, "  1   Renamed thread 界") and vim.endswith(line, "…")
+        and vim.startswith(heading, " ─ 2 Renamed thread 界")
         and vim.fn.strdisplaywidth(line) < vim.api.nvim_win_get_width(sidebar)
     end, 3000)
     invoke_map("<C-i>")
@@ -704,7 +760,8 @@ local function test_agent_view_container(repo)
     close_agent_terminals()
     vim.o.lines = 48
     write(settings_path, {
-      "[agent_float]", 'display_style = "tile"', "total_width_percent = 100",
+      -- Two settings of older versions: a tab always shows its panes as tiles, side by side first.
+      "[agent_float]", 'display_style = "tabs"', 'tile_layout = "horizontal"', "total_width_percent = 100",
       "sidebar_width_percent = 20", "terminal_width_percent = 80",
     })
     local tile_buffers = { agents.new("codex", { view_mode = true }) }
@@ -722,8 +779,9 @@ local function test_agent_view_container(repo)
       tile_buffers[#tile_buffers + 1] = agents.new(provider, { view_mode = true })
     end
     local bottom = vim.o.lines - vim.o.cmdheight
-    local cut = math.floor(bottom / 2)
-    local bounds = { { 32, 0, 64, bottom }, { 96, 0, 64, cut }, { 96, cut, 32, bottom - cut }, { 128, cut, 32, bottom - cut } }
+    -- The row of tabs is above the tiles.
+    local cut = 1 + math.floor((bottom - 1) / 2)
+    local bounds = { { 32, 1, 64, bottom - 1 }, { 96, 1, 64, cut - 1 }, { 96, cut, 32, bottom - cut }, { 128, cut, 32, bottom - cut } }
     for index, label in ipairs({ "codex 1", "cursor", "codex 2", "claude" }) do
       local cfg = tile_config(index)
       assert_true(cfg.border and cfg.border ~= "none", "multiple tiles need borders")
@@ -742,11 +800,9 @@ local function test_agent_view_container(repo)
     assert_true(tile_config(3).col == 128 and tile_config(3).row == cut and tile_config(3).height + 2 == lower_cut
       and tile_config(4).col == 128 and tile_config(4).row == cut + lower_cut,
       "the later tiles did not shift and split")
-    invoke_map("<S-Tab>")
-    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], "new tile did not follow the focused tile")
-    for _, buf in ipairs({ inserted, tile_buffers[3], tile_buffers[4], tile_buffers[1] }) do
-      invoke_map("<Tab>")
-      assert_true(vim.api.nvim_get_current_buf() == buf, "Tab did not follow the inserted tile order")
+    for _, key in ipairs({ "<Tab>", "<S-Tab>", "gt", "gT" }) do
+      invoke_map(key)
+      assert_true(vim.api.nvim_get_current_buf() == inserted, key .. " went to another tile of the only tab")
     end
     terminal_io.stop(inserted)
     wait_until("inserted tile closed", function()
@@ -847,13 +903,6 @@ local function test_agent_view_container(repo)
       assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[4]) and visible_agent_window_count() == 4,
         key .. " moved past the last tile edge")
     end
-    for _, index in ipairs({ 1, 2, 3, 4 }) do
-      invoke_map("<Tab>")
-      assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[index]), "Tab ignored tile order")
-      assert_focused_tile(index)
-    end
-    invoke_map("<S-Tab>")
-    assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[3]), "Shift-Tab ignored tile order")
     invoke_map("<leader>e")
     local tile_sidebar = vim.api.nvim_get_current_win()
     assert_focused_tile(nil)
@@ -870,12 +919,12 @@ local function test_agent_view_container(repo)
     end
     invoke_map("<leader>e")
     invoke_map("<C-S-k>")
-    assert_true(tile_config(3).row == 0 and tile_config(2).row == cut, "sidebar reorder did not move the tiles")
+    assert_true(tile_config(3).row == 1 and tile_config(2).row == cut, "sidebar reorder did not move the tiles")
     assert_true(vim.api.nvim_get_current_win() == tile_sidebar, "tile reorder took focus from the sidebar")
     invoke_map("<C-l>")
     assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[3]), "sidebar did not return to its focused tile")
-    invoke_map("<Tab>")
-    assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "Tab reverted the tile order")
+    invoke_map("<C-j>")
+    assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "moving between tiles reverted their order")
 
     terminal_io.stop(tile_buffers[4])
     wait_until("exited tile leaves a three-pane layout", function()
@@ -883,49 +932,6 @@ local function test_agent_view_container(repo)
         and tile_config(2).width == 62
     end, 3000)
     assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "background tile exit changed focus")
-
-    local function set_setting(name, value)
-      invoke_map("<leader>sg")
-      local settings_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-        return (line:gsub("^" .. name .. ' = "[^"]+"$', name .. ' = "' .. value .. '"'))
-      end, settings_lines))
-      invoke_map("q")
-    end
-    set_setting("display_style", "tabs")
-    assert_true(visible_agent_window_count() == 1, "changing display style did not collapse the tiles")
-    assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], "changing display style lost the active session")
-    set_setting("display_style", "tile")
-    assert_true(visible_agent_window_count() == 3, "saving tile style did not reopen the panes")
-
-    -- Order is now 1, 3, 2. Horizontal: top, then bottom left and bottom right.
-    set_setting("tile_layout", "horizontal")
-    local order = { 1, 3, 2 }
-    local horizontal = { { 32, 0, 128, cut }, { 32, cut, 64, bottom - cut }, { 96, cut, 64, bottom - cut } }
-    local function assert_horizontal(label)
-      for slot, index in ipairs(order) do
-        local cfg = tile_config(index)
-        assert_true(vim.deep_equal({ cfg.col, cfg.row, cfg.width + 2, cfg.height + 2 }, horizontal[slot]),
-          label .. " put the wrong tile in horizontal slot " .. slot .. ": "
-            .. vim.inspect({ cfg.col, cfg.row, cfg.width + 2, cfg.height + 2 }))
-      end
-    end
-    assert_horizontal("horizontal tile layout")
-    assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[2]), "tile layout change lost focus")
-    for _, move in ipairs({ { "<C-S-h>", { 1, 2, 3 } }, { "<C-S-k>", { 2, 1, 3 } }, { "<C-S-j>", { 1, 2, 3 } },
-      { "<C-S-l>", { 1, 3, 2 } } }) do
-      invoke_map(move[1])
-      order = move[2]
-      assert_true(vim.api.nvim_get_current_buf() == tile_buffers[2], move[1] .. " changed the focused session")
-      assert_horizontal(move[1])
-    end
-    for _, move in ipairs({ { "k", 1 }, { "j", 3 }, { "l", 2 }, { "h", 3 } }) do
-      invoke_map("<C-" .. move[1] .. ">")
-      assert_true(vim.api.nvim_get_current_win() == tile_window(tile_buffers[move[2]]),
-        "<C-" .. move[1] .. "> missed its neighboring horizontal tile")
-    end
-    set_setting("tile_layout", "vertical")
-    assert_true(tile_config(1).width + 2 == 64 and tile_config(1).height + 2 == bottom, "vertical tile layout did not return")
 
     agents.toggle()
     assert_true(visible_agent_window_count() == 0 and not vim.api.nvim_win_is_valid(tile_sidebar),
@@ -1029,7 +1035,6 @@ local function test_tiled_agent_workspace_picker(repo, worktree)
     'if [ "$2" != "-c" ]; then printf "\\033]0;%.29s... | Example background thread\\007" "$2"; fi',
     "exec cat",
   })
-  write(fixture .. "/settings.toml", { "[agent_float]", 'display_style = "tile"' })
   local script = fixture .. "/picker.lua"
   local script_lines = {
     "vim.env.PATH = " .. string.format("%q", fixture .. "/bin:") .. " .. vim.env.PATH",
@@ -1080,7 +1085,7 @@ local function choose_workspace(buf)
   actions.select_default(prompt)
   assert(vim.wait(3000, function() return vim.api.nvim_get_current_buf() == buf end, 20),
     'agent window picker did not return to the last session of the previous workspace')
-  assert(#view.group_windows(anchor) == 3 and vim.w[anchor].luanphan_window_bar == sidebar,
+  assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
     'agent window picker did not keep the tiles and sidebar together')
 end
 
@@ -1110,7 +1115,7 @@ assert(height_during_read == peer_height, 'the first file read ran while the pan
 local editor = require('luanphan.view_container.editor').window(anchor)
 assert(editor == vim.api.nvim_get_current_win() and vim.api.nvim_get_current_buf() == reference_buf,
   'the first reference did not open in the tiled agent panel')
-assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 5 and vim.w[anchor].luanphan_window_bar == sidebar,
   'opening the first reference closed part of the panel')
 choose_workspace(away_peer)
 local editor_row
@@ -1128,7 +1133,7 @@ assert(vim.wait(1000, function()
     and vim.api.nvim_win_get_cursor(0)[1] == 2
 end, 20), 'selecting the editor row did not return to its workspace and tile')
 vim.cmd.quit()
-assert(vim.wait(1000, function() return #view.group_windows(anchor) == 3 end, 20),
+assert(vim.wait(1000, function() return #view.group_windows(anchor) == 4 end, 20),
   'closing the reference did not restore the panel')
 assert(agents.focus('codex', home, { view_mode = true }))
 
@@ -1153,7 +1158,7 @@ worktree_api.activate_agent = function(...)
   return activate(...)
 end
 vim.api.nvim_feedkeys(vim.keycode('<D-2>'), 'xt', false)
-assert(vim.api.nvim_get_current_buf() == away_peer and #view.group_windows(anchor) == 3,
+assert(vim.api.nvim_get_current_buf() == away_peer and #view.group_windows(anchor) == 4,
   'Cmd+2 did not switch to the second workspace in place')
 vim.api.nvim_set_current_win(sidebar)
 vim.api.nvim_feedkeys(vim.keycode('<D-1>'), 'xt', false)
@@ -1179,12 +1184,12 @@ assert(window_bar.select_session({ kind = 'codex', bufnr = away, path = destinat
   'sidebar could not switch to the single-tile workspace')
 assert(vim.api.nvim_get_current_win() == anchor and vim.api.nvim_win_get_buf(anchor) == away,
   'single tile did not reuse the panel anchor')
-assert(#view.group_windows(anchor) == 2 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 3 and vim.w[anchor].luanphan_window_bar == sidebar,
   'single-tile workspace left a tile from the previous workspace on screen')
 local single_width = vim.api.nvim_win_get_width(anchor)
 assert(window_bar.select_session({ kind = 'codex', bufnr = home, path = home_path }, { view_mode = true }),
   'sidebar could not return to the multi-tile workspace')
-assert(#view.group_windows(anchor) == 3 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
   'returning to the multi-tile workspace did not restore its panes in place')
 local first = vim.api.nvim_win_get_config(vim.fn.bufwinid(home))
 local second = vim.api.nvim_win_get_config(vim.fn.bufwinid(home_peer))
@@ -1242,7 +1247,7 @@ local restored_anchor = view.group_anchor(vim.api.nvim_get_current_win())
 assert(require('luanphan.view_container.editor').window(restored_anchor) == vim.api.nvim_get_current_win()
   and vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(interrupted),
   'an interrupted reference did not open in an editor tile')
-assert(#view.group_windows(reopened_anchor) == 0 and #view.group_windows(restored_anchor) == 4
+assert(#view.group_windows(reopened_anchor) == 0 and #view.group_windows(restored_anchor) == 5
   and view.group_anchor(vim.fn.bufwinid(home)) == restored_anchor and terminal.running(home),
   'an interrupted reference did not restore the original agent panel together')
 assert(vim.api.nvim_win_get_buf(require('luanphan.editor_window').find(restored_anchor)) == main_buf,
@@ -1295,8 +1300,19 @@ vim.env.ENV = nil
 vim.o.columns, vim.o.lines = 160, 48
 require('lazy').load({ plugins = { 'luanphan-floating-terminal' } })
 local function key(lhs) vim.fn.maparg(lhs, 'n', false, true).callback() end
+-- The panes and the sidebar; the row of tabs is checked on its own.
 local function floats()
-  return vim.tbl_filter(function(win) return api.nvim_win_get_config(win).relative ~= '' end, api.nvim_list_wins())
+  return vim.tbl_filter(function(win)
+    return api.nvim_win_get_config(win).relative ~= '' and vim.bo[api.nvim_win_get_buf(win)].filetype ~= 'tab-row'
+  end, api.nvim_list_wins())
+end
+local function tab_row()
+  for _, win in ipairs(api.nvim_list_wins()) do
+    if vim.bo[api.nvim_win_get_buf(win)].filetype == 'tab-row' then
+      return api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, 1, false)[1], api.nvim_win_get_config(win)
+    end
+  end
+  return ''
 end
 local function window_bar()
   for _, win in ipairs(floats()) do
@@ -1312,20 +1328,24 @@ key('<leader>t')
 local left = api.nvim_get_current_buf()
 assert(vim.b[left].luanphan_floating_terminal and #floats() == 2, 'floating shell did not open')
 local labels, bar = window_bar()
-assert(labels:find('Window 1', 1, true), 'initial window is missing')
+assert(labels:find('Terminals', 1, true) and not labels:find('Window 1', 1, true), 'the sidebar lists the tabs')
+local row, row_frame = tab_row()
+assert(vim.startswith(row, ' [1 Window 1'), 'the initial tab is missing: ' .. row)
 local sidebar = api.nvim_win_get_config(bar)
 local full = config(left)
 assert(sidebar.col == 16 and sidebar.width + 2 == 25 and full.col == 48 and full.width + 2 == 96
-  and full.height + 2 == vim.o.lines - vim.o.cmdheight,
+  and full.height + 3 == vim.o.lines - vim.o.cmdheight,
   'floating shell did not center the configured widths and gap')
+assert(row_frame.row == 0 and row_frame.height == 1 and row_frame.col == full.col and row_frame.width == full.width + 2
+  and full.row == 1, 'the row of tabs is not on top of the pane')
 local layout = require('luanphan.global_settings').read().floating_terminal
 assert(layout.backend == 'shell' and layout.total_width_percent == 80 and layout.sidebar_width_percent == 20
   and layout.terminal_width_percent == 75, 'adding missing width settings changed existing settings')
 assert(vim.deep_equal(full.border[1], { '┏', 'DiagnosticOk' }), 'single shell tile lacks the view mode border')
-key('<leader>nt')
+key('<leader>np')
 local upper = api.nvim_get_current_buf()
-assert(upper ~= left and #floats() == 3 and not window_bar():find('Window 2', 1, true),
-  'new terminal tab did not stay in the current window')
+assert(upper ~= left and #floats() == 3 and not tab_row():find('Window 2', 1, true),
+  'new terminal pane did not stay in the current tab')
 -- Swapping two tiles side by side moves them, and changes no tile's size or border.
 do
   local set_config = vim.api.nvim_win_set_config
@@ -1407,7 +1427,7 @@ assert(api.nvim_get_current_win() == moved_win and config(left).col == full.col 
 -- its width, <leader>< the right side, whichever side is focused; the splits around it stay.
 -- <leader>= makes them even again.
 do
-  key('<leader>nt')
+  key('<leader>np')
   local corner = api.nvim_get_current_buf()
   assert(#floats() == 5 and config(corner).row == config(lower).row, 'the fourth pane is not beside the third')
   local bufs = { left, upper, lower, corner }
@@ -1458,18 +1478,44 @@ do
     'closing the fourth pane did not return to the third')
 end
 
-key('<leader>nw')
+key('<leader>ntp')
 local other_window = api.nvim_get_current_buf()
-assert(#floats() == 2 and window_bar():find('Window 2', 1, true), 'new window did not show its own shell')
-key('<S-Tab>')
-assert(api.nvim_get_current_buf() == other_window, 'Shift-Tab left a one-pane window')
+assert(#floats() == 2 and tab_row():find('[2 Window 2', 1, true), 'new tab did not show its own shell')
 key('<C-o>')
-assert(#floats() == 4 and api.nvim_get_current_buf() == lower and window_bar():find('Window 1', 1, true),
-  'window switch did not restore its panes and focus')
-key('<Tab>')
-assert(#floats() == 4 and api.nvim_get_current_buf() == left, 'Tab did not wrap within the current window')
-key('<S-Tab>')
-assert(api.nvim_get_current_buf() == lower, 'Shift-Tab missed the previous pane')
+assert(#floats() == 4 and api.nvim_get_current_buf() == lower and tab_row():find('[1 Window 1', 1, true),
+  'tab switch did not restore its panes and focus')
+for _, lhs in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT' }) do
+  key(lhs)
+  assert(#floats() == 2 and api.nvim_get_current_buf() == other_window, lhs .. ' did not go to the other tab')
+  key('gt')
+  assert(#floats() == 4 and api.nvim_get_current_buf() == lower, 'gt did not come back to the pane it left')
+end
+key('<leader>n>')
+assert(tab_row():find('1 Window 2.*%[2 Window 1') and api.nvim_get_current_buf() == lower, 'the tab did not move right: ' .. tab_row())
+key('<leader>n<lt>')
+assert(tab_row():find('%[1 Window 1.*2 Window 2'), 'the tab did not move back: ' .. tab_row())
+do
+  local input = vim.ui.input
+  vim.ui.input = function(opts, callback) callback(opts.default .. ' logs') end
+  key('<leader>nr')
+  assert(tab_row():find('[1 Window 1 logs', 1, true), 'the tab did not get its new name: ' .. tab_row())
+  vim.ui.input = function(_, callback) callback('Window 1') end
+  key('<leader>nr')
+  vim.ui.input = input
+end
+-- A click on the row of tabs selects the tab under the mouse, and leaves the focus in the panes.
+do
+  local _, frame = tab_row()
+  local col = frame.col + assert(tab_row():find('Window 2', 1, true))
+  vim.cmd.redraw() -- Neovim finds the window under the mouse on the drawn screen.
+  vim.defer_fn(function() api.nvim_input_mouse('left', 'press', '', 0, frame.row, col) end, 20)
+  vim.defer_fn(function() api.nvim_input_mouse('left', 'release', '', 0, frame.row, col) end, 60)
+  vim.defer_fn(function() api.nvim_input('<Esc>') end, 120)
+  api.nvim_feedkeys('i', 'xt!', false)
+  assert(vim.wait(1000, function() return api.nvim_get_current_buf() == other_window end), 'a click on a tab did not select it')
+  key('gt')
+  assert(api.nvim_get_current_buf() == lower)
+end
 key('<leader>e')
 api.nvim_feedkeys(vim.keycode(vim.g.mapleader .. 'ww'), 'xt', false)
 local prompt = api.nvim_get_current_buf()
@@ -1484,10 +1530,10 @@ assert(picker.layout_strategy == 'center' and prompt_frame.width <= 96
 require('telescope.actions').select_default(prompt)
 assert(vim.wait(3000, function() return #floats() == 2 and api.nvim_get_current_buf() == other_window end, 20),
   'window picker did not select the second window')
-key('<leader>nt')
+key('<leader>np')
 local new_pane = api.nvim_get_current_buf()
-assert(new_pane ~= other_window and #floats() == 3 and window_bar():find('Window 2', 1, true)
-  and not window_bar():find('Window 3', 1, true), 'new terminal tab opened a window')
+assert(new_pane ~= other_window and #floats() == 3 and tab_row():find('[2 Window 2', 1, true)
+  and not tab_row():find('Window 3', 1, true), 'new terminal pane opened a tab')
 vim.cmd.quit()
 assert(vim.wait(3000, function()
   return not api.nvim_buf_is_valid(new_pane) and api.nvim_get_current_buf() == other_window
@@ -1510,7 +1556,7 @@ assert(api.nvim_get_current_buf() == other_window and vim.b[other_window].luanph
 api.nvim_feedkeys(vim.keycode(':q<CR>'), 'xt', false)
 assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(other_window) and #floats() == 4 end),
   'last pane exit did not remove its window')
-assert(api.nvim_get_current_buf() == lower and not window_bar():find('Window 2', 1, true), 'window exit lost the previous pane')
+assert(api.nvim_get_current_buf() == lower and not tab_row():find('Window 2', 1, true), 'window exit lost the previous pane')
 vim.fn.chansend(vim.b[left].terminal_job_id, 'exit\n')
 assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(left) and #floats() == 3 end),
   'pane exit did not reflow its window')

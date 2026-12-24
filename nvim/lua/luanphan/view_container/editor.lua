@@ -431,7 +431,7 @@ end
 
 function M.handle_key(action, value)
   if not tile or api.nvim_get_current_win() ~= tile.win then return false end
-  local win = tile.win
+  local win, count = tile.win, vim.v.count
   vim.schedule(function()
     if not tile or tile.win ~= win or api.nvim_get_current_win() ~= win then return end
     local container, context = tile.panel.container, tile.panel.context
@@ -439,6 +439,8 @@ function M.handle_key(action, value)
       container:navigate(win, value)
     elseif action == "move" then
       container:move_tile(value, context)
+    elseif container.opts.paged then
+      container:cycle_page(value, count)
     else
       container:cycle(context, value)
     end

@@ -165,7 +165,7 @@ function M.navigate(win, direction, activate, bar, cycle_tabs)
 end
 
 function M.has_room(layout, count)
-	return layout.display_style ~= "tile" or tiles.can_tile(layout.body, count, layout.tile_layout)
+	return layout.display_style ~= "tile" or tiles.can_tile(layout.body, count)
 end
 
 
@@ -194,7 +194,7 @@ function Container:recent_pane(context, kind, prefer_visible, accept)
 	end
 	-- When reopening across providers, older panes with equal ranks follow display order.
 	if tied and not kind then
-		for _, tab in ipairs(self:pane_tabs(context)) do
+		for _, tab in ipairs(self:context_tabs(context)) do
 			if tab.last_used == last_used and (not accept or accept(tab.kind)) then return tab.bufnr end
 		end
 	end
@@ -233,12 +233,47 @@ function Container:live_tabs(context, closing_buf)
 	return items
 end
 
-function Container:pane_tabs(context, closing_buf)
-	if self.opts.tabs then return self.opts.tabs(context, closing_buf) or {} end
+-- Every pane of the context, of all its pages.
+function Container:context_tabs(context, closing_buf)
 	local items = self:live_tabs(context, closing_buf)
-	if self.display_style == "tile" then table.sort(items, function(a, b) return a.bufnr < b.bufnr end) end
+	table.sort(items, function(a, b) return a.bufnr < b.bufnr end)
 	pane_order.sort(items)
 	return items
+end
+
+-- The panel shows one tab of a workspace at a time, with the tab's panes as tiles. The code calls
+-- such a tab a page: here, a tab is one pane's entry in the layout.
+-- This is the page of a pane, or without `buf` the page the context shows: its active pane's, so
+-- the view follows a pane that another program moves. Nil when the context has no panes, or is
+-- itself a page (the floating terminals).
+function Container:page(context, buf)
+	local source = self.opts.panes
+	if not source or not source.page then return end
+	if buf then return source.page(buf) end
+	local active, last = self.active_by_context[context], self.page_by_context[context]
+	local kept
+	for _, pane in ipairs(self:panes(context)) do
+		local page = source.page(pane.bufnr)
+		if active and pane.bufnr == active.bufnr then return page end
+		if page == last then kept = page end
+	end
+	if kept then return kept end
+	local recent = self:recent_pane(context)
+	return recent and source.page(recent)
+end
+
+-- What the sizes of the tiles on screen are kept under.
+function Container:layout_key(context)
+	if type(context) == "table" then return context.id end
+	local page = self:page(context)
+	return page and context .. "\0" .. page or context
+end
+
+function Container:pane_tabs(context, closing_buf)
+	if self.opts.tabs then return self.opts.tabs(context, closing_buf) or {} end
+	local items, page = self:context_tabs(context, closing_buf), self:page(context, closing_buf)
+	if not page then return items end
+	return vim.tbl_filter(function(item) return self.opts.panes.page(item.bufnr) == page end, items)
 end
 
 function Container:tabs(context)
@@ -252,14 +287,14 @@ function Container:display(anchor, context, layout)
 	local geometry, style = layout.body, layout.display_style
 	local options = self.opts.editor
 	self.tile_shift_percent = layout.tile_shift_percent
-	if not options then return tiles.display(self, anchor, context, geometry, style, nil, layout.tile_layout) end
+	if not options then return tiles.display(self, anchor, context, geometry, style) end
 	editor.register(self, anchor, context)
 	local visible
 	if style ~= "tile" and editor.tab(options.key(context)) then
 		local active = options.active and options.active(context) or vim.api.nvim_win_get_buf(anchor)
 		visible = vim.tbl_filter(function(tab) return tab.separate_window or tab.bufnr == active end, self:tabs(context))
 	end
-	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.tile_layout)
+	local panes = tiles.display(self, anchor, context, geometry, style, visible)
 	if not panes or not vim.api.nvim_win_is_valid(anchor) then return end
 	for index, pane in ipairs(panes) do
 		if pane.tab.separate_window then
@@ -273,6 +308,7 @@ end
 
 function Container:select_tab(context, tab)
 	self.active_by_context[context] = { id = tab.id, bufnr = tab.bufnr }
+	if not tab.separate_window then self.page_by_context[context] = self:page(context, tab.bufnr) end
 end
 
 function Container:visible_window(context, buf)
@@ -409,6 +445,7 @@ end
 
 function Container:present_tile(context, tab, win)
 	if self:visible_window(context, tab.bufnr) == win then return self:focus_tile(context, tab, false) end
+	terminal.clear_closing_tile(win)
 	self:select_tab(context, tab)
 	self.opts.bar():record(tab.bufnr)
 	-- The tab may not be in the window yet: the layout sizes the window before the tab enters.
@@ -432,7 +469,10 @@ function Container:navigate(win, direction)
 	return M.navigate(win, direction, function(neighbor)
 		local pane = self.visible_panes and self.visible_panes[vim.api.nvim_win_get_buf(neighbor)]
 		if pane then self.opts.activate(pane.tab, { view_mode = true }) end
-	end, self.opts.bar())
+	end, self.opts.bar(), self.opts.paged and function(step)
+		-- Without room for tiles one pane shows at a time: left and right go through them.
+		return self:navigate_tabs(step, #self:pane_tabs(self.layout_context), true)
+	end)
 end
 
 -- `new_keys(sidebar)` returns the panel's { lhs, callback, desc } mappings for creating panes;
@@ -446,21 +486,35 @@ local function bind_new_keys(buf, keys)
 	local ok, which_key = pcall(require, "which-key")
 	if ok then
 		which_key.add({ { "<leader>n", group = "New", buffer = buf } })
+		if vim.iter(keys):any(function(key) return vim.startswith(key[1], "<leader>nt") end) then
+			which_key.add({ { "<leader>nt", group = "New tab", buffer = buf } })
+		end
 		vim.b[buf].luanphan_view_new_menu = true
 	end
 end
 
+function Container:new_keys(sidebar)
+	local keys = self.opts.new_keys and self.opts.new_keys(sidebar) or {}
+	if self.opts.paged then
+		vim.list_extend(keys, {
+			{ "<leader>nr", function() self.opts.bar():rename_page() end, "Rename tab" },
+			{ "<leader>n<lt>", function() self.opts.bar():move_page(-1) end, "Move tab left" },
+			{ "<leader>n>", function() self.opts.bar():move_page(1) end, "Move tab right" },
+		})
+	end
+	return keys
+end
+
 -- Binds the panel's <leader>n keys to a buffer that is not one of its terminals; returns them.
 function Container:bind_new_keys(buf)
-	local keys = vim.tbl_filter(function(key) return vim.startswith(key[1], "<leader>n") end,
-		self.opts.new_keys and self.opts.new_keys(false) or {})
+	local keys = vim.tbl_filter(function(key) return vim.startswith(key[1], "<leader>n") end, self:new_keys(false))
 	bind_new_keys(buf, keys)
 	return vim.tbl_map(function(key) return key[1] end, keys)
 end
 
 function Container:bind_panel_buffer(buf, sidebar)
 	if self.opts.editor then editor.bind(buf) end
-	if self.opts.new_keys then bind_new_keys(buf, self.opts.new_keys(sidebar)) end
+	if self.opts.new_keys then bind_new_keys(buf, self:new_keys(sidebar)) end
 	if self.opts.bind_actions then self.opts.bind_actions(buf, sidebar) end
 end
 
@@ -650,6 +704,13 @@ end
 
 function Container:bind(bufnr, context)
 	local opts = { buffer = bufnr, silent = true, nowait = true }
+	if self.opts.paged then
+		for key, step in pairs({ ["<Tab>"] = 1, ["<S-Tab>"] = -1, gt = 1, gT = -1 }) do
+			vim.keymap.set("n", key, function() self:cycle_page(step, vim.v.count) end,
+				vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
+		end
+		return
+	end
 	for _, binding in ipairs({ { "<Tab>", 1 }, { "<S-Tab>", -1 } }) do
 		local key, step = unpack(binding)
 		local desc = step == 1 and (self.opts.cycle_desc or "Next view") or "Previous view"
@@ -657,6 +718,15 @@ function Container:bind(bufnr, context)
 			self:cycle(context, step)
 		end, vim.tbl_extend("force", opts, { desc = desc }))
 	end
+end
+
+-- The next (1) or previous (-1) page. As with Vim's tabs, a count is the number of the page to go
+-- to, or how many to go back.
+function Container:cycle_page(step, count)
+	count = count or 0
+	local bar = self.opts.bar()
+	if step > 0 and count > 0 then return bar:go_to_page(count) end
+	return bar:cycle_page(step * math.max(1, count))
 end
 
 function Container:remove_tab(bufnr, context, on_close)
@@ -681,8 +751,20 @@ end
 function Container:replacement(context, buf)
 	local tabs = self:pane_tabs(context, buf)
 	for index, tab in ipairs(tabs) do
-		if tab.bufnr == buf then return tabs[index > 1 and index - 1 or index + 1] end
+		if tab.bufnr == buf and #tabs > 1 then return tabs[index > 1 and index - 1 or index + 1] end
 	end
+	-- The last pane of its page: the page before it, or the one after, at its last used pane.
+	local page = self:page(context, buf)
+	if not page then return end
+	local source, others = self.opts.panes, self:context_tabs(context, buf)
+	local pages = source.pages(vim.tbl_map(function(tab) return tab.bufnr end, others))
+	local index = vim.iter(pages):enumerate():find(function(_, item) return item.id == page end)
+	local beside = index and pages[index > 1 and index - 1 or index + 1]
+	local best
+	for _, tab in ipairs(others) do
+		if beside and source.page(tab.bufnr) == beside.id and (not best or tab.last_used > best.last_used) then best = tab end
+	end
+	return best
 end
 
 function Container:focus_replacement(tab)
@@ -699,6 +781,7 @@ function M.create(opts)
 	local container = setmetatable({
 		opts = opts,
 		active_by_context = {},
+		page_by_context = {},
 	}, Container)
 	if opts.relayout or opts.layout then watched_layouts[container] = true end
 	return container

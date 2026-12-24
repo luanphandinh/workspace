@@ -8,6 +8,8 @@ local views = require("luanphan.view_container")
 local terminal_session = require("luanphan.view_container.terminal_session")
 local terminal = require("luanphan.view_container.terminal")
 local pane_status = require("luanphan.view_container.pane_status")
+local pane_state = require("luanphan.view_container.pane_state")
+local new_page = require("luanphan.view_container.backend_panes").new_page
 local M = {}
 
 local function icon_highlight(kind)
@@ -116,9 +118,35 @@ function M.create(owner, opts)
       { "<leader>na", function() owner.new(opts.default_kind()) end, "New default " .. opts.noun },
       { "<leader>nA", function() owner.container:pick() end, "Select " .. opts.noun },
     }
+    keys[#keys + 1] = { "<leader>nta", function() owner.new(opts.default_kind(), { page = new_page() }) end,
+      "New tab with the default " .. opts.noun }
     local shell = vim.iter(opts.kinds):find(function(kind) return providers[kind].shell end)
-    if shell then table.insert(keys, 1, { "<leader>nt", function() owner.new(shell) end, "New terminal" }) end
+    if shell then
+      table.insert(keys, 1, { "<leader>np", function() owner.new(shell) end, "New terminal pane" })
+      keys[#keys + 1] = { "<leader>ntp", function() owner.new(shell, { page = new_page() }) end, "New tab with a terminal" }
+    end
     return keys
+  end
+
+  -- The tab a pane is in, kept on its buffer. Panes that were in no tab yet share one.
+  local function page_of(buf) return vim.b[buf].luanphan_view_page or "" end
+
+  -- The tabs these panes are in, in the backend's order; one it does not list yet is the newest.
+  local function pages_of(bufs)
+    local pages, seen = {}, {}
+    for _, buf in ipairs(bufs) do
+      local id = page_of(buf)
+      if not seen[id] then
+        seen[id] = true
+        local info = backend.page_info(id) or {}
+        pages[#pages + 1] = { id = id, title = info.name, position = info.position or math.huge }
+      end
+    end
+    table.sort(pages, function(a, b)
+      if a.position ~= b.position then return a.position < b.position end
+      return a.id < b.id
+    end)
+    return pages
   end
 
   local function bind_actions(bufnr, sidebar)
@@ -133,7 +161,9 @@ function M.create(owner, opts)
     new_keys = new_keys,
     bind_actions = bind_actions,
     context = vim.fn.getcwd,
+    paged = true,
     panes = {
+      page = page_of, pages = pages_of,
       backend = backend, kinds = opts.kinds,
       kind = function(buf) return vim.b[buf].luanphan_view_kind end,
       last_used = function(buf) return tonumber(vim.b[buf].luanphan_view_last_used) or 0 end,
@@ -168,6 +198,7 @@ function M.create(owner, opts)
     vars.luanphan_view_used_at = data.used_at
     vars.luanphan_view_saved_label = data.label
     vars.luanphan_view_model = data.model
+    vars.luanphan_view_page = data.page
   end
 
   function panel.visible()
@@ -306,7 +337,7 @@ function M.create(owner, opts)
   local function resume_options(saved)
     local provider = providers[saved.kind]
     return {
-      args = provider.resume(saved.thread_id), thread_id = saved.thread_id, saved_pane = saved,
+      args = provider.resume(saved.thread_id), thread_id = saved.thread_id, saved_pane = saved, page = saved.page,
       label = not provider.shell and saved.label or nil,
     }
   end
@@ -323,7 +354,9 @@ function M.create(owner, opts)
     if options and options.saved_pane and options.saved_pane.model then
       vars.luanphan_view_model = options.saved_pane.model
     end
-    return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, thread_id = id, label = label or kind }
+    vars.luanphan_view_page = options and options.page or container:page(cwd) or new_page()
+    return { cwd = cwd, workspace = opts.workspace(cwd), kind = kind, thread_id = id, label = label or kind,
+      page = vars.luanphan_view_page }
   end
 
   function panel.provider(kind)
@@ -439,6 +472,21 @@ function M.create(owner, opts)
     if #running > 0 then adopt_running(running) end
   end
 
+  local function redraw()
+    if container:is_open() then container:refresh() else container:invalidate_sidebar() end
+  end
+
+  -- Tabs were renamed or moved, or panes changed tabs, here or in another program.
+  backend.on_pages(function()
+    for _, pane in ipairs(container:panes()) do
+      if pane.data.page and pane.data.page ~= page_of(pane.bufnr) then
+        vim.b[pane.bufnr].luanphan_view_page = pane.data.page
+        pane_state.defer({ bufnr = pane.bufnr }, sessions.snapshot)
+      end
+    end
+    redraw()
+  end)
+
   -- Terminals started outside Neovim (the herdr app) join the panel as they appear. Their kind is
   -- the provider whose `programs` names the running program, or a plain shell.
   if backend.on_external then
@@ -447,9 +495,6 @@ function M.create(owner, opts)
       for _, name in ipairs(provider.programs or {}) do by_program[name] = kind end
     end
     local shell = vim.iter(opts.kinds):find(function(kind) return providers[kind].shell end)
-    local function redraw()
-      if container:is_open() then container:refresh() else container:invalidate_sidebar() end
-    end
     backend.on_external({
       -- With `agents_only`, nil for a program that is not an agent (instead of the shell kind).
       kind = function(names, agents_only)
@@ -478,7 +523,7 @@ function M.create(owner, opts)
   function owner.new(kind, options)
     owner.restore_running()
     if not providers[kind] then return false end
-    return panel.provider(kind).new(options, options and options.thread_id ~= nil)
+    return panel.provider(kind).new(options, options and (options.thread_id or options.page) ~= nil)
   end
 
   function owner.focus(kind, buf, options)
@@ -572,6 +617,7 @@ function M.create(owner, opts)
           end
           return {
             id = sessions.key(instance), sort_id = instance.thread_id, bufnr = instance.bufnr,
+            page = instance.bufnr and page_of(instance.bufnr) or instance.page,
             label = instance.label, thread = instance, icon = icon, lead_icon = lead_icon,
             icon_hl = icon_hl,
             pane_order = instance.pane_order,
@@ -580,6 +626,14 @@ function M.create(owner, opts)
       end,
       reorder = function(_, items)
         container:reorder_panes(vim.tbl_map(function(item) return item.thread end, items))
+      end,
+      pages = function(group)
+        local live = vim.tbl_filter(function(item) return item.bufnr ~= nil end, group.items)
+        return pages_of(vim.tbl_map(function(item) return item.bufnr end, live))
+      end,
+      rename_page = function(page, name) backend.rename_page(page.id, name) end,
+      reorder_pages = function(pages)
+        backend.order_pages(vim.tbl_map(function(page) return page.id end, pages))
       end,
       status = function(item, frame) return pane_status.glyph(item.bufnr, frame) end,
       finished = function(item) return item.bufnr and vim.b[item.bufnr].luanphan_view_finished == true end,

@@ -60,6 +60,7 @@ local agent_tests = {
   lifecycle = T.test_agent_terminal_lifecycle,
   panel_shells = T.test_panel_shell_sessions,
   herdr_panel = T.test_herdr_agents_panel,
+  herdr_tabs = T.test_herdr_tabs,
   reference_links = T.test_terminal_reference_links,
   reference_view = T.test_agent_terminal_reference_restores_view,
   send_selection = T.test_leader_a_sends_visual_selection_to_active_agent,
@@ -368,6 +369,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("agents panel on herdr-core runs in hc, keeps scrollback, follows workspace switches and reopens after a restart", function()
     agent_tests.herdr_panel(repo)
+  end)
+  test("tabs on herdr-core are the herdr app's, both ways and after a restart", function()
+    agent_tests.herdr_tabs(repo)
   end)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
   test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)

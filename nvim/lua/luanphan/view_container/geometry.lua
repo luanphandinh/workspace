@@ -1,4 +1,5 @@
--- Float geometry for panels: the body window and the window bar beside or above it.
+-- Float geometry for panels: the body window, the window bar beside or above it, and the row of tabs
+-- on top of the body.
 local M = {}
 
 function M.divide(frame, style, vertical_width)
@@ -46,9 +47,23 @@ function M.float_geometry(frame, layout)
   return body, bar
 end
 
+-- Takes the top row of the body for the tabs. It is there for a single tab too: a row that comes and
+-- goes would resize every pane.
+local function tab_row(body)
+  if body.height < 4 then return end
+  local row = vim.tbl_extend("force", {}, body, {
+    border = "none", height = 1, width = body.width + (body.border == "none" and 0 or 2),
+  })
+  body.row, body.height = body.row + 1, body.height - 1
+  return row
+end
+
+-- opts.tabs: the panel shows one tab of a workspace at a time, listed in a row above its panes.
 function M.layout(settings, opts)
   opts = opts or {}
-  local border = opts.border or (settings.display_style == "tile" and "single" or "none")
+  -- Only the terminal split has this setting; every other panel shows its panes as tiles.
+  local display_style = settings.display_style or "tile"
+  local border = opts.border or (display_style == "tile" and "single" or "none")
   local inset = border == "none" and 0 or 2
   local frame = {
     relative = "editor", row = 0, col = 0, width = vim.o.columns - inset,
@@ -68,8 +83,8 @@ function M.layout(settings, opts)
   else
     body, bar = M.float_geometry(frame, settings)
   end
-  return { body = body, bar = bar, display_style = settings.display_style, bar_style = settings.window_bar_style,
-    tile_layout = settings.tile_layout,
+  return { body = body, bar = bar, tabs = opts.tabs and bar and tab_row(body) or nil,
+    display_style = display_style, bar_style = settings.window_bar_style,
     -- The terminal split shows tabs by default and has no setting of its own for this.
     tile_shift_percent = settings.tile_shift_percent or 70 }
 end

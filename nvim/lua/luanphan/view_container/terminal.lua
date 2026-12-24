@@ -237,12 +237,22 @@ function M.is_closing_tile(win)
   return closing_tiles[vim.w[win].luanphan_view_anchor]
 end
 
+-- Another pane is shown before the closing one's replacement took over: the panel is laid out for it.
+function M.clear_closing_tile(win)
+  local anchor = vim.w[win].luanphan_view_anchor
+  if anchor then closing_tiles[anchor] = nil end
+end
+
 function M.bind_process(buf, group, process, on_close, replacement)
   local windows = require("luanphan.view_container.window")
   process.on_exit(buf, function()
     local win = vim.fn.win_findbuf(buf)[1]
     local anchor = win and vim.w[win].luanphan_view_anchor
-    local action = win and (not anchor or win == api.nvim_get_current_win()) and replacement(buf)
+    -- The only tile on screen always gives its place to another pane: without one the panel closes.
+    local alone = anchor and not vim.iter(windows.group_windows(anchor)):any(function(other)
+      return other ~= win and vim.w[other].luanphan_view_anchor == anchor
+    end)
+    local action = win and (not anchor or alone or win == api.nvim_get_current_win()) and replacement(buf)
     -- Give the replacement a chance to take focus before a resize rebuilds the panel.
     if action and anchor then closing_tiles[anchor] = true end
     on_close(buf)
