@@ -67,6 +67,18 @@ function Server:sessions()
   return sessions
 end
 
+-- Returns the new session, or nil and what tmux said.
+function Server:new_session(name, width, height)
+  local result = self:run({
+    "new-session", "-d", "-P", "-F", "#{session_id}", "-s", (name:gsub("#", "##")), "-c", vim.fn.getcwd(),
+    "-x", tostring(width), "-y", tostring(height),
+  })
+  local id = result.code == 0 and (result.stdout or ""):match("%$%d+")
+  if id then return { id = id, title = name } end
+  local reason = vim.trim(result.stderr or "")
+  return nil, reason ~= "" and reason or "Could not create a tmux session"
+end
+
 function Server:ensure_session(previous, width, height)
   local sessions = self:sessions()
   for _, session in ipairs(sessions) do

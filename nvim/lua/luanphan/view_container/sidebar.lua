@@ -7,6 +7,8 @@ local active_ns = api.nvim_create_namespace("LuanphanWindowBarActive")
 local finished_ns = api.nvim_create_namespace("LuanphanWindowBarFinished")
 local window_title = "LuanphanWindowBarTitle"
 local finished_row = "LuanphanWindowBarFinished"
+local tab_heading = "LuanphanWindowBarTab"
+local tab_pane, active_tab_pane = "LuanphanWindowBarTabPane", "LuanphanWindowBarTabPaneActive"
 
 local function set_title_highlight()
   local directory = api.nvim_get_hl(0, { name = "Directory", link = false })
@@ -16,6 +18,10 @@ local function set_title_highlight()
   local ok = api.nvim_get_hl(0, { name = "DiagnosticOk", link = false })
   local normal = api.nvim_get_hl(0, { name = "Normal", link = false })
   api.nvim_set_hl(0, finished_row, { bg = ok.fg, fg = normal.bg, bold = true })
+  -- Under a workspace's tabs: the tab names and the active pane stand out, the other panes are dim.
+  api.nvim_set_hl(0, tab_heading, { fg = normal.fg })
+  api.nvim_set_hl(0, tab_pane, { fg = api.nvim_get_hl(0, { name = "Comment", link = false }).fg })
+  api.nvim_set_hl(0, active_tab_pane, { fg = normal.fg, bold = true })
 end
 
 set_title_highlight()
@@ -111,7 +117,8 @@ end
 local function mark_active(bar, row)
   local buf = api.nvim_win_get_buf(bar.win)
   if row then
-    api.nvim_buf_set_extmark(buf, active_ns, row - 1, 0, { id = 1, line_hl_group = "Title" })
+    local group = bar.rows[row].nested and active_tab_pane or "Title"
+    api.nvim_buf_set_extmark(buf, active_ns, row - 1, 0, { id = 1, line_hl_group = group })
   else
     api.nvim_buf_del_extmark(buf, active_ns, 1)
   end
@@ -197,7 +204,7 @@ function M.render(bar, groups, active, offsets)
         local left = icon == "" and (status_col or width) or lead ~= "" and lead_col or icon_col
         local label_width = bar.opts.status and left - #offset - 1 or left - #offset
         local row = {
-          group = group, page = entry.page, item = item, index = not item.separate_window and item_index or nil,
+          group = group, page = entry.page, nested = entry.nested, item = item, index = not item.separate_window and item_index or nil,
           offset = offsets[item.bufnr], prefix_width = #offset, icon_col = icon_col, label_width = label_width,
           lead_col = icon ~= "" and lead ~= "" and lead_col or nil,
         }
@@ -220,7 +227,7 @@ function M.render(bar, groups, active, offsets)
   api.nvim_buf_clear_namespace(buf, finished_ns, 0, -1)
   for index, row in ipairs(rows) do
     if row.tab or row.saved then
-      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = row.tab and "Directory" or "Comment" })
+      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = row.tab and tab_heading or "Comment" })
     elseif not row.item then
       local heading = { line_hl_group = window_title }
       if row.index > 1 then
@@ -236,6 +243,10 @@ function M.render(bar, groups, active, offsets)
         api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { virt_text = note, virt_text_pos = "right_align" })
       end
     else
+      if row.nested then
+        -- Below the active pane's own highlight, which has the default priority of 4096.
+        api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = tab_pane, priority = 4095 })
+      end
       api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { end_col = row.prefix_width, hl_group = "Comment" })
       if row.item.icon and row.icon_col >= row.prefix_width then
         api.nvim_buf_set_extmark(buf, ns, index - 1, 0, {
@@ -265,7 +276,7 @@ function M.update_title(bar, bufnr, label)
       vim.bo[buf].modifiable = true
       api.nvim_buf_set_lines(buf, index - 1, index, false, { tab_line(row, api.nvim_win_get_width(bar.win) - 1) })
       vim.bo[buf].modifiable = false
-      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = "Directory" })
+      api.nvim_buf_set_extmark(buf, ns, index - 1, 0, { line_hl_group = tab_heading })
     end
     if row.item and row.item.bufnr == bufnr then
       local line = api.nvim_buf_get_lines(buf, index - 1, index, false)[1]

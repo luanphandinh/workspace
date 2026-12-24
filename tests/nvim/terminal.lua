@@ -475,6 +475,36 @@ end
 assert(terminal.running(api.nvim_win_get_buf(assert(pane_window(third)))), "session switch lost the selected shell")
 tmux("kill-session", "-t", "=example-a")
 tmux("kill-session", "-t", "=example-b")
+-- <leader>nw makes a session and opens it; on its heading in the sidebar <leader>nr renames it.
+vim.ui.input = function(opts, callback) prompt, rename = opts, callback end
+key("<leader>nw")
+assert(prompt.default == vim.fs.basename(vim.fn.getcwd()), "the new session's name: " .. prompt.default)
+rename("example #1")
+wait(function() return active() and active() ~= third and tmux("display-message", "-p", "-t", active(), "#{session_name}") == "example #1" end,
+  "the new session's shell")
+local made = tmux("display-message", "-p", "-t", active(), "#{session_id}")
+assert(tab_row():find("^ %[1 "), "the new session does not start with one tab: " .. tab_row())
+-- A name that is taken makes nothing and leaves the open session alone.
+local notify, message = vim.notify, nil
+vim.notify = function(text) message = text end
+key("<leader>nw")
+rename("example #1")
+vim.notify = notify
+assert(message and message:find("duplicate session", 1, true), "a taken name was accepted: " .. tostring(message))
+key("<leader>e")
+wait(function() return session_rows():find("[2] example #1", 1, true) end, "the new session in the sidebar")
+local heading = vim.iter(vim.split(session_rows(), "\n")):enumerate():find(function(_, line) return line:find("[2] example #1", 1, true) end)
+api.nvim_win_set_cursor(0, { heading, 0 })
+key("<leader>nr")
+assert(prompt.default == "example #1", "<leader>nr on a session's heading offered to rename " .. prompt.default)
+rename("-Renamed 100% #{session_id}")
+wait(function() return session_rows():find("[2] -Renamed 100% #{ses", 1, true) end, "the renamed session in the sidebar")
+assert(tmux("display-message", "-p", "-t", made, "#{session_name}") == "-Renamed 100% #{session_id}", "tmux did not store the literal session name")
+assert(api.nvim_win_get_cursor(0)[1] == heading, "the cursor left the renamed session")
+vim.ui.input = input
+key("<C-S-h>")
+wait(function() return session_sidebar(third) end, "back to the first session")
+tmux("kill-session", "-t", made)
 panel.hide()
 assert(tmux("display-message", "-p", "-t", first, "#{pane_pid}") == shell_pid, "detach stopped the shell")
 tmux("send-keys", "-l", "-t", first, "printf 'DETACHED_%s\\n' OUTPUT")

@@ -421,6 +421,11 @@ function Bar:target_page()
 end
 
 function Bar:rename_page()
+  -- On a workspace's heading in the sidebar the key is for the workspace, where it can be renamed.
+  if self.opts.rename_window and valid(self.win) and api.nvim_get_current_win() == self.win then
+    local row = self:focused_row()
+    if row and not row.item and not row.tab then return self:rename_window() end
+  end
   local group, current = self:target_page()
   if not group then return end
   local page = group.pages[current]
@@ -472,9 +477,9 @@ end
 
 function Bar:rename_window()
   local row = self:focused_row()
-  if not row or row.item then return end
+  if not row or row.item or row.tab then return end
   local group, win = row.group, self.win
-  vim.ui.input({ prompt = "Window name: ", default = group.title }, function(value)
+  vim.ui.input({ prompt = "Name: ", default = group.title }, function(value)
     local name = vim.trim(value or "")
     if name == "" or name == group.title or name:find("%c") then return end
     if self.win == win and self:visible() then self.opts.rename_window(group, name) end

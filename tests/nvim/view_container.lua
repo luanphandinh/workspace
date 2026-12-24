@@ -595,6 +595,17 @@ local function test_agent_view_container(repo)
       assert_true(vim.deep_equal(repo_rows(), tree), message .. ":\n" .. table.concat(repo_rows(), "\n"))
     end
     assert_tree("the sidebar does not list the panes under their tabs")
+    -- Tab names and the active pane stand out from the other panes under a tab.
+    local function row_color(line)
+      local top = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(sidebar_buf, -1, { line - 1, 0 }, { line - 1, -1 }, { details = true })) do
+        local details = mark[4]
+        if details.line_hl_group and details.priority >= (top.priority or 0) then top = details end
+      end
+      return top.line_hl_group
+    end
+    assert_true(row_color(repo_row + 1) == "LuanphanWindowBarTab" and row_color(repo_row + 2) == "LuanphanWindowBarTabPane",
+      "a tab and its panes have the same color")
     local bar = require("luanphan.agents.main").window_bar().bar
     focus_sidebar_row(repo_row + 2)
     invoke_map("<C-S-j>")
@@ -702,6 +713,8 @@ local function test_agent_view_container(repo)
     assert_true(vim.api.nvim_win_get_buf(sidebar) == sidebar_buf, "workspace switch replaced the sidebar")
     assert_true(terminal_io.running(other_buf), "workspace switch stopped the previous terminal")
     assert_true(tab_row():find("[2 " .. title, 1, true), "workspace switch lost the row of tabs: " .. tab_row())
+    assert_true(row_color(thread_row) == "LuanphanWindowBarTabPaneActive", "the active pane under a tab is as dim as the others")
+    assert_true(row_color(group_row(read_sidebar(), "example-agent") + 1) == nil, "a pane of a workspace with one tab changed its color")
     local function has_jump_number(number, label)
       local lines = vim.api.nvim_buf_get_lines(sidebar_buf, 0, -1, false)
       return vim.iter(lines):any(function(line) return line:gsub("^( [ %d-]%d )  ", "%1") == string.format(" %2d %s", number, label) end)

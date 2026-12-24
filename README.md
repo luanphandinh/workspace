@@ -27,6 +27,7 @@ make help
 - `<leader>a` and `<leader>t`: workspace (sidebar) > tab (row on top) > pane (tiles).
   - In the herdr app: space > tab > pane; tabs and their names are shared with it.
   - In `<leader>t`: tmux session > window; each pane has a tmux window of its own, never a tmux split.
+    - `<leader>nw` new session; on its heading in the sidebar, `<leader>nr` or `e` renames it.
   - `<leader>np` new terminal pane, `<leader>na` / `<leader>nA` new agent pane (default / picked), all in this tab.
   - `<leader>nta` / `<leader>ntp`: new tab with the default agent / a terminal.
   - The sidebar lists the panes under their tabs once a workspace has two. On a tab's heading: `<CR>` opens it, `<leader>nr` renames it, `<C-S-j/k>` move it.

@@ -152,8 +152,25 @@ function M.create(opts)
     open(target)
   end
 
-  local function pick_session()
-    views.select("Tmux Sessions", tmux:sessions(), switch_session)
+  -- A session named after the current folder, unless the user types another name.
+  local function new_session()
+    local taken = {}
+    for _, item in ipairs(tmux:sessions()) do taken[item.title] = true end
+    -- tmux writes "_" for these two.
+    local folder = vim.fs.basename(vim.fn.getcwd()):gsub("[.:]", "_")
+    local default, number = folder, 1
+    while taken[default] do
+      number = number + 1
+      default = folder .. "-" .. number
+    end
+    vim.ui.input({ prompt = "New session: ", default = default }, function(value)
+      local name = vim.trim(value or "")
+      if name == "" or name:find("%c") then return end
+      local body = geometry().body
+      local created, reason = tmux:new_session(name, body.width, body.height - 1)
+      if not created then return vim.notify(reason, vim.log.levels.ERROR) end
+      switch_session(created)
+    end)
   end
 
   local function cycle_session(step)
@@ -178,7 +195,7 @@ function M.create(opts)
       { "<leader>np", function() new_pane() end, "New terminal pane" },
       { "<leader>fn", function() new_pane() end, "New terminal pane" },
       { "<leader>ntp", new_window, "New tab with a terminal" },
-      { "<leader>ns", pick_session, "Select tmux session" },
+      { "<leader>nw", new_session, "New tmux session" },
     }
   end
 
@@ -352,6 +369,9 @@ function M.create(opts)
     end,
     activate_group = function(group)
       if session and group.id ~= session.id then switch_session(group) end
+    end,
+    rename_window = function(group, name)
+      run({ "rename-session", "-t", group.id, "--", (name:gsub("#", "##")) }, refresh)
     end,
     rename_page = function(page, name)
       local commands = {}
