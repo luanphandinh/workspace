@@ -1,6 +1,6 @@
 local M = {
   icon = "\u{ec81}",
-  icon_color = "#FFFFFF",
+  icon_color = "fg",
   plugin = "luanphan-codex-agent",
   programs = { "codex" },
   status = { initial = "idle" },

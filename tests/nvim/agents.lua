@@ -1360,8 +1360,9 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(icon_color(buf, '\u{ec82}') == 0xD97757, 'the Claude icon does not have the Claude color: ' .. tostring(icon_color(buf, '\u{ec82}')))",
     "  send(buf, 'model gpt-example-high\\n')",
     "  shows(buf, '2:✓ 4:\u{ec81} 6:' .. cube .. ' ', 'the model icon did not change to the OpenAI one')",
-    "  assert(icon_color(buf, '\u{ec81}') == 0xFFFFFF, 'the OpenAI icon does not have the Codex color: ' .. tostring(icon_color(buf, '\u{ec81}')))",
+    "  assert(icon_color(buf, '\u{ec81}') == vim.api.nvim_get_hl(0, { name = 'Normal', link = false }).fg, 'icon should match normal text')",
     "  vim.cmd.colorscheme('default')",
+    "  assert(icon_color(buf, '\u{ec81}') == vim.api.nvim_get_hl(0, { name = 'Normal', link = false }).fg, 'icon should match normal text')",
     "  assert(icon_color(second_buf, '\u{f0ae2}') == 0xD96570, 'a colorscheme change cleared the Gemini icon color')",
     -- Another conversation picked inside Cursor: its first prompt names it and its model, and the
     -- pane's saved session follows it.
