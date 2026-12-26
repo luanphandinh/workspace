@@ -50,9 +50,7 @@
           treesitterParsersPackage = nvimTreesitterParsers pkgs;
           systemPackages = with pkgs; [
             btop
-            newsboat
             tmux
-            yazi
           ];
           codingPackages = with pkgs; [
             cargo

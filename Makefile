@@ -1,10 +1,8 @@
 UNAME := $(shell uname)
 export PATH := $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:$(HOME)/bin:$(HOME)/.nix-profile/bin:$(HOME)/.local/state/nix/profile/bin:/nix/var/nix/profiles/default/bin:$(HOME)/go/bin:$(PATH):/opt/homebrew/bin:/usr/local/bin
 ifneq (,$(findstring Linux,$(UNAME)))
-	newsboat_config := ./newsboat/config.linux
 	default_shell_install := sh ./scripts/configure-default-zsh.sh
 else
-	newsboat_config := ./newsboat/config.darwin
 	default_shell_install := true
 endif
 
@@ -33,7 +31,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install newsboat-config nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install nvim nvim-config nvim-lock agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup claude-config-test cursor-config-test claude-launch-test install-agent-clis-test install-herdr-core-test install-homebrew-test skills-sync-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -43,7 +41,7 @@ setup: setup-deps
 	@echo "setup: done. Open a new terminal (or run: exec \$$SHELL -l) so this shell picks up nix, mise and Homebrew on PATH."
 
 setup-runtime: ## Install workspace configs and terminal agent CLIs after deps are available
-setup-runtime: default-shell fonts-install workspace-bin agents-config nvim-config tmux-config alacritty-config kitty-config neovide-config newsboat-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
+setup-runtime: default-shell fonts-install workspace-bin agents-config nvim-config tmux-config alacritty-config kitty-config neovide-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
 
 nix-install: ## Install Nix if missing (single-user on Linux, daemon on macOS)
 	sh ./scripts/install-nix.sh
@@ -175,14 +173,6 @@ default-shell: ## Configure zsh on Linux when already running as an administrato
 
 fonts-install: ## Register Nix-installed terminal fonts with the OS
 	sh ./scripts/install-nix-fonts.sh
-
-newsboat-config: ## Install Newsboat feed URLs from newsboat/urls.local
-	test -d ./newsboat || mkdir -p ./newsboat
-	test -f ./newsboat/urls.local
-	test -f $(newsboat_config)
-	test -d ~/.newsboat || mkdir -p ~/.newsboat
-	cp $(newsboat_config) ~/.newsboat/config
-	cp ./newsboat/urls.local ~/.newsboat/urls
 
 nvim: ## Install neovim + all plugins
 nvim: setup-deps nvim-config cleanup
