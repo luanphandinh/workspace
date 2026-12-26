@@ -145,7 +145,7 @@ function P.create(opts)
     window_bar.bar = M.panel.create_bar({
       filetype = "agent-window-bar",
       -- Above the sidebar: how much of each agent's plan is used. With every agent turned off in
-      -- [display_usage], what the sidebar lists.
+      -- its settings, what the sidebar lists.
       header = function(width, appeared)
         local chunks = usage.chunks(agent_order, providers, M.panel.icon_highlight, width, appeared)
         return #chunks > 0 and chunks or { { "Workspaces", "FloatBorder" } }

@@ -16,6 +16,20 @@ local TILE_SHIFT_COMMENT =
 local PRIORITIZE_COMMENT =
   "# An agent that starts working or finishes moves its workspace to the top; one that finishes is highlighted until you go back to it."
 local OLD_PRIORITIZE_KEY = "prioritize_finished_task"
+local USAGE_COMMENT = "# Above the agents sidebar: how much of this agent's plan is used."
+local USAGE_SHOW_COMMENT = '# "used" or "left": 15% used is 85% left.'
+local used_or_left = one_of("used", "left")
+
+-- The section of an agent whose plan has a limit for the week and one for the session.
+local function usage_windows(name)
+  return {
+    name = name,
+    { "enable", true, comment = USAGE_COMMENT },
+    { "weekly", true, comment = "# The week's limit, then the session's in gray." },
+    { "session", true },
+    { "show", "used", used_or_left, comment = USAGE_SHOW_COMMENT },
+  }
+end
 
 -- Every section and setting, in the order they are written: { key, default, check of a value }.
 -- A value of another type than the default, or one that fails the check, is ignored.
@@ -39,11 +53,13 @@ local SECTIONS = {
       comment = "# Percentages of the total float width. Unused width becomes the gap." },
     { "terminal_width_percent", 69, percent },
   },
+  usage_windows("codex_usage"),
+  usage_windows("claude_usage"),
   {
-    name = "display_usage",
-    { "cursor", true, comment = "# Above the agents sidebar: how much of each agent's plan is used." },
-    { "codex", true },
-    { "claude", true },
+    name = "cursor_usage",
+    { "enable", true, comment = USAGE_COMMENT },
+    { "detail", true, comment = "# The month's amounts in gray after the percentage: $120/$500, or 120/500 requests." },
+    { "show", "used", used_or_left, comment = USAGE_SHOW_COMMENT },
   },
   {
     name = "terminal_record",
@@ -95,6 +111,37 @@ local function migrate_prioritize(lines)
   return #old > 0
 end
 
+-- [display_usage] had a line for each agent. It became a section for each, [<agent>_usage], where
+-- that line is `enable`: the sections take its place, with its values. An agent that has its
+-- section already keeps that one: a Neovim still running the old code adds the old section back.
+local function split_usage(lines)
+  local index, present = nil, {}
+  for at, line in ipairs(lines) do
+    local heading = vim.trim(line):match("^%[([^%]]+)%]$")
+    if heading == "display_usage" then index = index or at elseif heading then present[heading] = true end
+  end
+  if not index then return false end
+  table.remove(lines, index)
+  local sections = {}
+  -- The old section's lines: up to the next empty one or heading.
+  while lines[index] and vim.trim(lines[index]) ~= "" and not lines[index]:match("^%s*%[") do
+    local agent, value = table.remove(lines, index):gsub("#.*$", ""):match("^%s*(%l+)%s*=%s*(%l+)%s*$")
+    local section = agent and agent .. "_usage"
+    local known = section and vim.iter(SECTIONS):any(function(known) return known.name == section end)
+    if known and not present[section] and (value == "true" or value == "false") then
+      if #sections > 0 then sections[#sections + 1] = "" end
+      vim.list_extend(sections, { "[" .. section .. "]", "enable = " .. value })
+    end
+  end
+  if #sections == 0 then
+    -- The empty line that set the old section apart goes with it.
+    local empty = lines[index] and index or index - 1
+    if lines[empty] and vim.trim(lines[empty]) == "" then table.remove(lines, empty) end
+  end
+  for offset, line in ipairs(sections) do table.insert(lines, index + offset - 1, line) end
+  return true
+end
+
 function M.config_path()
   return vim.g.luanphan_global_settings_path
     or (vim.env.NVIM_GLOBAL_SETTINGS_FILE ~= "" and vim.env.NVIM_GLOBAL_SETTINGS_FILE)
@@ -139,6 +186,7 @@ function M.ensure_config(path)
   local exists = vim.fn.filereadable(path) == 1
   local lines = exists and vim.fn.readfile(path) or {}
   local changed = migrate_prioritize(lines) or not exists
+  while split_usage(lines) do changed = true end
 
   local present, last_line = {}, {}
   each_line(lines, function(section, key, _, index)

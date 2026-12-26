@@ -1796,7 +1796,7 @@ end
 
 local codex = assert(agents.new('codex', { view_mode = true, thread_id = session, args = { 'resume', session } }))
 -- Nothing saved yet by Codex or Claude; Cursor's service is asked as the row is drawn.
-shows({ codex = '--', cursor = '$123/$500', claude = '--' })
+shows({ codex = '--', cursor = '25% $123/$500', claude = '--' })
 local asked = vim.fn.readfile(root .. '/asked')
 assert(#asked == 2 and asked[1] == '/api/usage-summary|WorkosCursorSessionToken=user_42%3A%3A' .. login
   and asked[2] == '/api/usage?user=user_42|WorkosCursorSessionToken=user_42%3A%3A' .. login,
@@ -1815,7 +1815,7 @@ assert(top.row == sidebar.row - 1 and top.height == 1 and top.col == sidebar.col
 claude_reports({ five_hour = { used_percentage = 77, resets_at = later } })
 codex_reports('2026-01-02T03:04:06.000Z', { primary = { used_percent = 12.4, window_minutes = 10080, resets_at = later } })
 reopen()
-shows({ codex = '12%', cursor = '$123/$500', claude = '77%' })
+shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' })
 local colors = {}
 for _, mark in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(header()), -1, 0, -1, { details = true })) do
   colors[row():sub(mark[3] + 1, mark[4].end_col)] = mark[4].hl_group
@@ -1824,7 +1824,8 @@ assert(colors[icon.claude] == 'LuanphanViewIconClaude' and colors[icon.codex] ==
   'the icons do not have their colors: ' .. vim.inspect(colors))
 
 -- New numbers are read when an agent finishes a turn, and only that agent's. Laying the panel out
--- again just draws the row: one too narrow for it is shorter, the quota a percentage, one space between.
+-- again just draws the row. One too narrow for it gets shorter until it fits: one space between
+-- the agents, then of the quota only what is used, then no gray part.
 codex_reports('2026-01-02T03:05:00.000Z', { primary = { used_percent = 30.2, window_minutes = 300, resets_at = later },
   secondary = { used_percent = 64.5, window_minutes = 10080, resets_at = later } })
 claude_reports({ five_hour = { used_percentage = 80, resets_at = later }, seven_day = { used_percentage = 41.6, resets_at = later } })
@@ -1832,12 +1833,29 @@ local function requests(used)
   vim.fn.writefile({ vim.json.encode({ ['gpt-4'] = { numRequestsTotal = used, maxRequestUsage = 500 } }) }, root .. '/requests.json')
 end
 requests(120)
-vim.o.columns = 70
-api.nvim_exec_autocmds('VimResized', {})
+local function wide(columns)
+  vim.o.columns = columns
+  api.nvim_exec_autocmds('VimResized', {})
+end
+wide(100)
+shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' }, ' ')
+wide(92)
+shows({ codex = '12%', cursor = '25% $123', claude = '77%' })
+wide(76)
+shows({ codex = '12%', cursor = '25%', claude = '77%' })
+wide(62)
 shows({ codex = '12%', cursor = '25%', claude = '77%' }, ' ')
-vim.o.columns = 160
-api.nvim_exec_autocmds('VimResized', {})
-shows({ codex = '12%', cursor = '$123/$500', claude = '77%' })
+wide(160)
+shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' })
+-- The quota's own numbers are gray next to its percentage.
+local function gray()
+  local parts = {}
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(header()), -1, 0, -1, { details = true })) do
+    if mark[4].hl_group == 'Comment' then parts[#parts + 1] = row():sub(mark[3] + 1, mark[4].end_col) end
+  end
+  return parts
+end
+assert(vim.deep_equal(gray(), { ' $123/$500' }), 'the quota is not the gray part of the row: ' .. vim.inspect(gray()))
 -- A turn: the pane says it works, then that it is done.
 local function finishes(buf, app)
   terminal.send(buf, '\27]7501;state=working:app=' .. app .. '\27\\')
@@ -1847,18 +1865,18 @@ local function finishes(buf, app)
 end
 local function asked_times() return #vim.fn.readfile(root .. '/asked') end
 finishes(codex, 'codex')
--- Codex's week, though the log has its session's window first.
-shows({ codex = '65%', cursor = '$123/$500', claude = '77%' })
+-- Codex's week, though the log has its session's window first; then its session.
+shows({ codex = '65% 30%', cursor = '25% $123/$500', claude = '77%' })
 assert(asked_times() == 2, 'the service was asked with no Cursor agent finishing')
 
 -- A Cursor agent that finishes asks the service again: this plan counts requests.
 local cursor = assert(agents.new('cursor', { view_mode = true }))
 finishes(cursor, 'cursor-agent')
-shows({ codex = '65%', cursor = '120/500', claude = '77%' })
+shows({ codex = '65% 30%', cursor = '24% 120/500', claude = '77%' })
 assert(asked_times() == 4, 'the service was not asked once as the Cursor agent finished')
 
 -- A row that is not on screen asks for nothing. It reads as it comes back: Claude's week is before
--- its session.
+-- its session, which is gray like Codex's.
 local function toggle_sidebar()
   api.nvim_buf_call(cursor, function() vim.fn.maparg('<leader>b', 'n', false, true).callback() end)
 end
@@ -1869,8 +1887,9 @@ finishes(cursor, 'cursor-agent')
 vim.wait(300)
 assert(asked_times() == 4, 'a row that is not on screen asked the service')
 toggle_sidebar()
-shows({ codex = '65%', cursor = '200/500', claude = '42%' })
+shows({ codex = '65% 30%', cursor = '40% 200/500', claude = '42% 80%' })
 assert(asked_times() == 6, 'the row that came back did not ask the service once')
+assert(vim.deep_equal(gray(), { ' 30%', ' 200/500', ' 80%' }), 'the gray parts of the row are ' .. vim.inspect(gray()))
 
 -- Every Claude session saves what it saw at its own last reply into the one file. One that waited
 -- is behind: its numbers do not replace newer ones. A later window does.
@@ -1884,29 +1903,44 @@ claude_reports({ seven_day = { used_percentage = 3, resets_at = later + 7 * 8640
 assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percentage == 3,
   'a later window was not kept: ' .. vim.inspect(kept()))
 reopen()
-shows({ codex = '65%', cursor = '200/500', claude = '3%' })
+shows({ codex = '65% 30%', cursor = '40% 200/500', claude = '3% 80%' })
 
 -- A window that has ended starts again from nothing.
 codex_reports('2026-01-02T03:06:00.000Z', { primary = { used_percent = 90, window_minutes = 10080, resets_at = os.time() - 10 } })
 finishes(codex, 'codex')
-shows({ codex = '0%', cursor = '200/500', claude = '3%' })
+shows({ codex = '0%', cursor = '40% 200/500', claude = '3% 80%' })
 
--- [display_usage] turns each agent on and off. With all of them off the row says what the sidebar lists.
+-- Each agent has its own section of the settings: what the row gives of it, and whether what is
+-- used or what is left.
 local settings = vim.g.luanphan_global_settings_path
-local lines = vim.fn.readfile(settings)
-assert(vim.tbl_contains(lines, '[display_usage]') and vim.tbl_contains(lines, 'cursor = true')
-  and vim.tbl_contains(lines, 'codex = true') and vim.tbl_contains(lines, 'claude = true'),
-  'the settings file has no [display_usage] section')
-local function turn_off(agents_off)
+local function set(section, key, value)
+  local inside
   vim.fn.writefile(vim.tbl_map(function(line)
-    local kind = line:match('^(%l+) = true$')
-    return kind and vim.tbl_contains(agents_off, kind) and kind .. ' = false' or line
-  end, lines), settings)
-  reopen()
+    inside = line:match('^%[(.-)%]$') or inside
+    return inside == section and line:match('^' .. key .. ' = ') and key .. ' = ' .. value or line
+  end, vim.fn.readfile(settings)), settings)
 end
-turn_off({ 'cursor', 'codex' })
-shows({ claude = '3%' })
-turn_off({ 'cursor', 'codex', 'claude' })
+local written = table.concat(vim.fn.readfile(settings), '\n') .. '\n'
+for _, section in ipairs({ 'codex_usage', 'claude_usage', 'cursor_usage' }) do
+  assert(written:find('\n[' .. section .. ']\n', 1, true) and written:find('%[' .. section .. '%]\n[^%[]*enable = true\n'),
+    'the settings file has no [' .. section .. '] section: ' .. written)
+end
+set('claude_usage', 'weekly', 'false')
+set('cursor_usage', 'show', '"left"')
+reopen()
+shows({ codex = '0%', cursor = '60% 300/500', claude = '80%' })
+set('cursor_usage', 'detail', 'false')
+set('claude_usage', 'show', '"left"')
+set('codex_usage', 'show', '"left"')
+reopen()
+shows({ codex = '100%', cursor = '60%', claude = '20%' })
+-- With every agent off the row says what the sidebar lists.
+set('codex_usage', 'enable', 'false')
+set('cursor_usage', 'enable', 'false')
+reopen()
+shows({ claude = '20%' })
+set('claude_usage', 'enable', 'false')
+reopen()
 assert(vim.wait(5000, function() return row() == ' Workspaces' end, 20), 'with every agent off the row is ' .. vim.inspect(row()))
 ]], "\n", { plain = true })))
     local env = "export XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state")
@@ -2658,6 +2692,34 @@ local function test_herdr_agents_panel(repo)
   local both = table.concat(vim.fn.readfile(root .. "/both.toml"), "\n")
   assert_true(not both:find("finished", 1, true) and select(2, both:gsub("prioritize_agent_task", "")) == 1,
     "old line kept: " .. both)
+  -- The section with a line for each agent became a section for each, in its place and with its
+  -- values; the lines around it stay.
+  write(root .. "/usage.toml", { "[view_container]", "jump_history = true", "", "[display_usage]",
+    "# Above the agents sidebar: how much of each agent's plan is used.", "cursor = true", "codex = false # not used here",
+    "claude = true", "", "[agent_float]", 'backend = "tmux"' })
+  local split = settings.read(root .. "/usage.toml")
+  assert_true(split.view_container.jump_history == true and split.agent_float.backend == "tmux",
+    "the settings around the old section were lost")
+  assert_true(split.codex_usage.enable == false and split.cursor_usage.enable == true and split.claude_usage.enable == true,
+    "the old section's values were lost: " .. vim.inspect(split))
+  assert_true(split.codex_usage.session == true and split.claude_usage.show == "used" and split.cursor_usage.detail == true,
+    "an agent's usage section has no defaults: " .. vim.inspect(split))
+  local split_text = table.concat(vim.fn.readfile(root .. "/usage.toml"), "\n")
+  assert_true(not split_text:find("display_usage", 1, true), "the old section is still in the file: " .. split_text)
+  local places = {}
+  for _, heading in ipairs({ "jump_history = true\n\n[cursor_usage]\nenable = true\n", "\n\n[codex_usage]\nenable = false\n",
+    "\n\n[claude_usage]\nenable = true\n", "\n\n[agent_float]\nbackend = \"tmux\"" }) do
+    places[#places + 1] = split_text:find(heading, 1, true) or 0
+  end
+  assert_true(places[1] > 0 and places[1] < places[2] and places[2] < places[3] and places[3] < places[4],
+    "the new sections are not where the old one was: " .. split_text)
+  -- A Neovim still on the old code adds the old section back, with every agent on: it is taken
+  -- out again, and the agents keep what their own sections say.
+  vim.fn.writefile(vim.list_extend(vim.fn.readfile(root .. "/usage.toml"),
+    { "", "[display_usage]", "cursor = true", "codex = true", "claude = true" }), root .. "/usage.toml")
+  assert_true(settings.read(root .. "/usage.toml").codex_usage.enable == false, "the old section put back turned an agent on again")
+  local again = table.concat(vim.fn.readfile(root .. "/usage.toml"), "\n")
+  assert_true(again == split_text, "the old section put back changed the file:\n" .. again)
   local ok, output = child([=[
 assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
