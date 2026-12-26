@@ -25,7 +25,7 @@ local function usage_windows(name)
   return {
     name = name,
     { "enable", true, comment = USAGE_COMMENT },
-    { "weekly", true, comment = "# The week's limit, then the session's in gray." },
+    { "weekly", true, comment = "# The week's limit appears in gray after the session's." },
     { "session", true },
     { "show", "used", used_or_left, comment = USAGE_SHOW_COMMENT },
   }

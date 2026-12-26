@@ -1761,10 +1761,11 @@ local function claude_reports(limits)
 end
 local session = '00000000-0002-4000-8000-000000000002'
 local log = vim.env.CODEX_HOME .. '/sessions/2026/01/02/rollout-2026-01-02T03-04-05-' .. session .. '.jsonl'
-local function codex_reports(time, limits)
-  vim.fn.mkdir(vim.fs.dirname(log), 'p')
+local function codex_reports(time, limits, path)
+  path = path or log
+  vim.fn.mkdir(vim.fs.dirname(path), 'p')
   vim.fn.writefile({ vim.json.encode({ timestamp = time, type = 'event_msg',
-    payload = { type = 'token_count', rate_limits = limits } }) }, log, 'a')
+    payload = { type = 'token_count', rate_limits = limits } }) }, path, 'a')
 end
 local function part(text) return (vim.base64.encode(text):gsub('%+', '-'):gsub('/', '_'):gsub('=', '')) end
 local login = part('{}') .. '.' .. part(vim.json.encode({ sub = 'provider|user_42', exp = later })) .. '.' .. part('signed')
@@ -1813,6 +1814,9 @@ assert(top.row == sidebar.row - 1 and top.height == 1 and top.col == sidebar.col
 
 -- With no week's window, the session's; each icon has its agent's color.
 claude_reports({ five_hour = { used_percentage = 77, resets_at = later } })
+-- The first read must pick the freshest report, even when it comes from an older session.
+codex_reports('2026-01-02T03:04:05.000Z', { primary = { used_percent = 99, window_minutes = 10080, resets_at = later } },
+  vim.env.CODEX_HOME .. '/sessions/2026/01/02/rollout-2026-01-02T03-04-06-00000000-0003-4000-8000-000000000003.jsonl')
 codex_reports('2026-01-02T03:04:06.000Z', { primary = { used_percent = 12.4, window_minutes = 10080, resets_at = later } })
 reopen()
 shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' })

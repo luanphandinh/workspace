@@ -5,7 +5,7 @@ local uv = vim.uv
 local uuid = require("luanphan.view_container.uuid").pattern
 -- The limits are among a log's last lines, and a log can be hundreds of megabytes: only its end is read.
 local TAIL = 256 * 1024
--- A session that has had no reply yet has no limits in its log: this many logs are tried.
+-- Look back this many logs: a resumed session writes new limits into an older file.
 local LOOK = 5
 -- A session's log, by the session's id.
 local logs = {}
@@ -73,19 +73,23 @@ end
 -- Calls done({ weekly = window, session = window }), each `{ percent, resets_at }` or nil; done(nil)
 -- when no log has limits. context.thread_id: a session that has just written into its log.
 function M.read(done, context)
-  local function keep(path)
+  local found
+  local function consider(path, prefer_tie)
     local limits, written = limits_of(path)
-    if limits and (not latest or written >= latest.written) then latest = { limits = limits, written = written } end
-    return limits ~= nil
+    if limits and (not found or written > found.written or (prefer_tie and written == found.written)) then
+      found = { limits = limits, written = written }
+    end
   end
   local tried = 0
   each_log(sessions(), 3, function(path)
     tried = tried + 1
-    return keep(path) or tried >= LOOK
+    consider(path)
+    return tried >= LOOK
   end)
   local id = context.thread_id
   local log = type(id) == "string" and id:match(uuid) and log_of(id)
-  if log then keep(log) end
+  if log then consider(log, true) end
+  if found and (not latest or found.written >= latest.written) then latest = found end
   done(latest and windows(latest.limits) or nil)
 end
 
