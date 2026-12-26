@@ -637,10 +637,13 @@ function Container:move_tile(direction, context)
 end
 
 function Container:bind_tile_moves(bufnr, context)
-	for direction, label in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
-		vim.keymap.set("n", "<C-S-" .. direction .. ">", function() self:move_tile(direction, context) end,
-			{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
-	end
+	require("luanphan.keybindings").bind_buffer(bufnr, "tile_moves", function(map)
+		local nav = require("luanphan.keybindings").read().agent_navigation
+		for direction, label in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+			map("n", nav["move_pane_" .. label], function() self:move_tile(direction, context) end,
+				{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
+		end
+	end)
 	vim.keymap.set("n", "<leader>=", function() self:reset_tile_sizes() end,
 		{ buffer = bufnr, silent = true, desc = "Make tiles equal size" })
 	local function shift(left)
@@ -699,12 +702,22 @@ end
 function Container:bind(bufnr, context)
 	local opts = { buffer = bufnr, silent = true, nowait = true }
 	if self.opts.paged then
-		for key, step in pairs({ gt = 1, gT = -1 }) do
-			vim.keymap.set("n", key, function() self:cycle_page(step, vim.v.count) end,
-				vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
-		end
-		-- The panes on screen, whichever workspace they are in by now.
-		context = nil
+		require("luanphan.keybindings").bind_buffer(bufnr, "container_tabs", function(map)
+			local nav = require("luanphan.keybindings").read().agent_navigation
+			for _, spec in ipairs({
+				{ nav.cycle_tab, 1 }, { nav.cycle_tab_prev, -1 },
+				{ nav.next_tab, 1 }, { nav.prev_tab, -1 },
+			}) do
+				map("n", spec[1], function() self:cycle_page(spec[2], vim.v.count) end,
+					vim.tbl_extend("force", opts, { desc = spec[2] == 1 and "Next tab" or "Previous tab" }))
+			end
+			for _, spec in ipairs({ { nav.cycle_pane, 1 }, { nav.cycle_pane_prev, -1 } }) do
+				local desc = spec[2] == 1 and (self.opts.cycle_desc or "Next view") or "Previous view"
+				map("n", spec[1], function() self:cycle(nil, spec[2]) end,
+					vim.tbl_extend("force", opts, { desc = desc }))
+			end
+		end)
+		return
 	end
 	for _, binding in ipairs({ { "<Tab>", 1 }, { "<S-Tab>", -1 } }) do
 		local key, step = unpack(binding)

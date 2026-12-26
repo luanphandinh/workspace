@@ -27,7 +27,7 @@ A new test:
 | To change | Look in |
 | --- | --- |
 | Startup, the plugin list | `nvim/init.lua`, one file per plugin group in `plugins/` |
-| Keys | `keymap/keymap.lua`; the names of their menus in `plugins/which-key.lua` |
+| Keys | `keymap/keymap.lua`, `keybindings.lua` (`<leader>sk`); the names of their menus in `plugins/which-key.lua` |
 | A setting in the settings file | `global_settings.lua`: one row in `SECTIONS` |
 | What all panels share | `view_container/`: `init.lua` (which view is in front), `managed_panel.lua` (panes, sessions, status, keys), `window_bar.lua` and `sidebar.lua`, `tile_render.lua` and `tab_render.lua`, `geometry.lua`, `terminal.lua` |
 | Where panes run | `view_container/hc/managed.lua` (herdr-core), `view_container/tmux/` (tmux); shared parts in `backend_panes.lua` |

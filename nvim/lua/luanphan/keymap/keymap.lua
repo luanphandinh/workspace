@@ -117,31 +117,61 @@ vim.keymap.set("n", "<leader>o", function()
   if vim.api.nvim_win_get_config(0).relative ~= "" then return views.focus_editor() end
   views.back_from_editor()
 end, { desc = "Swap the file between the editor and the panel's editor tile" })
-local function map_editor_tile_key(key, action, value, fallback)
+local bound_editor_tile_keys = {}
+local function clear_editor_tile_keys()
+  for _, key in ipairs(bound_editor_tile_keys) do
+    pcall(vim.keymap.del, "n", key)
+  end
+  bound_editor_tile_keys = {}
+end
+local function map_editor_tile_key(key, action, value, fallback, tracked)
+  if not key or key == "" then return end
   vim.keymap.set("n", key, function()
     local editor = package.loaded["luanphan.view_container.editor"]
     if editor and editor.handle_key(action, value) then return "<Ignore>" end
     return fallback or key
   end, { expr = true, silent = true })
+  if tracked then bound_editor_tile_keys[#bound_editor_tile_keys + 1] = key end
 end
-for _, direction in ipairs({ "h", "j", "k", "l" }) do
-  map_editor_tile_key("<C-" .. direction .. ">", "navigate", direction, "<C-w>" .. direction)
-  map_editor_tile_key("<C-S-" .. direction .. ">", "move", direction)
+local function apply_agent_navigation_keys()
+  clear_editor_tile_keys()
+  local nav = require("luanphan.keybindings").read().agent_navigation
+  for _, direction in ipairs({ "h", "j", "k", "l" }) do
+    vim.keymap.set("n", "<C-" .. direction .. ">", "<C-w>" .. direction, { silent = true })
+  end
+  for direction, name in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+    local focus_key = nav["focus_pane_" .. name]
+    if focus_key then
+      local ctrl_dir = focus_key:match("^<C%-([hjkl])>$")
+      map_editor_tile_key(focus_key, "navigate", direction, ctrl_dir and ("<C-w>" .. ctrl_dir) or nil, true)
+    end
+    map_editor_tile_key(nav["move_pane_" .. name], "move", direction, nil, true)
+  end
+  for _, key in ipairs({ nav.cycle_tab, nav.next_tab, nav.next_tab_insert }) do
+    map_editor_tile_key(key, "cycle", 1, nil, true)
+  end
+  for _, key in ipairs({ nav.cycle_tab_prev, nav.prev_tab, nav.prev_tab_insert }) do
+    map_editor_tile_key(key, "cycle", -1, nil, true)
+  end
+  map_editor_tile_key(nav.cycle_pane, "tile", 1, nil, true)
+  map_editor_tile_key(nav.cycle_pane_prev, "tile", -1, nil, true)
 end
+apply_agent_navigation_keys()
+require("luanphan.keybindings").on_change(apply_agent_navigation_keys)
 -- Cmd+digit: sent by Neovide, and by a terminal that reports the Cmd key (kitty).
 for index = 1, 9 do
   vim.keymap.set({ "n", "t" }, "<D-" .. index .. ">", function()
     require("luanphan.view_container.window_bar").focus_window(index)
   end, { silent = true, desc = "Focus window " .. index })
 end
-map_editor_tile_key("<Tab>", "tile", 1)
-map_editor_tile_key("<S-Tab>", "tile", -1)
-for _, key in ipairs({ "gt", "<D-S-l>" }) do map_editor_tile_key(key, "cycle", 1) end
-for _, key in ipairs({ "gT", "<D-S-h>" }) do map_editor_tile_key(key, "cycle", -1) end
 for index = 1, 9 do map_editor_tile_key("g" .. index, "tab", index) end
 -- Neovim sends a <C-i> that has no mapping of its own to the <Tab> mapping: on an editor tile it
--- would go to the next tile instead of jumping forward.
+-- would go to the next tab instead of jumping forward.
 vim.keymap.set("n", "<C-i>", "<C-i>", { desc = "Jump forward" })
+
+vim.keymap.set("n", "<leader>sk", function()
+  require("luanphan.keybindings").open_editor()
+end, { desc = "Key bindings" })
 
 -- |CTRL-W_o| like |:only| but keep nvim-tree / NERDTree sidebar if open
 local only_keep_tree = require("luanphan.win_only_tree").only_keep_tree

@@ -2341,13 +2341,7 @@ assert(api.nvim_get_current_buf() == agent and vim.fn.bufwinid(other_tab) == -1,
 editor = assert(require('luanphan.view_container.editor').window(require('luanphan.view_container').group_anchor(api.nvim_get_current_win())),
   'the tab came back without its editor tile')
 api.nvim_set_current_win(editor)
--- Tab goes round the tiles of this tab, the editor tile too.
-for _, key in ipairs({ '<Tab>', '<S-Tab>' }) do
-  tile_key(key, function() return api.nvim_get_current_buf() == agent end)
-  press(key)
-  assert(api.nvim_get_current_win() == editor, key .. ' did not come back to the editor tile')
-end
-for _, key in ipairs({ 'gt', 'gT', '<D-S-h>', '<D-S-l>', 'g2' }) do
+for _, key in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT', '<D-S-h>', '<D-S-l>', 'g2' }) do
   tile_key(key, function() return api.nvim_get_current_buf() == other_tab end)
   press('gt')
   assert(api.nvim_get_current_buf() == agent)
@@ -3498,7 +3492,7 @@ press("gT")
 assert(api.nvim_get_current_buf() == c, "gT did not go back a tab")
 api.nvim_feedkeys("3gt", "xt", false)
 assert(api.nvim_get_current_buf() == d, "3gt did not go to the third tab")
-for _, move in ipairs({ { "<M-2>", c }, { "<M-3>", d }, { "<D-S-h>", c }, { "<D-S-l>", d } }) do
+for _, move in ipairs({ { "<M-2>", c }, { "<M-3>", d }, { "<S-Tab>", c }, { "<Tab>", d }, { "<D-S-h>", c }, { "<D-S-l>", d } }) do
   press(move[1])
   assert(api.nvim_get_current_buf() == move[2], move[1] .. " went to the wrong tab")
 end

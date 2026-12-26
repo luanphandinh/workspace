@@ -39,6 +39,7 @@ while [ "$i" -le "$jobs" ]; do
 	# in this Neovim and every child one, before a test can point it at its own temp file.
 	TMPDIR="$tmp" SMOKE_TMP="$tmp" XDG_CACHE_HOME="$tmp/cache-$i" NVIM_RECENT_PATHS_FILE="$tmp/recent-paths-$i.json" GOWORK=off \
 		NVIM_GLOBAL_SETTINGS_FILE="$tmp/settings-$i.toml" \
+		NVIM_KEYBINDINGS_FILE="$tmp/keybindings-$i.toml" \
 		LUANPHAN_AGENT_BACKEND=tmux SHARD="$i/$jobs" SMOKE_PROGRESS="$tmp/progress-$i" \
 		nvim --headless -i NONE "+luafile tests/nvim-smoke-test.lua" +qa >"$tmp/out-$i" 2>&1 &
 	pids="$pids $!"

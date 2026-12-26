@@ -196,12 +196,15 @@ end
 
 function M.bind_navigation(buf, navigate)
   local opts = { buffer = buf, silent = true, nowait = true }
-  for _, direction in ipairs({ "h", "j", "k", "l" }) do
-    vim.keymap.set("n", "<C-" .. direction .. ">", function()
-      local win = api.nvim_get_current_win()
-      if api.nvim_win_get_buf(win) == buf then navigate(win, direction) end
-    end, opts)
-  end
+  require("luanphan.keybindings").bind_buffer(buf, "pane_focus", function(map)
+    local nav = require("luanphan.keybindings").read().agent_navigation
+    for direction, name in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+      map("n", nav["focus_pane_" .. name], function()
+        local win = api.nvim_get_current_win()
+        if api.nvim_win_get_buf(win) == buf then navigate(win, direction) end
+      end, opts)
+    end
+  end)
 end
 
 -- With `fit_first`, a reused window keeps its old buffer: the caller's layout resizes the window

@@ -442,19 +442,13 @@ local function test_agent_view_container(repo)
       -- The sidebar lists the panes in the order of their tabs.
       assert_true(bar.rows_by_buffer[claudes[1]] < bar.rows_by_buffer[first_cursor_buf], "the sidebar ignored the tab order")
 
-      for _, key in ipairs({ "<Tab>", "<S-Tab>" }) do
-        invoke_map(key)
-        assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, key .. " left a tab with one pane")
-      end
-      invoke_map("gt")
+      invoke_map("<Tab>")
       assert_true(vim.api.nvim_get_current_buf() == claudes[2] and visible_agent_window_count() == 2,
-        "gt did not wrap to the first tab, at its last used pane")
-      -- Tab goes round the panes of the tab on screen, and never to another tab.
-      for _, move in ipairs({ { "<Tab>", 1 }, { "<Tab>", 2 }, { "<S-Tab>", 1 }, { "<S-Tab>", 2 } }) do
-        invoke_map(move[1])
-        assert_true(vim.api.nvim_get_current_buf() == claudes[move[2]] and visible_agent_window_count() == 2,
-          move[1] .. " did not go round the panes of the tab")
-      end
+        "Tab did not wrap to the first tab, at its last used pane")
+      invoke_map("<Tab>")
+      assert_true(vim.api.nvim_get_current_buf() == first_cursor_buf, "Tab went to a tile, not to the next tab")
+      invoke_map("<S-Tab>")
+      assert_true(vim.api.nvim_get_current_buf() == claudes[2], "Shift-Tab did not go to the previous tab")
       invoke_map("<C-h>")
       assert_true(vim.api.nvim_get_current_buf() == claudes[1], "Ctrl+h did not go to the tile on the left")
       invoke_map("gt")
@@ -862,16 +856,10 @@ local function test_agent_view_container(repo)
     assert_true(tile_config(3).col == 128 and tile_config(3).row == cut and tile_config(3).height + 2 == lower_cut
       and tile_config(4).col == 128 and tile_config(4).row == cut + lower_cut,
       "the later tiles did not shift and split")
-    for _, key in ipairs({ "gt", "gT", "<D-S-h>", "<D-S-l>" }) do
+    for _, key in ipairs({ "<Tab>", "<S-Tab>", "gt", "gT", "<D-S-h>", "<D-S-l>" }) do
       invoke_map(key)
       assert_true(vim.api.nvim_get_current_buf() == inserted, key .. " went to another tile of the only tab")
     end
-    local visited = {}
-    for _ = 1, 5 do
-      invoke_map("<Tab>")
-      visited[vim.api.nvim_get_current_buf()] = true
-    end
-    assert_true(vim.tbl_count(visited) == 5 and vim.api.nvim_get_current_buf() == inserted, "Tab did not go round the five tiles")
     terminal_io.stop(inserted)
     wait_until("inserted tile closed", function()
       return not vim.api.nvim_buf_is_valid(inserted) and visible_agent_window_count() == 4
@@ -1591,24 +1579,15 @@ assert(#floats() == 2 and tab_row():find('[2 Window 2', 1, true), 'new tab did n
 key('gT')
 assert(#floats() == 4 and api.nvim_get_current_buf() == lower and tab_row():find('[1 Window 1', 1, true),
   'tab switch did not restore its panes and focus')
-for _, lhs in ipairs({ 'gt', 'gT', '<D-S-h>', '<D-S-l>' }) do
+for _, lhs in ipairs({ '<Tab>', '<S-Tab>', 'gt', 'gT', '<D-S-h>', '<D-S-l>' }) do
   key(lhs)
   assert(#floats() == 2 and api.nvim_get_current_buf() == other_window, lhs .. ' did not go to the other tab')
   key('gt')
   assert(#floats() == 4 and api.nvim_get_current_buf() == lower, 'gt did not come back to the pane it left')
 end
--- Tab goes round the panes of the tab. Cmd+Shift+H and L go to another tab, also while typing in a pane.
+-- Cmd+Shift+H/L and Option+digit switch tabs even while typing in a pane; Tab stays with the terminal program.
 do
   local function press(keys) api.nvim_feedkeys(vim.keycode(keys), 'xt', false) end
-  for _, lhs in ipairs({ '<Tab>', '<S-Tab>' }) do
-    local seen = {}
-    for _ = 1, 3 do
-      press(lhs)
-      seen[api.nvim_get_current_buf()] = true
-    end
-    assert(#floats() == 4 and vim.tbl_count(seen) == 3 and api.nvim_get_current_buf() == lower,
-      lhs .. ' did not go round the panes of the tab')
-  end
   -- Types in the pane, then presses the key. The last key only ends a typing that did not end by itself.
   local function while_typing(lhs)
     local mode, stuck
@@ -1878,8 +1857,117 @@ vim.bo[hidden].modified = false
   assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
 end
 
+local function test_agent_keybindings_config()
+  local root = temp_root .. "/keybindings-config"
+  vim.fn.mkdir(root, "p")
+  local script = root .. "/run.lua"
+  write(script, vim.split(([=[
+local api = vim.api
+local root = ]=] .. string.format("%q", root) .. [=[
+
+vim.o.columns = 160
+vim.o.lines = 40
+vim.o.shell = '/bin/sh'
+vim.env.ENV = nil
+vim.g.luanphan_global_settings_path = root .. '/settings.toml'
+vim.g.luanphan_keybindings_path = root .. '/keybindings.toml'
+vim.fn.writefile({ '[floating_terminal]', 'backend = "shell"' }, vim.g.luanphan_global_settings_path)
+require('lazy').load({ plugins = { 'luanphan-floating-terminal' } })
+
+local kb = require('luanphan.keybindings')
+local defaults = kb.read().agent_navigation
+assert(defaults.cycle_tab == '<Tab>' and defaults.cycle_tab_prev == '<S-Tab>', 'default cycle_tab missing')
+assert(defaults.cycle_pane == nil and defaults.cycle_pane_prev == nil, 'cycle_pane should be commented out by default')
+assert(defaults.focus_pane_left == '<C-h>' and defaults.focus_pane_right == '<C-l>', 'default focus_pane keys missing')
+local raw = table.concat(vim.fn.readfile(vim.g.luanphan_keybindings_path), '\n')
+assert(raw:find('# cycle_pane = "<Tab>"', 1, true), 'default file did not include commented cycle_pane')
+
+local function key(lhs)
+  local map = vim.fn.maparg(lhs, 'n', false, true)
+  assert(type(map) == 'table' and map.callback, 'missing normal mapping for ' .. lhs)
+  map.callback()
+end
+
+-- <leader>sk opens the key bindings editor popup.
+local sk = vim.fn.maparg('<leader>sk', 'n', false, true)
+assert(type(sk) == 'table' and sk.callback, 'missing <leader>sk mapping')
+sk.callback()
+assert(vim.uv.fs_realpath(api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(vim.g.luanphan_keybindings_path),
+  '<leader>sk did not open keybindings.toml')
+key('q')
+
+-- Open floating shell panel with 2 panes on tab 1 and 1 pane on tab 2.
+key('<leader>t')
+local pane_a = api.nvim_get_current_buf()
+key('<leader>np')
+local pane_b = api.nvim_get_current_buf()
+assert(pane_b ~= pane_a)
+key('<leader>ntp')
+local pane_c = api.nvim_get_current_buf()
+assert(pane_c ~= pane_b)
+
+-- Default: <Tab> cycles tabs, <C-h> moves between tiles.
+key('<Tab>')
+assert(api.nvim_get_current_buf() == pane_b, 'default <Tab> did not return to tab 1')
+key('<Tab>')
+assert(api.nvim_get_current_buf() == pane_c, 'default <Tab> did not cycle to tab 2')
+key('<S-Tab>')
+assert(api.nvim_get_current_buf() == pane_b, 'default <S-Tab> did not cycle back to tab 1')
+key('<C-h>')
+assert(api.nvim_get_current_buf() == pane_a, 'default <C-h> did not focus left tile')
+key('<C-l>')
+assert(api.nvim_get_current_buf() == pane_b, 'default <C-l> did not focus right tile')
+
+-- Live rebind via saving keybindings.toml: comment out cycle_tab, enable cycle_pane, rebind focus_pane_left/right.
+local updated = {
+  '[agent_navigation]',
+  '# cycle_tab = "<Tab>"',
+  '# cycle_tab_prev = "<S-Tab>"',
+  'cycle_pane = "<Tab>"',
+  'cycle_pane_prev = "<S-Tab>"',
+  'next_tab = "gt"',
+  'prev_tab = "gT"',
+  'focus_pane_left = "<M-h>"',
+  'focus_pane_down = "<C-j>"',
+  'focus_pane_up = "<C-k>"',
+  'focus_pane_right = "<M-l>"',
+  'move_pane_left = "<C-S-h>"',
+  'move_pane_down = "<C-S-j>"',
+  'move_pane_up = "<C-S-k>"',
+  'move_pane_right = "<C-S-l>"',
+}
+local kb_buf = vim.fn.bufadd(vim.g.luanphan_keybindings_path)
+vim.fn.bufload(kb_buf)
+api.nvim_buf_set_lines(kb_buf, 0, -1, false, updated)
+api.nvim_buf_call(kb_buf, function() vim.cmd('silent write') end)
+
+-- ensure_config must not re-add commented-out cycle_tab.
+kb.ensure_config()
+local reread = kb.read().agent_navigation
+assert(reread.cycle_tab == nil and reread.cycle_pane == '<Tab>', 'commented cycle_tab was re-added or cycle_pane not read')
+
+-- Already-open panes rebind live: <Tab> cycles panes inside tab 1, <M-h>/<M-l> focus tiles & sidebar.
+key('<Tab>')
+assert(api.nvim_get_current_buf() == pane_a, 'live-rebound <Tab> did not cycle to left pane')
+key('<Tab>')
+assert(api.nvim_get_current_buf() == pane_b, 'live-rebound <Tab> did not wrap back to right pane')
+assert(vim.fn.maparg('<C-h>', 'n', false, true).buffer ~= 1, 'old buffer-local <C-h> was not cleared on rebind')
+key('<M-h>')
+assert(api.nvim_get_current_buf() == pane_a, 'live-rebound <M-h> did not focus left tile')
+key('<M-h>')
+assert(vim.bo.filetype == 'window-bar', 'live-rebound <M-h> did not focus sidebar')
+key('<M-l>')
+assert(api.nvim_get_current_buf() == pane_a, 'live-rebound <M-l> in sidebar did not return to pane')
+key('gt')
+assert(api.nvim_get_current_buf() == pane_c, 'gt did not still switch tabs after rebinding <Tab>')
+]=]), "\n", { plain = true }))
+  local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
+  assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+end
+
 return {
   test_agent_view_container = test_agent_view_container,
   test_tiled_agent_workspace_picker = test_tiled_agent_workspace_picker,
   test_floating_terminal_windows = test_floating_terminal_windows,
+  test_agent_keybindings_config = test_agent_keybindings_config,
 }

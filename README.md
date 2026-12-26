@@ -35,8 +35,8 @@ make help
   - The sidebar lists the panes under their tabs once a workspace has two. A tab with one pane is one line, `tab - pane`, and its keys work on the tab. `<CR>` opens the line under the cursor, `<C-S-j/k>` move it.
   - `e` in the sidebar renames what is under the cursor: a tmux session, a tab or a pane (empty name: the pane's own title).
   - Option+1 through Option+9 switch directly to a tab in kitty, including while typing in a pane. `g1` through `g9` and counts like `2gt` also work in Normal mode.
-  - `<D-S-h>` / `<D-S-l>` switch to the previous or next tab, including while typing in kitty outside tmux. `gt` / `gT` cycle tabs in Normal mode.
-  - `<Tab>` / `<S-Tab>`: next / previous pane of the tab. `<C-h/j/k/l>`: panes by direction.
+  - `<Tab>` / `<S-Tab>` and `gt` / `gT` cycle tabs in Normal mode. `<D-S-h>` / `<D-S-l>` switch to the previous or next tab, including while typing in kitty outside tmux.
+  - `<C-h/j/k/l>`: switch between panes (tiles) by direction. `<leader>sk` edits `[agent_navigation]` key bindings live (for example, switching `<Tab>` from `cycle_tab` to `cycle_pane` or rebinding `focus_pane_*` / `move_pane_*`).
   - `<leader>nr` renames the tab you are in, `<leader>n<` / `<leader>n>` move it.
   - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.

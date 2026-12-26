@@ -776,10 +776,13 @@ function Bar:attach(buf)
     vim.keymap.set("n", "g" .. index, go_to_tab, mapping)
   end
   -- Also while typing in a pane.
-  for key, step in pairs({ ["<D-S-h>"] = -1, ["<D-S-l>"] = 1 }) do
-    vim.keymap.set({ "n", "t" }, key, function() self:cycle_page(step) end,
-      vim.tbl_extend("force", opts, { desc = step == 1 and "Next tab" or "Previous tab" }))
-  end
+  require("luanphan.keybindings").bind_buffer(buf, "bar_tabs", function(map)
+    local nav = require("luanphan.keybindings").read().agent_navigation
+    map({ "n", "t" }, nav.prev_tab_insert, function() self:cycle_page(-1) end,
+      vim.tbl_extend("force", opts, { desc = "Previous tab" }))
+    map({ "n", "t" }, nav.next_tab_insert, function() self:cycle_page(1) end,
+      vim.tbl_extend("force", opts, { desc = "Next tab" }))
+  end)
 end
 
 function Bar:attach_terminal(buf)
@@ -950,7 +953,7 @@ function Bar:layout(anchor, layout)
   for _, key in ipairs({ "<CR>", "o" }) do
     vim.keymap.set("n", key, function() self:select(self:focused_row()) end, opts)
   end
-  -- Inside a tile <Tab> goes to the next tile; in the bar it goes back to the content.
+  -- Inside a tile <Tab> goes to the next tab; in the bar it goes back to the content.
   vim.keymap.set("n", "<Tab>", function() self:focus_content() end,
     vim.tbl_extend("force", opts, { desc = "Focus the panel content" }))
   for direction, delta in pairs({ h = -1, l = 1 }) do
@@ -963,21 +966,24 @@ function Bar:layout(anchor, layout)
       end
     end, opts)
   end
-  vim.keymap.set("n", "<C-S-j>", function() self:move(1) end,
-    vim.tbl_extend("force", opts, { desc = "Move sidebar item down" }))
-  vim.keymap.set("n", "<C-S-k>", function() self:move(-1) end,
-    vim.tbl_extend("force", opts, { desc = "Move sidebar item up" }))
   local cycle_session = self.opts.cycle_session
-  if cycle_session then
-    vim.keymap.set("n", "<C-S-h>", function() cycle_session(-1) end,
-      vim.tbl_extend("force", opts, { desc = "Previous tmux session" }))
-    vim.keymap.set("n", "<C-S-l>", function() cycle_session(1) end,
-      vim.tbl_extend("force", opts, { desc = "Next tmux session" }))
-  end
-  for _, key in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
-    local to_content = key == (style == "horizontal" and "<C-j>" or "<C-l>")
-    vim.keymap.set("n", key, to_content and function() self:focus_content() end or "<Nop>", opts)
-  end
+  require("luanphan.keybindings").bind_buffer(buf, "sidebar_nav", function(map)
+    local nav = require("luanphan.keybindings").read().agent_navigation
+    map("n", nav.move_pane_down, function() self:move(1) end,
+      vim.tbl_extend("force", opts, { desc = "Move sidebar item down" }))
+    map("n", nav.move_pane_up, function() self:move(-1) end,
+      vim.tbl_extend("force", opts, { desc = "Move sidebar item up" }))
+    if cycle_session then
+      map("n", nav.move_pane_left, function() cycle_session(-1) end,
+        vim.tbl_extend("force", opts, { desc = "Previous tmux session" }))
+      map("n", nav.move_pane_right, function() cycle_session(1) end,
+        vim.tbl_extend("force", opts, { desc = "Next tmux session" }))
+    end
+    local to_content_dir = style == "horizontal" and "down" or "right"
+    for _, name in ipairs({ "left", "down", "up", "right" }) do
+      map("n", nav["focus_pane_" .. name], name == to_content_dir and function() self:focus_content() end or "<Nop>", opts)
+    end
+  end)
 end
 
 function M.create(opts)
