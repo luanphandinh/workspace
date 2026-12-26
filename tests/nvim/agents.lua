@@ -1460,7 +1460,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
         local editor = require('luanphan.view_container.editor').window(anchor)
         assert(editor == vim.api.nvim_get_current_win() and vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(file),
           'the reference did not open in an editor tile')
-        assert(views.group_anchor(vim.fn.bufwinid(peer)) == anchor and #views.group_windows(anchor) == 5,
+        assert(views.group_anchor(vim.fn.bufwinid(peer)) == anchor and #views.group_windows(anchor) == 6,
           'opening the reference lost a pane or the sidebar')
       ]], { reference, first })
     end, debug.traceback)
@@ -1687,6 +1687,237 @@ local function test_running_command_status_after_reopen(repo)
   end
   vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
   assert_true(ok, output)
+end
+
+-- The row above the agents sidebar: how much of each agent's plan is used. What the agents saved and
+-- Cursor's service are the test's own here: files in its folder and a server on this machine.
+local function test_agent_usage_row(repo)
+  require_command("python3", { "python3", "--version" })
+  local root = temp_root .. "/agent-usage"
+  local statusline = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h") .. "/bin/claude-code-statusline"
+  for _, command in ipairs({ "mcodex", "cursor-agent" }) do
+    write_executable(root .. "/bin/" .. command, { "#!/bin/sh", "stty -icanon min 1 time 0", "exec cat" })
+  end
+  -- Stands in for Cursor's service: answers its two requests from files, and notes who asked.
+  write(root .. "/server.py", vim.split([[
+import http.server, os, sys, threading
+root = sys.argv[1]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(root + "/asked", "a") as asked:
+            asked.write("%s|%s\n" % (self.path, self.headers.get("Cookie", "")))
+        name = "summary.json" if self.path == "/api/usage-summary" else "requests.json" if self.path.startswith("/api/usage?user=") else None
+        if not name:
+            return self.send_error(404)
+        body = open(root + "/" + name, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+# Ends by itself when the test that started it is gone.
+threading.Timer(120, lambda: os._exit(0)).start()
+with open(root + "/port.new", "w") as port:
+    port.write(str(server.server_address[1]))
+os.replace(root + "/port.new", root + "/port")
+server.serve_forever()
+]], "\n", { plain = true }))
+  -- The person's own cap, in cents; the team's spend is not theirs.
+  write(root .. "/summary.json", { vim.json.encode({
+    individualUsage = { overall = { enabled = true, used = 12345, limit = 50000 } },
+    teamUsage = { onDemand = { enabled = true, used = 99, limit = 100 } },
+  }) })
+  write(root .. "/requests.json", { vim.json.encode({ ["gpt-4"] = { numRequests = 0, numRequestsTotal = 0 } }) })
+  local server = vim.system({ "python3", root .. "/server.py", root })
+  local ok, output = pcall(function()
+    wait_until("the stand-in for Cursor's service", function() return vim.fn.filereadable(root .. "/port") == 1 end, 10000)
+    local script = root .. "/usage.lua"
+    write(script, vim.list_extend({
+      "local root, statusline = " .. string.format("%q", root) .. ", " .. string.format("%q", statusline),
+    }, vim.split([[
+vim.env.PATH = root .. '/bin:' .. vim.env.PATH
+vim.g.luanphan_global_settings_path = root .. '/settings.toml'
+vim.g.luanphan_recent_paths_file = root .. '/recent.json'
+for _, kind in ipairs({ 'codex', 'cursor', 'claude', 'terminal' }) do
+  vim.g['luanphan_' .. kind .. '_sessions_dir'] = root .. '/' .. kind .. '-sessions'
+end
+vim.o.columns, vim.o.lines = 160, 40
+local api = vim.api
+local agents = require('luanphan.agents.main')
+local terminal = require('luanphan.view_container.terminal')
+local icon = {}
+for _, kind in ipairs({ 'codex', 'cursor', 'claude' }) do icon[kind] = require('luanphan.agents.plugins.' .. kind .. '.' .. kind).icon end
+local later = os.time() + 3600
+
+-- What the agents save: Claude's status line keeps the limits it is given, Codex writes them into
+-- its session's log, and Cursor's CLI keeps a login.
+local function claude_reports(limits)
+  local result = vim.system({ statusline }, { text = true,
+    stdin = vim.json.encode({ model = { display_name = 'model' }, rate_limits = limits }) }):wait()
+  assert(result.code == 0 and result.stdout:find('model', 1, true), 'the status line failed: ' .. result.stdout .. result.stderr)
+end
+local session = '00000000-0002-4000-8000-000000000002'
+local log = vim.env.CODEX_HOME .. '/sessions/2026/01/02/rollout-2026-01-02T03-04-05-' .. session .. '.jsonl'
+local function codex_reports(time, limits)
+  vim.fn.mkdir(vim.fs.dirname(log), 'p')
+  vim.fn.writefile({ vim.json.encode({ timestamp = time, type = 'event_msg',
+    payload = { type = 'token_count', rate_limits = limits } }) }, log, 'a')
+end
+local function part(text) return (vim.base64.encode(text):gsub('%+', '-'):gsub('/', '_'):gsub('=', '')) end
+local login = part('{}') .. '.' .. part(vim.json.encode({ sub = 'provider|user_42', exp = later })) .. '.' .. part('signed')
+vim.fn.writefile({ vim.json.encode({ accessToken = login }) }, vim.env.NVIM_CURSOR_LOGIN_FILE)
+
+local function header()
+  for _, win in ipairs(api.nvim_list_wins()) do
+    if vim.bo[api.nvim_win_get_buf(win)].filetype == 'window-bar-header' then return win end
+  end
+end
+local function row()
+  local win = header()
+  return win and api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, -1, false)[1]
+end
+local function shows(usage, gap)
+  local parts = {}
+  for _, kind in ipairs({ 'codex', 'cursor', 'claude' }) do
+    if usage[kind] then parts[#parts + 1] = icon[kind] .. ' ' .. usage[kind] end
+  end
+  local wanted = ' ' .. table.concat(parts, gap or '  ')
+  assert(vim.wait(5000, function() return row() == wanted end, 20),
+    'the usage row is ' .. vim.inspect(row()) .. ', not ' .. vim.inspect(wanted))
+end
+-- The row is drawn again when the panel opens.
+local function reopen()
+  agents.toggle()
+  agents.toggle()
+end
+
+local codex = assert(agents.new('codex', { view_mode = true, thread_id = session, args = { 'resume', session } }))
+-- Nothing saved yet by Codex or Claude; Cursor's service is asked as the row is drawn.
+shows({ codex = '--', cursor = '$123/$500', claude = '--' })
+local asked = vim.fn.readfile(root .. '/asked')
+assert(#asked == 2 and asked[1] == '/api/usage-summary|WorkosCursorSessionToken=user_42%3A%3A' .. login
+  and asked[2] == '/api/usage?user=user_42|WorkosCursorSessionToken=user_42%3A%3A' .. login,
+  'the service was not asked with the saved login: ' .. vim.inspect(asked))
+
+-- The sidebar starts under the row, level with the pane, and has no title in its border.
+local anchor = require('luanphan.view_container').group_anchor(api.nvim_get_current_win())
+local sidebar = api.nvim_win_get_config(vim.w[anchor].luanphan_window_bar)
+local pane, top = api.nvim_win_get_config(vim.fn.bufwinid(codex)), api.nvim_win_get_config(header())
+assert(sidebar.title == nil and sidebar.row == pane.row and sidebar.height == pane.height,
+  'the sidebar is not level with the pane: ' .. vim.inspect({ sidebar.title, sidebar.row, pane.row, sidebar.height, pane.height }))
+assert(top.row == sidebar.row - 1 and top.height == 1 and top.col == sidebar.col and top.width == sidebar.width + 2,
+  'the usage row is not on top of the sidebar')
+
+-- With no week's window, the session's; each icon has its agent's color.
+claude_reports({ five_hour = { used_percentage = 77, resets_at = later } })
+codex_reports('2026-01-02T03:04:06.000Z', { primary = { used_percent = 12.4, window_minutes = 10080, resets_at = later } })
+reopen()
+shows({ codex = '12%', cursor = '$123/$500', claude = '77%' })
+local colors = {}
+for _, mark in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(header()), -1, 0, -1, { details = true })) do
+  colors[row():sub(mark[3] + 1, mark[4].end_col)] = mark[4].hl_group
+end
+assert(colors[icon.claude] == 'LuanphanViewIconClaude' and colors[icon.codex] == 'LuanphanViewIconCodex',
+  'the icons do not have their colors: ' .. vim.inspect(colors))
+
+-- New numbers are read when an agent finishes a turn, and only that agent's. Laying the panel out
+-- again just draws the row: one too narrow for it is shorter, the quota a percentage, one space between.
+codex_reports('2026-01-02T03:05:00.000Z', { primary = { used_percent = 30.2, window_minutes = 300, resets_at = later },
+  secondary = { used_percent = 64.5, window_minutes = 10080, resets_at = later } })
+claude_reports({ five_hour = { used_percentage = 80, resets_at = later }, seven_day = { used_percentage = 41.6, resets_at = later } })
+local function requests(used)
+  vim.fn.writefile({ vim.json.encode({ ['gpt-4'] = { numRequestsTotal = used, maxRequestUsage = 500 } }) }, root .. '/requests.json')
+end
+requests(120)
+vim.o.columns = 70
+api.nvim_exec_autocmds('VimResized', {})
+shows({ codex = '12%', cursor = '25%', claude = '77%' }, ' ')
+vim.o.columns = 160
+api.nvim_exec_autocmds('VimResized', {})
+shows({ codex = '12%', cursor = '$123/$500', claude = '77%' })
+-- A turn: the pane says it works, then that it is done.
+local function finishes(buf, app)
+  terminal.send(buf, '\27]7501;state=working:app=' .. app .. '\27\\')
+  assert(vim.wait(5000, function() return vim.b[buf].luanphan_view_status == 'working' end, 20), app .. ' did not start working')
+  terminal.send(buf, '\27]7501;state=done:app=' .. app .. '\27\\')
+  assert(vim.wait(5000, function() return vim.b[buf].luanphan_view_status == 'done' end, 20), app .. ' did not finish')
+end
+local function asked_times() return #vim.fn.readfile(root .. '/asked') end
+finishes(codex, 'codex')
+-- Codex's week, though the log has its session's window first.
+shows({ codex = '65%', cursor = '$123/$500', claude = '77%' })
+assert(asked_times() == 2, 'the service was asked with no Cursor agent finishing')
+
+-- A Cursor agent that finishes asks the service again: this plan counts requests.
+local cursor = assert(agents.new('cursor', { view_mode = true }))
+finishes(cursor, 'cursor-agent')
+shows({ codex = '65%', cursor = '120/500', claude = '77%' })
+assert(asked_times() == 4, 'the service was not asked once as the Cursor agent finished')
+
+-- A row that is not on screen asks for nothing. It reads as it comes back: Claude's week is before
+-- its session.
+local function toggle_sidebar()
+  api.nvim_buf_call(cursor, function() vim.fn.maparg('<leader>b', 'n', false, true).callback() end)
+end
+toggle_sidebar()
+assert(api.nvim_win_get_config(header()).hide, 'the row did not go with the sidebar')
+requests(200)
+finishes(cursor, 'cursor-agent')
+vim.wait(300)
+assert(asked_times() == 4, 'a row that is not on screen asked the service')
+toggle_sidebar()
+shows({ codex = '65%', cursor = '200/500', claude = '42%' })
+assert(asked_times() == 6, 'the row that came back did not ask the service once')
+
+-- Every Claude session saves what it saw at its own last reply into the one file. One that waited
+-- is behind: its numbers do not replace newer ones. A later window does.
+local function kept()
+  return vim.json.decode(table.concat(vim.fn.readfile(vim.env.XDG_STATE_HOME .. '/agent-usage/claude.json'), '\n')).rate_limits
+end
+claude_reports({ five_hour = { used_percentage = 5, resets_at = later }, seven_day = { used_percentage = 20, resets_at = later } })
+assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percentage == 41.6,
+  'a session that waited replaced newer limits: ' .. vim.inspect(kept()))
+claude_reports({ seven_day = { used_percentage = 3, resets_at = later + 7 * 86400 } })
+assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percentage == 3,
+  'a later window was not kept: ' .. vim.inspect(kept()))
+reopen()
+shows({ codex = '65%', cursor = '200/500', claude = '3%' })
+
+-- A window that has ended starts again from nothing.
+codex_reports('2026-01-02T03:06:00.000Z', { primary = { used_percent = 90, window_minutes = 10080, resets_at = os.time() - 10 } })
+finishes(codex, 'codex')
+shows({ codex = '0%', cursor = '200/500', claude = '3%' })
+
+-- [display_usage] turns each agent on and off. With all of them off the row says what the sidebar lists.
+local settings = vim.g.luanphan_global_settings_path
+local lines = vim.fn.readfile(settings)
+assert(vim.tbl_contains(lines, '[display_usage]') and vim.tbl_contains(lines, 'cursor = true')
+  and vim.tbl_contains(lines, 'codex = true') and vim.tbl_contains(lines, 'claude = true'),
+  'the settings file has no [display_usage] section')
+local function turn_off(agents_off)
+  vim.fn.writefile(vim.tbl_map(function(line)
+    local kind = line:match('^(%l+) = true$')
+    return kind and vim.tbl_contains(agents_off, kind) and kind .. ' = false' or line
+  end, lines), settings)
+  reopen()
+end
+turn_off({ 'cursor', 'codex' })
+shows({ claude = '3%' })
+turn_off({ 'cursor', 'codex', 'claude' })
+assert(vim.wait(5000, function() return row() == ' Workspaces' end, 20), 'with every agent off the row is ' .. vim.inspect(row()))
+]], "\n", { plain = true })))
+    local env = "export XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state")
+      .. " CODEX_HOME=" .. vim.fn.shellescape(root .. "/codex")
+      .. " NVIM_CURSOR_LOGIN_FILE=" .. vim.fn.shellescape(root .. "/login.json")
+      .. " NVIM_CURSOR_API=http://127.0.0.1:" .. vim.trim(read_lines(root .. "/port")[1]) .. "; "
+    local lines = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
+    assert_true(vim.v.shell_error == 0, table.concat(lines, "\n"))
+  end)
+  server:kill("sigterm")
+  assert_true(ok, tostring(output))
 end
 
 -- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
@@ -3325,6 +3556,7 @@ return {
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_agent_workspaces_resume = test_agent_workspaces_resume,
+  test_agent_usage_row = test_agent_usage_row,
   test_terminal_repeat_at_edge = test_terminal_repeat_at_edge,
   test_refused_quit_all_keeps_agent = test_refused_quit_all_keeps_agent,
   test_running_command_status_after_reopen = test_running_command_status_after_reopen,

@@ -1,5 +1,5 @@
--- Float geometry for panels: the body window, the window bar beside or above it, and the row of tabs
--- on top of the body.
+-- Float geometry for panels: the body window, the window bar beside or above it, the row of tabs
+-- on top of the body, and the sidebar's header beside that row.
 local M = {}
 
 function M.divide(frame, style, vertical_width)
@@ -58,6 +58,14 @@ local function tab_row(body)
   return row
 end
 
+-- Takes the top row of a sidebar for its header, as the row of tabs is taken from the body: the
+-- sidebar then starts level with the panes.
+local function header_row(bar)
+  local row = vim.tbl_extend("force", {}, bar, { border = "none", height = 1, width = bar.width + 2 })
+  bar.row, bar.height = bar.row + 1, bar.height - 1
+  return row
+end
+
 -- opts.tabs: the panel shows one tab of a workspace at a time, listed in a row above its panes.
 function M.layout(settings, opts)
   opts = opts or {}
@@ -83,7 +91,9 @@ function M.layout(settings, opts)
   else
     body, bar = M.float_geometry(frame, settings)
   end
-  return { body = body, bar = bar, tabs = opts.tabs and bar and tab_row(body) or nil,
+  local tabs = opts.tabs and bar and tab_row(body) or nil
+  return { body = body, bar = bar, tabs = tabs,
+    header = tabs and settings.window_bar_style == "vertical" and header_row(bar) or nil,
     display_style = display_style, bar_style = settings.window_bar_style,
     -- The terminal split shows tabs by default and has no setting of its own for this.
     tile_shift_percent = settings.tile_shift_percent or 70 }

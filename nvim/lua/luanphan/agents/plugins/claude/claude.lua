@@ -10,6 +10,8 @@ local M = {
   restore_on_open = true,
   -- Claude with this folder's session hook: see the launch script.
   defaults = { cmd = { vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/claude/launch" } },
+  -- How much of the plan is used, for the row above the agents sidebar: see agents/usage.lua.
+  usage = require("luanphan.agents.plugins.claude.usage"),
 }
 
 function M.resume(id)

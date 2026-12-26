@@ -7,6 +7,18 @@ local api = vim.api
 -- The most rows the box grows to; past them its text scrolls.
 M.rows = 10
 
+-- Where the window's text starts on screen, counted from 0: under its winbar and inside its border.
+local function text_origin(win, info)
+  local row, col = info.winrow - 1 + info.winbar, info.wincol - 1
+  local border = api.nvim_win_get_config(win).border
+  -- A floating window's border: clockwise from its top left corner. A side with no character is not there.
+  local function side(index)
+    local char = type(border) == "table" and border[index] or ""
+    return (type(char) == "table" and char[1] or char) ~= "" and 1 or 0
+  end
+  return row + side(2), col + side(8)
+end
+
 -- opts:
 --   first, last  the lines the box goes over (under them when there is no room above)
 --   title        the box's title
@@ -20,11 +32,16 @@ function M.open(opts, done)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   if opts.text then api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(opts.text, "\n", { plain = true })) end
-  -- Rows in the window. The box's border takes 2 more; its text lines up with the file's.
-  local win_top, info = vim.fn.win_screenpos(win)[1], vim.fn.getwininfo(win)[1]
+  -- Rows of the window's text. The box's border takes 2 more; its text lines up with the file's.
+  local info = vim.fn.getwininfo(win)[1]
+  -- The box is placed on the screen, not relative to the window: Neovim places a float that is
+  -- relative to a window from where that window was last drawn. A window that lost its winbar
+  -- since (a file window gets its looks back as a file is shown) would have the box a row lower,
+  -- over the lines it is for.
+  local top, left = text_origin(win, info)
   local function offset(line)
     local row = vim.fn.screenpos(win, line, 1).row
-    return row > 0 and row - win_top or nil
+    return row > 0 and row - 1 - top or nil
   end
   local over, under = offset(opts.first), offset(opts.last)
   -- Room for the box's text: over the lines, up to the window's top, and under them, down to its
@@ -44,16 +61,19 @@ function M.open(opts, done)
   local col = math.max(0, math.min(opts.col or info.textoff, info.width - width - 2))
   local row, height = placement(1)
   local box = api.nvim_open_win(buf, true, {
-    relative = "win", win = win, row = row, col = col, width = width, height = height,
+    relative = "editor", row = top + row, col = left + col, width = width, height = height,
     style = "minimal", border = "rounded", title = opts.title,
   })
   vim.wo[box].wrap, vim.wo[box].linebreak = true, true
   local function fit()
-    if not api.nvim_win_is_valid(box) then return end
+    if not (api.nvim_win_is_valid(box) and api.nvim_win_is_valid(win)) then return end
+    -- The window can have moved under the box, as a panel is laid out again.
+    top, left = text_origin(win, vim.fn.getwininfo(win)[1])
     local needed = api.nvim_win_text_height(box, {}).all
     row, height = placement(math.min(needed, M.rows))
-    if height ~= api.nvim_win_get_height(box) then
-      api.nvim_win_set_config(box, { relative = "win", win = win, row = row, col = col, height = height })
+    local config = api.nvim_win_get_config(box)
+    if config.row ~= top + row or config.col ~= left + col or config.height ~= height then
+      api.nvim_win_set_config(box, { relative = "editor", row = top + row, col = left + col, height = height })
     end
   end
   -- After every change, typed or pasted: its events wait until no keys are queued.

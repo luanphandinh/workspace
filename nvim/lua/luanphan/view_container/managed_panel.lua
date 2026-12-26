@@ -52,6 +52,11 @@ function M.create(owner, opts)
     return providers[kind] ~= nil and providers[kind].shell == true
   end
 
+  -- The highlight of a kind's icon, for a kind that has a color of its own.
+  function panel.icon_highlight(kind)
+    return providers[kind].icon_color and icon_highlight(kind) or nil
+  end
+
   function panel.display_title(kind, title)
     local provider = providers[kind]
     if provider and provider.display_title then return provider.display_title(title) end
@@ -227,6 +232,7 @@ function M.create(owner, opts)
     local prioritize = status_changed and opts.prioritize_agent_task and opts.prioritize_agent_task()
     local raise = prioritize and (event.status == "working" or event.status == "done")
     if status_changed then vim.b[bufnr].luanphan_view_finished = (prioritize and event.status == "done") or nil end
+    if status_changed and opts.on_status then opts.on_status(bufnr, kind, event.status) end
     -- The model a pane runs, for a provider that shows it (`item_icon`).
     local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
     if changed_model then vim.b[bufnr].luanphan_view_model = event.model end

@@ -512,6 +512,8 @@ local function test_agent_view_container(repo)
     end
     -- One column more than its share: the panes take an even width.
     assert_true(sidebar_config.width == 44, "sidebar did not use the remaining width at 160 columns")
+    assert_true(sidebar_config.row == main_config.row and sidebar_config.height == main_config.height
+      and sidebar_config.title == nil, "the sidebar does not start level with the panes, under its header")
     assert_true(sidebar_config.col + sidebar_config.width + 2 == main_config.col, "agent panes left a gap at 100% combined width")
     assert_true(sidebar_config.zindex == main_config.zindex, "agent panes are on different layers")
     local overlay_width = main_config.col + main_config.width + 2 - sidebar_config.col
@@ -694,8 +696,8 @@ local function test_agent_view_container(repo)
     assert_true(vim.deep_equal(full_sidebar.border, sidebar_config.border), "fullscreen changed the sidebar border")
     assert_true(full_sidebar.col == 0 and full_sidebar.col + full_sidebar.width + 2 == full_main.col
       and full_main.col + full_main.width + 2 == vim.o.columns, "fullscreen panes did not fill the editor width")
-    assert_true(full_sidebar.row == full_main.row - 1 and full_sidebar.height == full_main.height + 1,
-      "fullscreen terminal and its row of tabs did not fill the sidebar's outer height")
+    assert_true(full_sidebar.row == full_main.row and full_sidebar.height == full_main.height,
+      "fullscreen sidebar is not level with the terminal under the row of tabs")
     assert_terminal_grid_matches(other_buf, main, "fullscreen agent")
 
     invoke_map("<leader>sg")
@@ -1137,7 +1139,7 @@ local function choose_workspace(buf)
   actions.select_default(prompt)
   assert(vim.wait(3000, function() return vim.api.nvim_get_current_buf() == buf end, 20),
     'agent window picker did not return to the last session of the previous workspace')
-  assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
+  assert(#view.group_windows(anchor) == 5 and vim.w[anchor].luanphan_window_bar == sidebar,
     'agent window picker did not keep the tiles and sidebar together')
 end
 
@@ -1183,7 +1185,7 @@ assert(height_during_read == peer_height, 'the first file read ran while the pan
 local editor = require('luanphan.view_container.editor').window(anchor)
 assert(editor == vim.api.nvim_get_current_win() and vim.api.nvim_get_current_buf() == reference_buf,
   'the first reference did not open in the tiled agent panel')
-assert(#view.group_windows(anchor) == 5 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 6 and vim.w[anchor].luanphan_window_bar == sidebar,
   'opening the first reference closed part of the panel')
 choose_workspace(away_peer)
 local editor_row
@@ -1201,7 +1203,7 @@ assert(vim.wait(1000, function()
     and vim.api.nvim_win_get_cursor(0)[1] == 2
 end, 20), 'selecting the editor row did not return to its workspace and tile')
 vim.cmd.quit()
-assert(vim.wait(1000, function() return #view.group_windows(anchor) == 4 end, 20),
+assert(vim.wait(1000, function() return #view.group_windows(anchor) == 5 end, 20),
   'closing the reference did not restore the panel')
 assert(agents.focus('codex', home, { view_mode = true }))
 
@@ -1226,7 +1228,7 @@ worktree_api.activate_agent = function(...)
   return activate(...)
 end
 vim.api.nvim_feedkeys(vim.keycode('<D-2>'), 'xt', false)
-assert(vim.api.nvim_get_current_buf() == away_peer and #view.group_windows(anchor) == 4,
+assert(vim.api.nvim_get_current_buf() == away_peer and #view.group_windows(anchor) == 5,
   'Cmd+2 did not switch to the second workspace in place')
 vim.api.nvim_set_current_win(sidebar)
 vim.api.nvim_feedkeys(vim.keycode('<D-1>'), 'xt', false)
@@ -1252,12 +1254,12 @@ assert(window_bar.select_session({ kind = 'codex', bufnr = away, path = destinat
   'sidebar could not switch to the single-tile workspace')
 assert(vim.api.nvim_get_current_win() == anchor and vim.api.nvim_win_get_buf(anchor) == away,
   'single tile did not reuse the panel anchor')
-assert(#view.group_windows(anchor) == 3 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
   'single-tile workspace left a tile from the previous workspace on screen')
 local single_width = vim.api.nvim_win_get_width(anchor)
 assert(window_bar.select_session({ kind = 'codex', bufnr = home, path = home_path }, { view_mode = true }),
   'sidebar could not return to the multi-tile workspace')
-assert(#view.group_windows(anchor) == 4 and vim.w[anchor].luanphan_window_bar == sidebar,
+assert(#view.group_windows(anchor) == 5 and vim.w[anchor].luanphan_window_bar == sidebar,
   'returning to the multi-tile workspace did not restore its panes in place')
 local first = vim.api.nvim_win_get_config(vim.fn.bufwinid(home))
 local second = vim.api.nvim_win_get_config(vim.fn.bufwinid(home_peer))
@@ -1315,7 +1317,7 @@ local restored_anchor = view.group_anchor(vim.api.nvim_get_current_win())
 assert(require('luanphan.view_container.editor').window(restored_anchor) == vim.api.nvim_get_current_win()
   and vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(interrupted),
   'an interrupted reference did not open in an editor tile')
-assert(#view.group_windows(reopened_anchor) == 0 and #view.group_windows(restored_anchor) == 5
+assert(#view.group_windows(reopened_anchor) == 0 and #view.group_windows(restored_anchor) == 6
   and view.group_anchor(vim.fn.bufwinid(home)) == restored_anchor and terminal.running(home),
   'an interrupted reference did not restore the original agent panel together')
 assert(vim.api.nvim_win_get_buf(require('luanphan.editor_window').find(restored_anchor)) == main_buf,
@@ -1368,11 +1370,20 @@ vim.env.ENV = nil
 vim.o.columns, vim.o.lines = 160, 48
 require('lazy').load({ plugins = { 'luanphan-floating-terminal' } })
 local function key(lhs) vim.fn.maparg(lhs, 'n', false, true).callback() end
--- The panes and the sidebar; the row of tabs is checked on its own.
+-- The panes and the sidebar; the row of tabs and the sidebar's header are checked on their own.
+local rows = { ['tab-row'] = true, ['window-bar-header'] = true }
 local function floats()
   return vim.tbl_filter(function(win)
-    return api.nvim_win_get_config(win).relative ~= '' and vim.bo[api.nvim_win_get_buf(win)].filetype ~= 'tab-row'
+    return api.nvim_win_get_config(win).relative ~= '' and not rows[vim.bo[api.nvim_win_get_buf(win)].filetype]
   end, api.nvim_list_wins())
+end
+local function header()
+  for _, win in ipairs(api.nvim_list_wins()) do
+    local buf = api.nvim_win_get_buf(win)
+    if vim.bo[buf].filetype == 'window-bar-header' then
+      return api.nvim_buf_get_lines(buf, 0, -1, false)[1], api.nvim_win_get_config(win)
+    end
+  end
 end
 local function tab_row()
   for _, win in ipairs(api.nvim_list_wins()) do
@@ -1397,7 +1408,7 @@ key('<leader>t')
 local left = api.nvim_get_current_buf()
 assert(vim.b[left].luanphan_floating_terminal and #floats() == 2, 'floating shell did not open')
 local labels, bar = window_bar()
-assert(labels:find('Terminals', 1, true) and api.nvim_win_get_config(bar).title[1][1] == '─Terminals' and not labels:find('Window 1', 1, true), 'the sidebar lists the tabs')
+assert(labels:find('Terminals', 1, true) and not labels:find('Window 1', 1, true), 'the sidebar lists the tabs')
 local row, row_frame, row_text = tab_row()
 assert(vim.startswith(row, '[1 Window 1'), 'the initial tab is missing: ' .. row)
 local sidebar = api.nvim_win_get_config(bar)
@@ -1407,6 +1418,11 @@ assert(sidebar.col == 16 and sidebar.width + 2 == 25 and full.col == 48 and full
   'floating shell did not center the configured widths and gap')
 assert(row_frame.row == 0 and row_frame.height == 1 and row_frame.col == full.col and row_frame.width == full.width + 2
   and full.row == 1 and row_text:find('^ +Window 1 +$') and vim.wo.winbar == '', 'the row of tabs is not on top of the pane')
+-- The sidebar starts level with the pane; its name is in the row above it, not in its border.
+local name, name_frame = header()
+assert(name == ' Terminals' and sidebar.title == nil and name_frame.row == 0 and name_frame.height == 1
+  and name_frame.col == sidebar.col and name_frame.width == sidebar.width + 2
+  and sidebar.row == full.row and sidebar.height == full.height, "the sidebar's header is not on top of it, beside the row of tabs")
 local layout = require('luanphan.global_settings').read().floating_terminal
 assert(layout.backend == 'shell' and layout.total_width_percent == 80 and layout.sidebar_width_percent == 20
   and layout.terminal_width_percent == 75, 'adding missing width settings changed existing settings')
@@ -1734,7 +1750,7 @@ assert(vim.wait(3000, function()
   return not api.nvim_buf_is_valid(new_pane) and api.nvim_get_current_buf() == other_window
 end), 'direct quit did not close the shell and return to its neighbor')
 key('<leader>t')
-assert(#floats() == 0, 'toggle left part of the panel open')
+assert(#floats() == 0 and header() == nil and tab_row() == '', 'toggle left part of the panel open')
 for _, buf in ipairs({ left, upper, lower, other_window }) do
   assert(vim.fn.jobwait({ vim.b[buf].terminal_job_id }, 0)[1] == -1, 'toggle stopped a shell')
 end

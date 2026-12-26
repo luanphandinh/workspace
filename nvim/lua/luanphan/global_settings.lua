@@ -40,6 +40,12 @@ local SECTIONS = {
     { "terminal_width_percent", 69, percent },
   },
   {
+    name = "display_usage",
+    { "cursor", true, comment = "# Above the agents sidebar: how much of each agent's plan is used." },
+    { "codex", true },
+    { "claude", true },
+  },
+  {
     name = "terminal_record",
     { "enabled", true,
       comment = "# Keep recent tmux terminal output in memory; :TerminalRecordDump writes it to a file." },

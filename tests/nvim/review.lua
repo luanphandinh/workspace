@@ -181,7 +181,7 @@ local function test_review_notes_follow_edits_and_become_a_message()
     end })
     api.nvim_feedkeys(api.nvim_replace_termcodes((map or "<leader>vc") .. keys, true, false, true), "mx", false)
     api.nvim_del_augroup_by_id(group)
-    assert_true(opened and opened.win ~= file_win and opened.relative == "win", "no note box opened")
+    assert_true(opened and opened.win ~= file_win and opened.relative == "editor", "no note box opened")
     -- Left for another window, the box closes on the next tick: not while it is being left.
     vim.wait(1000, function() return not api.nvim_win_is_valid(opened.win) end)
     assert_true(api.nvim_get_current_win() == file_win and not api.nvim_win_is_valid(opened.win), "the note box stayed open")
@@ -210,6 +210,37 @@ local function test_review_notes_follow_edits_and_become_a_message()
       note("rename this<CR>")
       -- The box with its border ends above the noted line.
       assert_true(opened.bottom < opened.first, "the note box is not over the noted line: " .. vim.inspect(opened))
+      -- A window that lost its winbar and was not drawn since: Neovim still has it a row lower, which
+      -- is where a box placed relative to the window would go. A file window gets its looks back like
+      -- this as a file is shown in it.
+      vim.wo.winbar = "bar"
+      vim.cmd.redraw()
+      vim.wo.winbar = ""
+      note("dropped<Esc><Esc>")
+      assert_true(opened.bottom < opened.first, "the note box is over the noted line of a window not drawn since it lost its winbar: " .. vim.inspect(opened))
+      -- A file in a floating window with a border, as in a panel's editor tile.
+      local float = api.nvim_open_win(0, true, { relative = "editor", row = 3, col = 4, width = 70, height = 14, border = "single" })
+      api.nvim_win_set_cursor(float, { 7, 0 })
+      note("dropped<Esc><Esc>")
+      assert_true(opened.bottom < opened.first, "the note box is over the noted line of a floating window: " .. vim.inspect(opened))
+      assert_true(opened.bottom == opened.first - 1, "the note box is not next to the noted line of a floating window: " .. vim.inspect(opened))
+      -- The window moves under the open box, as a panel is laid out again: the box goes with it
+      -- when its text changes. Typed, then left in normal mode: the box is still open.
+      api.nvim_feedkeys(api.nvim_replace_termcodes("<leader>vcmoved", true, false, true), "mx", false)
+      local moved = api.nvim_get_current_win()
+      local before = api.nvim_win_get_config(moved)
+      assert_true(moved ~= float and before.relative == "editor", "no note box in the floating window")
+      api.nvim_win_set_config(float, { relative = "editor", row = 5, col = 9 })
+      api.nvim_feedkeys(api.nvim_replace_termcodes("a!", true, false, true), "mx", false)
+      wait_until("the note box to follow its window", function()
+        local config = api.nvim_win_get_config(moved)
+        return config.row == before.row + 2 and config.col == before.col + 5
+      end, 2000)
+      feed("<Esc>")
+      vim.wait(1000, function() return not api.nvim_win_is_valid(moved) end)
+      assert_true(not api.nvim_win_is_valid(moved) and api.nvim_get_current_win() == float, "the moved note box stayed open")
+      api.nvim_win_close(float, true)
+      assert_true(notes.count() == 2, "a dropped note was kept")
       -- Only Enter keeps a note: any other way out of the box drops it.
       api.nvim_win_set_cursor(0, { 1, 0 })
       for _, way in ipairs({ { "<Esc><Esc>", "Esc in normal mode" }, { "<Esc>:q<CR>", ":q" }, { "<Esc><C-w>p", "another window" } }) do
@@ -273,7 +304,7 @@ local function test_review_notes_follow_edits_and_become_a_message()
       -- Typed, then left in normal mode: the box is still open to measure; Enter there keeps it.
       api.nvim_feedkeys(api.nvim_replace_termcodes("<leader>vcfirst line<S-CR>second line<S-CR>" .. long, true, false, true), "mx", false)
       local box = api.nvim_get_current_win()
-      assert_true(api.nvim_win_get_config(box).relative == "win", "no note box for the long note")
+      assert_true(api.nvim_win_get_config(box).relative == "editor", "no note box for the long note")
       assert_true(#api.nvim_buf_get_lines(0, 0, -1, false) == 3, "Shift+Enter did not start new lines in the note")
       vim.wait(1000, function() return api.nvim_win_get_height(box) >= 5 end)
       local box_top, box_height = vim.fn.win_screenpos(box)[1], api.nvim_win_get_height(box)

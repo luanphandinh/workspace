@@ -39,6 +39,12 @@ make help
   - `<leader>nr` renames the tab you are in, `<leader>n<` / `<leader>n>` move it.
   - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
+- Above the agents sidebar: each agent's icon and how much of its plan is used. `[display_usage]` in the global settings turns each agent off.
+  - Claude, Codex: `42%` of the week's limit, else of the session's. Cursor: its month, `$120/$500` or `120/500` requests. `--`: nothing known yet.
+  - Claude: the limits [its status line](bin/claude-code-statusline) is given, kept in a file. Codex: the limits in its session's log. No login, no network.
+  - Cursor: asked of its dashboard with the login its CLI saved (macOS keychain, else `~/.config/cursor/auth.json`).
+  - Read when the row comes on screen and when an agent finishes a turn. Nothing runs in the background, and nothing is read while the row is not on screen.
+  - A sidebar too narrow for the row shows Cursor's month as a percentage too.
 - **Reviewing agent work:**
   - `<leader>vc`: note a line or selection in a box over it (Enter saves, Shift+Enter new line, any other way out discards); `<leader>ve` edits and `<leader>vd` deletes the note at the cursor, all of its lines; `<leader>vs` pastes all notes into the agent's prompt.
   - `<leader>vl` picks a note (Telescope), `]v`/`[v` jump between notes, `<leader>vd` deletes one, `<leader>vx` clears them.

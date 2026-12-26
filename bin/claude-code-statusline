@@ -7,10 +7,12 @@ Fields:
   rc           green when the session is connected to Remote Control, red when not
 
 Input:  Claude Code pipes a JSON blob on stdin.
-Output: one line to stdout.
+Output: one line to stdout. The rate limits in the input are also kept in a file, for the editor's
+        usage row.
 """
 
 import json
+import os
 import sys
 import traceback
 from datetime import datetime
@@ -19,6 +21,8 @@ from pathlib import Path
 ERR_LOG = Path("/tmp/claude-code-statusline.err.log")
 # Claude Code keeps one state file per process here; bridgeSessionId is set while Remote Control is connected.
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
+# Where the account's rate limits are kept: nvim/lua/luanphan/agents/plugins/claude/usage.lua reads them.
+USAGE_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-usage" / "claude.json"
 GREEN, RED, RESET = "\033[32m", "\033[31m", "\033[0m"
 
 
@@ -97,21 +101,71 @@ def render(data: dict) -> str:
     return " │ ".join(parts)
 
 
-def main():
+def progress(window):
+    """How far a window of the limits has come: when it ends, then how much of it is used. None for
+    one that does not say when it ends."""
+    ends = window.get("resets_at") if isinstance(window, dict) else None
+    if not isinstance(ends, (int, float)):
+        return None
+    used = window.get("used_percentage")
+    return (ends, used if isinstance(used, (int, float)) else 0)
+
+
+def save_rate_limits(data) -> None:
+    """Keeps the rate limits Claude Code gives: only an account with a plan gets them, and only after
+    the session's first reply. Every session saves into the one file what it saw at its own last
+    reply, so one that waited is behind the others: a window in the file stays while it has come
+    further and has not ended. The file is written when the limits change."""
+    limits = data.get("rate_limits") if isinstance(data, dict) else None
+    if not isinstance(limits, dict) or not limits:
+        return
     try:
-        sys.stdout.write(render(read_stdin_json()))
+        kept = json.loads(USAGE_FILE.read_text()).get("rate_limits")
+    except (OSError, ValueError, AttributeError):
+        kept = None
+    limits = dict(limits)
+    now = datetime.now().timestamp()
+    for name, window in (kept if isinstance(kept, dict) else {}).items():
+        was, seen = progress(window), progress(limits[name]) if name in limits else (0, 0)
+        if was and seen and was > seen and was[0] > now:
+            limits[name] = window
+    if limits == kept:
+        return
+    USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # Written beside the file and moved over it, so a reader never gets half of it.
+    temp = USAGE_FILE.with_name(f"{USAGE_FILE.name}.{os.getpid()}")
+    temp.write_text(json.dumps({"rate_limits": limits}, sort_keys=True))
+    os.replace(temp, USAGE_FILE)
+
+
+def log_error() -> None:
+    try:
+        with open(ERR_LOG, "a") as f:
+            f.write(f"--- {datetime.now().isoformat()} ---\n")
+            f.write(traceback.format_exc())
+            f.write("\n")
+    except Exception:
+        pass
+
+
+def main():
+    data = {}
+    try:
+        data = read_stdin_json()
+        sys.stdout.write(render(data))
     except Exception as e:
         # Log full traceback so we can diagnose; print a short note so the bar
         # stays visible.
-        try:
-            with open(ERR_LOG, "a") as f:
-                f.write(f"--- {datetime.now().isoformat()} ---\n")
-                f.write(traceback.format_exc())
-                f.write("\n")
-        except Exception:
-            pass
+        log_error()
         msg = str(e)[:60]
         sys.stdout.write(f"statusline err: {type(e).__name__}: {msg}")
+    # The line is out before the file is touched: Claude Code stops a status line that takes long.
+    sys.stdout.flush()
+    try:
+        save_rate_limits(data)
+    except Exception:
+        # The line is already printed: a file that cannot be written must not change it.
+        log_error()
 
 
 if __name__ == "__main__":

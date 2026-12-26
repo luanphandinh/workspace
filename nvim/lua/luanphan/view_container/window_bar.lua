@@ -11,6 +11,7 @@ local tabs = require("luanphan.view_container.tab_render")
 local pane_order = require("luanphan.view_container.pane_order")
 local jump_lists = require("luanphan.view_container.jumplist")
 local settings = require("luanphan.global_settings")
+local header_marks = api.nvim_create_namespace("LuanphanWindowBarHeader")
 local bars = vim.luanphan_window_bars or setmetatable({}, { __mode = "k" })
 vim.luanphan_window_bars = bars
 local order_save_delay = 300
@@ -722,6 +723,11 @@ function Bar:set_hidden(hidden)
   if not valid(self.win) then return end
   if hidden and api.nvim_get_current_win() == self.win then self:focus_content() end
   api.nvim_win_set_config(self.win, { hide = hidden, focusable = not hidden, mouse = not hidden })
+  if valid(self.header_win) then
+    local back = not hidden and api.nvim_win_get_config(self.header_win).hide
+    api.nvim_win_set_config(self.header_win, { hide = hidden })
+    if back then self:render_header(true) end
+  end
   if hidden then self:status_changed() else self:refresh() end
 end
 
@@ -771,6 +777,7 @@ end
 function Bar:reset()
   if valid(self.anchor) then vim.w[self.anchor].luanphan_window_bar = nil end
   self.win, self.page_win, self.page_row, self.anchor, self.rows = nil, nil, nil, nil, {}
+  self.header_win = nil
   self.cached_groups = nil
   self.rows_by_buffer, self.active_row, self.live_items = nil, nil, nil
   self.editor_focused, self.focused_window = nil, nil
@@ -778,27 +785,28 @@ function Bar:reset()
 end
 
 function Bar:close()
-  local open = { self.win, self.page_win }
+  local open = { self.win, self.page_win, self.header_win }
   self:reset()
   for _, win in pairs(open) do
     if valid(win) then api.nvim_win_close(win, true) end
   end
 end
 
--- Opens the row of tabs, or puts it at its place. Only the mouse and the panel's keys use it: it
--- never takes the focus.
-function Bar:layout_pages(anchor, frame)
+-- Opens a row of the panel, or puts it at its place: the row of tabs, or the sidebar's header. Only
+-- the mouse and the panel's keys use it: it never takes the focus.
+function Bar:layout_row(name, anchor, frame, filetype)
+  local win = self[name]
   if not frame then
-    if valid(self.page_win) then api.nvim_win_close(self.page_win, true) end
-    self.page_win = nil
+    if valid(win) then api.nvim_win_close(win, true) end
+    self[name] = nil
     return
   end
   frame = vim.tbl_extend("force", frame, { focusable = false, mouse = true })
-  if valid(self.page_win) then return api.nvim_win_set_config(self.page_win, frame) end
+  if valid(win) then return api.nvim_win_set_config(win, frame) end
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].filetype = "tab-row"
-  local win = require("luanphan.view_container.terminal").new_window(buf, false,
+  vim.bo[buf].filetype = filetype
+  win = require("luanphan.view_container.terminal").new_window(buf, false,
     vim.tbl_extend("force", frame, { style = "minimal" }))
   vim.w[win].luanphan_view_companion_anchor = anchor
   vim.wo[win].wrap = false
@@ -808,7 +816,48 @@ function Bar:layout_pages(anchor, frame)
     buffer = buf,
     callback = function() vim.schedule(function() if api.nvim_get_current_win() == win then self:focus_content() end end) end,
   })
-  self.page_win = win
+  self[name] = win
+  return win
+end
+
+-- Whether the row above the sidebar is on screen.
+function Bar:header_shown()
+  return valid(self.header_win) and not api.nvim_win_get_config(self.header_win).hide
+end
+
+-- The row above a sidebar that starts under the row of tabs: what the panel puts there
+-- (opts.header(width, appeared): `{ text, highlight }` chunks for a row of that many cells), else
+-- the sidebar's title. `appeared`: the row has just come on screen.
+function Bar:render_header(appeared)
+  if not valid(self.header_win) then return end
+  local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
+  local chunks = self.opts.header and self.opts.header(api.nvim_win_get_width(self.header_win) - 1, appeared)
+    or { { title or "", "FloatBorder" } }
+  local text, marks = " ", {}
+  for _, chunk in ipairs(chunks) do
+    if chunk[2] then marks[#marks + 1] = { #text, #text + #chunk[1], chunk[2] } end
+    text = text .. chunk[1]
+  end
+  local buf = api.nvim_win_get_buf(self.header_win)
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, { text })
+  vim.bo[buf].modifiable = false
+  api.nvim_buf_clear_namespace(buf, header_marks, 0, -1)
+  for _, mark in ipairs(marks) do
+    api.nvim_buf_set_extmark(buf, header_marks, 0, mark[1], { end_col = mark[2], hl_group = mark[3] })
+  end
+end
+
+function Bar:layout_header(anchor, frame)
+  local before = self.header_win
+  self:layout_row("header_win", anchor, frame, "window-bar-header")
+  self:render_header(self.header_win ~= before)
+end
+
+function Bar:layout_pages(anchor, frame)
+  local win = self:layout_row("page_win", anchor, frame, "tab-row")
+  -- Nil for a row that is gone or was already open.
+  if not win then return end
   self.page_row = {
     win = win, rows = {}, split = true,
     opts = {
@@ -833,15 +882,20 @@ function Bar:layout(anchor, layout)
     return
   end
   if style == "vertical" then
+    -- A sidebar with a header row says there what it is; one without it has its title in its border.
+    -- An empty title takes the border's title away when the header comes back, as a window gets taller.
     local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
-    frame = vim.tbl_extend("force", frame, { title = { { "─" .. title, "FloatBorder" } } })
+    frame = vim.tbl_extend("force", frame,
+      { title = title and not layout.header and { { "─" .. title, "FloatBorder" } } or "" })
   end
   if valid(self.win) and self.anchor == anchor and self.style == style then
     api.nvim_win_set_config(self.win, frame)
+    self:layout_header(anchor, layout.header)
     return self:layout_pages(anchor, layout.tabs)
   end
   self:close()
   self.anchor, self.style = anchor, style
+  self:layout_header(anchor, layout.header)
   self:layout_pages(anchor, layout.tabs)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"

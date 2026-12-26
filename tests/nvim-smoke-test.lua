@@ -10,6 +10,17 @@ vim.env.LUANPHAN_AGENT_HC_SESSION = "smoke-unused-" .. vim.uv.os_getpid()
 -- and allows only a short path.
 vim.env.XDG_STATE_HOME = vim.uv.fs_realpath(assert(vim.uv.fs_mkdtemp((vim.env.SMOKE_TMP or "/tmp") .. "/state-XXXXXX")))
 
+-- The usage row above the agents sidebar reads what the agents saved about their limits, and asks
+-- Cursor's service with the login its CLI saved. Here all of it is in the state folder above and
+-- holds nothing, for this Neovim and every program it starts: no test reads the user's sessions or
+-- logins, or goes on the network. A test of the row puts its own files and server there.
+vim.env.CODEX_HOME = vim.env.XDG_STATE_HOME .. "/codex"
+vim.fn.mkdir(vim.env.CODEX_HOME, "p")
+vim.env.NVIM_CURSOR_LOGIN_FILE = vim.env.XDG_STATE_HOME .. "/cursor-login.json"
+vim.env.NVIM_CURSOR_API = "http://127.0.0.1:1"
+-- A proxy named in the shell would get the requests that are for this machine.
+vim.env.NO_PROXY, vim.env.no_proxy = "127.0.0.1,localhost", "127.0.0.1,localhost"
+
 -- Headless Neovim smoke tests. Test bodies live in tests/nvim/<area>.lua.
 -- Run one test or a group of tests with ONLY="<part of the test name>".
 local dir = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/nvim/"
@@ -57,6 +68,7 @@ local agent_tests = {
   refused_quit_all = T.test_refused_quit_all_keeps_agent,
   running_command_reopen = T.test_running_command_status_after_reopen,
   default_setting = T.test_default_agent_setting,
+  usage_row = T.test_agent_usage_row,
   keys = T.test_agent_keys_invoke_cli_commands,
   lifecycle = T.test_agent_terminal_lifecycle,
   panel_shells = T.test_panel_shell_sessions,
@@ -424,6 +436,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("a refused :qa in an agent pane keeps the agent on tmux", function()
     agent_tests.refused_quit_all(repo)
+  end)
+  test("the row above the agents sidebar shows how much of each agent's plan is used", function()
+    agent_tests.usage_row(repo)
   end)
   test("a command still running in a terminal pane shows working after Neovim reopens on herdr-core", function()
     agent_tests.running_command_reopen(repo)

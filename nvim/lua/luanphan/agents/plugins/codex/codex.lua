@@ -6,6 +6,8 @@ local M = {
   status = { initial = "idle" },
   -- After a restart, opening the panel in a folder brings back every session saved there.
   restore_on_open = true,
+  -- How much of the plan is used, for the row above the agents sidebar: see agents/usage.lua.
+  usage = require("luanphan.agents.plugins.codex.usage"),
 }
 local pending = {}
 local uuid_prefix = string.rep("%x", 8) .. ("%-" .. string.rep("%x", 4)):rep(3) .. "%-" .. string.rep("%x", 5)

@@ -5,6 +5,7 @@
 local P = {}
 local view_container = require("luanphan.view_container")
 local selection = require("luanphan.agents.selection")
+local usage = require("luanphan.agents.usage")
 
 local agent_order = { "codex", "cursor", "claude", "terminal" }
 local panels = {}
@@ -19,6 +20,8 @@ end
 function P.create(opts)
   local M = {}
   local agent_key = opts.key
+  -- The workspaces sidebar, once M.window_bar() has made it.
+  local window_bar
 
   local providers = {}
   for _, name in ipairs(agent_order) do
@@ -51,6 +54,12 @@ function P.create(opts)
     hint_open = agent_key, toggle = M.toggle,
     prioritize_agent_task = function()
       return require("luanphan.global_settings").read().agent_float.prioritize_agent_task
+    end,
+    -- An agent that finishes a turn has used more of its plan.
+    on_status = function(buf, kind, status)
+      if status ~= "done" then return end
+      usage.refresh(kind, providers[kind], { thread_id = vim.b[buf].luanphan_view_thread_id },
+        window_bar ~= nil and window_bar.bar:header_shown())
     end,
     workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
     group = "LuanphanAgentPanel", startup_group = "LuanphanAgentStartup",
@@ -125,7 +134,6 @@ function P.create(opts)
   end
 
   -- Workspaces sidebar: the panel supplies the rows; selecting one goes through the workspace switcher.
-  local window_bar
   function M.window_bar()
     if window_bar then return window_bar end
     window_bar = {}
@@ -135,12 +143,18 @@ function P.create(opts)
       return M.container:with_panel_windows(function(windows) return activate(session, windows, select_opts, M) end)
     end
     window_bar.bar = M.panel.create_bar({
-      title = "Workspaces",
       filetype = "agent-window-bar",
+      -- Above the sidebar: how much of each agent's plan is used. With every agent turned off in
+      -- [display_usage], what the sidebar lists.
+      header = function(width, appeared)
+        local chunks = usage.chunks(agent_order, providers, M.panel.icon_highlight, width, appeared)
+        return #chunks > 0 and chunks or { { "Workspaces", "FloatBorder" } }
+      end,
       activate = function(item, view_mode)
         return window_bar.select_session(item.thread, view_mode and { view_mode = true } or nil)
       end,
     })
+    usage.on_change(function() window_bar.bar:render_header() end)
     return window_bar
   end
 

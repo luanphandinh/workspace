@@ -13,6 +13,8 @@ local M = {
       vim.fn.stdpath("config") .. "/lua/luanphan/agents/plugins/cursor",
     },
   },
+  -- How much of the plan is used, for the row above the agents sidebar: see agents/usage.lua.
+  usage = require("luanphan.agents.plugins.cursor.usage"),
 }
 
 local title_status = {
