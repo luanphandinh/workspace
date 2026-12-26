@@ -3490,7 +3490,7 @@ press("gT")
 assert(api.nvim_get_current_buf() == c, "gT did not go back a tab")
 api.nvim_feedkeys("3gt", "xt", false)
 assert(api.nvim_get_current_buf() == d, "3gt did not go to the third tab")
-for _, move in ipairs({ { "g2", c }, { "g3", d }, { "<D-S-h>", c }, { "<D-S-l>", d } }) do
+for _, move in ipairs({ { "<M-2>", c }, { "<M-3>", d }, { "<D-S-h>", c }, { "<D-S-l>", d } }) do
   press(move[1])
   assert(api.nvim_get_current_buf() == move[2], move[1] .. " went to the wrong tab")
 end

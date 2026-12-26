@@ -1623,6 +1623,8 @@ do
   end
   assert(not while_typing('<S-D-l>') and api.nvim_get_current_buf() == other_window, 'Cmd+Shift+L while typing did not go to the next tab')
   assert(not while_typing('<S-D-h>') and api.nvim_get_current_buf() == lower, 'Cmd+Shift+H while typing did not go back a tab')
+  assert(not while_typing('<M-2>') and api.nvim_get_current_buf() == other_window, 'Option+2 while typing did not select the second tab')
+  assert(not while_typing('<M-1>') and api.nvim_get_current_buf() == lower, 'Option+1 while typing did not select the first tab')
   assert(vim.fn.maparg('<Tab>', 't') == '', 'Tab is not left to the program while typing')
   key('<leader>e')
   press('<D-S-l>')
@@ -1630,18 +1632,18 @@ do
   press('<D-S-h>')
   assert(api.nvim_get_current_buf() == lower and #floats() == 4, 'Cmd+Shift+H did not restore the panes of the first tab')
 end
--- g and a number goes to that tab, from a pane and from the sidebar. A number without a tab does nothing.
+-- Option and a number goes to that tab, from a pane and from the sidebar. A number without a tab does nothing.
 do
   local function press(keys, buf)
     api.nvim_feedkeys(vim.keycode(keys), 'xt', false)
     assert(api.nvim_get_current_buf() == buf, keys .. ' went to the wrong tab')
   end
-  for _, move in ipairs({ { 'g2', other_window }, { 'g2', other_window }, { 'g8', other_window }, { 'g1', lower } }) do
+  for _, move in ipairs({ { '<M-2>', other_window }, { '<M-2>', other_window }, { '<M-8>', other_window }, { '<M-1>', lower } }) do
     press(unpack(move))
   end
-  assert(#floats() == 4, 'g1 did not restore the panes of the first tab')
+  assert(#floats() == 4, 'Option+1 did not restore the panes of the first tab')
   key('<leader>e')
-  press('g2', other_window)
+  press('<M-2>', other_window)
   press('g1', lower)
   assert(vim.fn.maparg('g1', 't') == '', 'g1 is not left to the program while typing')
 end

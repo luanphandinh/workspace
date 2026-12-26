@@ -769,10 +769,11 @@ function Bar:attach(buf)
   vim.keymap.set({ "n", "t" }, "<LeftMouse>", function() return self:click() end,
     vim.tbl_extend("force", opts, { expr = true }))
   if not self.opts.pages then return end
-  -- Only here: elsewhere g8 is Neovim's own, the bytes of a character.
   for index = 1, 9 do
-    vim.keymap.set("n", "g" .. index, function() self:go_to_page(index) end,
-      vim.tbl_extend("force", opts, { desc = "Go to tab " .. index }))
+    local function go_to_tab() self:go_to_page(index) end
+    local mapping = vim.tbl_extend("force", opts, { desc = "Go to tab " .. index })
+    vim.keymap.set({ "n", "t" }, "<M-" .. index .. ">", go_to_tab, mapping)
+    vim.keymap.set("n", "g" .. index, go_to_tab, mapping)
   end
   -- Also while typing in a pane.
   for key, step in pairs({ ["<D-S-h>"] = -1, ["<D-S-l>"] = 1 }) do
