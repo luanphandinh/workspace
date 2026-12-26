@@ -1865,18 +1865,17 @@ local function finishes(buf, app)
 end
 local function asked_times() return #vim.fn.readfile(root .. '/asked') end
 finishes(codex, 'codex')
--- Codex's week, though the log has its session's window first; then its session.
-shows({ codex = '65% 30%', cursor = '25% $123/$500', claude = '77%' })
+-- Codex's session comes first, followed by the week.
+shows({ codex = '30% 65%', cursor = '25% $123/$500', claude = '77%' })
 assert(asked_times() == 2, 'the service was asked with no Cursor agent finishing')
 
 -- A Cursor agent that finishes asks the service again: this plan counts requests.
 local cursor = assert(agents.new('cursor', { view_mode = true }))
 finishes(cursor, 'cursor-agent')
-shows({ codex = '65% 30%', cursor = '24% 120/500', claude = '77%' })
+shows({ codex = '30% 65%', cursor = '24% 120/500', claude = '77%' })
 assert(asked_times() == 4, 'the service was not asked once as the Cursor agent finished')
 
--- A row that is not on screen asks for nothing. It reads as it comes back: Claude's week is before
--- its session, which is gray like Codex's.
+-- A row that is not on screen asks for nothing. It reads as it comes back.
 local function toggle_sidebar()
   api.nvim_buf_call(cursor, function() vim.fn.maparg('<leader>b', 'n', false, true).callback() end)
 end
@@ -1887,9 +1886,9 @@ finishes(cursor, 'cursor-agent')
 vim.wait(300)
 assert(asked_times() == 4, 'a row that is not on screen asked the service')
 toggle_sidebar()
-shows({ codex = '65% 30%', cursor = '40% 200/500', claude = '42% 80%' })
+shows({ codex = '30% 65%', cursor = '40% 200/500', claude = '80% 42%' })
 assert(asked_times() == 6, 'the row that came back did not ask the service once')
-assert(vim.deep_equal(gray(), { ' 30%', ' 200/500', ' 80%' }), 'the gray parts of the row are ' .. vim.inspect(gray()))
+assert(vim.deep_equal(gray(), { ' 65%', ' 200/500', ' 42%' }), 'the gray parts of the row are ' .. vim.inspect(gray()))
 
 -- Every Claude session saves what it saw at its own last reply into the one file. One that waited
 -- is behind: its numbers do not replace newer ones. A later window does.
@@ -1903,12 +1902,12 @@ claude_reports({ seven_day = { used_percentage = 3, resets_at = later + 7 * 8640
 assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percentage == 3,
   'a later window was not kept: ' .. vim.inspect(kept()))
 reopen()
-shows({ codex = '65% 30%', cursor = '40% 200/500', claude = '3% 80%' })
+shows({ codex = '30% 65%', cursor = '40% 200/500', claude = '80% 3%' })
 
 -- A window that has ended starts again from nothing.
 codex_reports('2026-01-02T03:06:00.000Z', { primary = { used_percent = 90, window_minutes = 10080, resets_at = os.time() - 10 } })
 finishes(codex, 'codex')
-shows({ codex = '0%', cursor = '40% 200/500', claude = '3% 80%' })
+shows({ codex = '0%', cursor = '40% 200/500', claude = '80% 3%' })
 
 -- Each agent has its own section of the settings: what the row gives of it, and whether what is
 -- used or what is left.

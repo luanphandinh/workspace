@@ -7,6 +7,7 @@ local settings = require("luanphan.global_settings")
 
 -- Seconds a read may take. One that is busy for longer lost its answer: the next no longer waits for it.
 local PATIENCE = 60
+local window_order = { "session", "weekly", "monthly" }
 
 -- By agent: usage (what was read last), at (when), busy (when the read that is running started),
 -- stale (a turn ended since the last read started), context (the session whose turn ended last).
@@ -73,7 +74,7 @@ end
 
 -- An agent's usage as its settings ask for it: the number the row gives first, then what is gray
 -- after it, if anything.
---   "42%"        the week's window, else the session's; with both, the session's is the gray one
+--   "42%"        the first available window in display order, with the second in gray
 --   "25%"        how much of a plan with a quota; its amounts are gray, "$120/$500" or "120/500"
 --   "--"         nothing is known (yet), or the settings turn all of it off
 -- `detail`: how much of the gray part there is: "full", "short" (of a quota only the amount, "$120")
@@ -89,7 +90,7 @@ function M.texts(usage, options, detail)
     return main, detail == "short" and amount or amount .. "/" .. unit .. round(quota.limit)
   end
   local windows = {}
-  for _, name in ipairs({ "weekly", "session", "monthly" }) do
+  for _, name in ipairs(window_order) do
     local window = options[name] ~= false and usage[name]
     if window then
       -- A window that has ended starts again from nothing.
