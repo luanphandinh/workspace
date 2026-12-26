@@ -8,10 +8,11 @@ first. This page is how to do the work fast and keep the editor fast.
 1. Edit under `nvim/`. Never the installed copy.
 2. `make nvim-config`: about 1 second. It rewrites only the files that changed and asks the
    plugins' remotes only when one is not at `lazy-lock.json`.
-3. `make nvim-test ONLY="<part of a test name>"`: a few seconds. The tests load the installed
-   config, so step 2 comes first.
-4. `make nvim-test JOBS=6` before the work is done: under a minute.
-5. A script under `bin/`: `make workspace-bin`, then its `make <name>-test`. `make test` runs all.
+3. Run the smallest relevant smoke test subset with `make nvim-test ONLY="<part of a test name>"`.
+   The tests load the installed config, so step 2 comes first. Run `make nvim-test JOBS=6` only
+   when the user explicitly asks for the full suite.
+4. For a script under `bin/`, run `make workspace-bin`, then its `make <name>-test`. Run
+   `make test` only when the user explicitly asks for the full suite.
 
 A new test:
 

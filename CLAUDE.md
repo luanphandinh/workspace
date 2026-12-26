@@ -48,7 +48,9 @@ make workspace-bin
 
 ## Running tests
 
-- Run the Neovim smoke tests only through Make: `make nvim-test`, or `make nvim-test ONLY="<part of a test name>"` for a subset. Never run `nvim --headless "+luafile tests/nvim-smoke-test.lua"` by hand.
+- Run the smallest test subset that covers the change. Run a full test suite only when the user explicitly asks for it.
+- Run Neovim smoke tests through Make with `make nvim-test ONLY="<part of a test name>"`. Never run `nvim --headless "+luafile tests/nvim-smoke-test.lua"` by hand.
+- Save test output to a temporary log. Check the exit status and a short summary, then read the relevant error and surrounding lines if a test fails.
 - The Make target sets the isolation the tests depend on: the agent backend is forced to tmux and the recent-paths file is a temp file. Without it, test Neovims attach to the user's real herdr-core session, adopt the live terminals as their own panes, and a test that closes panes kills and removes them. This has destroyed every running agent session once.
 - Anything that talks to herdr-core outside the Make target (a probe, a one-off script, a new test) must set its own `HC_SESSION`, stop that core when done, and delete its state folder. The default session is the user's live work: read it, never create, label, kill, or remove terminals in it unless the user asks for that exact action.
 - The same holds for every other live resource: the user's tmux servers, saved-session folders under the Neovim state directory, and agent config. A test or probe gets its own socket, session, or temp folder.
