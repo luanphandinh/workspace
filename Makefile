@@ -22,6 +22,11 @@ alacritty_config_dir := $(shell wslpath -u '$(windows_appdata)')/alacritty
 endif
 
 lazy_command ?= restore
+# $(call mirror,<folder here>,<installed folder>): makes the installed folder a copy of the one here.
+# rsync leaves a file that did not change alone: a program that runs from the installed folder never
+# finds one missing, and Neovim keeps the Lua it compiled. Without rsync the folder is emptied first.
+mirror = mkdir -p $(2) && if command -v rsync >/dev/null 2>&1; then rsync -rlp --checksum --delete $(1)/ $(2)/; \
+	else find $(2) -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -pR $(1)/. $(2)/; fi
 shortcut_names ?=
 
 ifneq ($(IS_CI_WORKSPACE),1)
@@ -184,10 +189,8 @@ nvim: setup-deps nvim-config cleanup
 
 nvim-config: ## Install neovim configuration, theme + exentsion + plugins, ~/bin scripts, and agent settings
 nvim-config: workspace-bin agents-config
-	test -d ~/.config/nvim || mkdir -p ~/.config/nvim
-	rm -rf ~/.config/nvim/*
-	cp -r ./nvim/. ~/.config/nvim/
-	nvim --headless "+Lazy! $(lazy_command)" +qa
+	$(call mirror,./nvim,~/.config/nvim)
+	nvim --headless "+lua require('luanphan.lazy_sync')('$(lazy_command)')" +qa
 
 nvim-lock: ## Refresh nvim/lazy-lock.json from the installed Neovim config.
 	cp ~/.config/nvim/lazy-lock.json ./nvim/lazy-lock.json
@@ -279,9 +282,7 @@ skills-sync: ## Install local and external skills to all supported AI agents
 	./scripts/sync-skills.sh
 
 workspace-bin: ## Install ./bin scripts and workspace shell setup
-	test -d ~/bin || mkdir -p ~/bin
-	find ~/bin -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-	cp -r ./bin/. ~/bin/
+	$(call mirror,./bin,~/bin)
 	find ~/bin -type f -exec chmod +x {} +
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc

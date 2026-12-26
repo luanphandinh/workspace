@@ -44,9 +44,11 @@ end
 
 local tests = {}
 
-local function test(name, fn)
+-- `seconds`: about how long the test takes, given for one of 2 seconds or more, so that the
+-- Neovims that share the suite each get about the same time of it.
+local function test(name, fn, seconds)
   if vim.env.ONLY and vim.env.ONLY ~= "" and not name:find(vim.env.ONLY, 1, true) then return end
-  tests[#tests + 1] = { name = name, fn = fn }
+  tests[#tests + 1] = { name = name, fn = fn, seconds = seconds or 0.4 }
 end
 
 local search_and_navigation_tests = {
@@ -143,6 +145,8 @@ local setup_ok, setup_err = xpcall(function()
   test("worktree plugin starts lazy", function()
     T.test_worktree_plugin_starts_lazy()
   end)
+
+  test("make nvim-config restores plugins only when one is behind the lock file", T.test_plugins_at_lock_are_not_restored, 3)
 
   test("editor defaults and global mappings resolve at runtime", function()
     safe_cleanup_tests.editor_defaults()
@@ -381,29 +385,29 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("plain shells tile with agents and reopen after a restart", function()
     agent_tests.panel_shells(repo)
-  end)
+  end, 2)
   test("agents panel on herdr-core runs in hc, keeps scrollback, follows workspace switches and reopens after a restart", function()
     agent_tests.herdr_panel(repo)
-  end)
+  end, 32)
   test("tabs on herdr-core are the herdr app's, both ways and after a restart", function()
     agent_tests.herdr_tabs(repo)
-  end)
+  end, 5)
   test("floating terminal nests tabs inside global windows", agent_tests.floating_terminal)
-  test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal)
+  test("tmux terminal restores native panes across Neovim restarts", agent_tests.tmux_terminal, 5)
   test("tmux sessions all stay loaded", agent_tests.tmux_sessions)
-  test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize)
+  test("tmux terminal rebuilds inline output after resize", agent_tests.tmux_resize, 4)
   test("tmux terminal keeps escape sequences split across a repaint", agent_tests.tmux_split_sequence)
-  test("a program's painted cursor gets the terminal's real cursor", agent_tests.drawn_cursor)
+  test("a program's painted cursor gets the terminal's real cursor", agent_tests.drawn_cursor, 3)
   test("a program asking for the terminal's colors gets the colorscheme's", agent_tests.terminal_colors)
   test("tmux terminal stays in sync after showing in split windows", agent_tests.tmux_split_window)
-  test("tmux terminal recovers from steady output and failed captures", agent_tests.tmux_steady_output)
+  test("tmux terminal recovers from steady output and failed captures", agent_tests.tmux_steady_output, 3)
   test("tmux terminal repaint keeps the scroll region", agent_tests.tmux_scroll_region)
   test("tmux terminal repaint keeps a pending wrap", agent_tests.tmux_pending_wrap)
   test("terminal record dumps output and repaints", agent_tests.record_dump)
   test("terminal record keeps its size limit", agent_tests.record_limits)
   test("terminal record traces a terminal grid change", agent_tests.record_trace)
   test("agent tab switch keeps the terminal grid", agent_tests.tab_switch_grid)
-  test("claude title reports working and done", agent_tests.claude_title_status)
+  test("claude title reports working and done", agent_tests.claude_title_status, 3)
   test("agent icons keep their colors", agent_tests.icon_colors)
   test("agent window picker keeps the tiled panel together", function()
     agent_tests.tiled_workspace_picker(repo, worktree)
@@ -413,16 +417,16 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("Cursor sidebar restores exact threads across editor restarts", function()
     agent_tests.sidebar_restore(repo, "cursor")
-  end)
+  end, 2)
   test("Codex threads resume on herdr-core after the core and the editor restart", function()
     agent_tests.sidebar_restore(repo, "codex", "herdr")
-  end)
+  end, 3)
   test("Cursor chats resume on herdr-core after the core and the editor restart", function()
     agent_tests.sidebar_restore(repo, "cursor", "herdr")
-  end)
+  end, 4)
   test("Claude sessions resume on herdr-core after the core and the editor restart", function()
     agent_tests.sidebar_restore(repo, "claude", "herdr")
-  end)
+  end, 4)
   test("Claude sidebar restores exact sessions across editor restarts", function()
     agent_tests.sidebar_restore(repo, "claude")
   end)
@@ -440,22 +444,22 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("the row above the agents sidebar shows how much of each agent's plan is used", function()
     agent_tests.usage_row(repo)
-  end)
+  end, 3)
   test("a command still running in a terminal pane shows working after Neovim reopens on herdr-core", function()
     agent_tests.running_command_reopen(repo)
-  end)
+  end, 6)
   test("what a program reports while its pane attaches again on herdr-core is kept", function()
     agent_tests.reattach_reports(repo)
   end)
   test("Claude panes of three workspaces resume after herdr-core stops", function()
     agent_tests.workspaces_resume(repo, "claude", "herdr")
-  end)
+  end, 3)
   test("Claude panes of three workspaces resume after tmux stops", function()
     agent_tests.workspaces_resume(repo, "claude")
   end)
   test("Cursor panes of three workspaces resume after herdr-core stops", function()
     agent_tests.workspaces_resume(repo, "cursor", "herdr")
-  end)
+  end, 3)
   test("Cursor panes of three workspaces resume after tmux stops", function()
     agent_tests.workspaces_resume(repo, "cursor")
   end)
@@ -546,7 +550,7 @@ local setup_ok, setup_err = xpcall(function()
 
   test("lsp recursive incoming call graph", function()
     T.test_lsp_recursive_incoming_call_graph(repo)
-  end)
+  end, 3)
 
   test("json buffers format before write", function()
     T.test_json_format_keymap()
@@ -562,7 +566,7 @@ local setup_ok, setup_err = xpcall(function()
 
   test("lsp restart reattaches only the current client", function()
     lsp_lifecycle_tests.restart_current(repo, worktree)
-  end)
+  end, 3)
 
   test("workspace keymaps restart lsp for the selected directory", function()
     lsp_lifecycle_tests.switch_with_keymaps(repo, worktree)
@@ -610,7 +614,7 @@ local setup_ok, setup_err = xpcall(function()
 
   test("git diff repository bar from workspace root", function()
     T.test_git_diff_repository_bar_from_workspace_root()
-  end)
+  end, 4)
 
   test("git diff opens a workspace before its repositories' changes are read", function()
     T.test_git_diff_workspace_opens_before_changes_are_read()
@@ -647,11 +651,21 @@ if not setup_ok then
   vim.cmd("cquit")
 end
 
--- SHARD="<i>/<n>" runs the i-th of n equal blocks of consecutive tests, so n Neovims can split the
--- suite while each test still runs after the same tests it follows in a full run.
+-- SHARD="<i>/<n>" runs the i-th of n blocks of consecutive tests, so n Neovims can split the suite
+-- while each test still runs after the same tests it follows in a full run. The blocks take about
+-- the same time, going by the seconds each test says it takes: a block ends where it has its share
+-- of the time that is left.
 local shard, shards = (vim.env.SHARD or ""):match("^(%d+)/(%d+)$")
 shard, shards = tonumber(shard) or 1, tonumber(shards) or 1
-local first, last = math.floor((shard - 1) * #tests / shards) + 1, math.floor(shard * #tests / shards)
+local starts, total, left = { 1 }, 0, 0
+for _, item in ipairs(tests) do left = left + item.seconds end
+for index, item in ipairs(tests) do
+  if total > 0 and #starts < shards and total + item.seconds / 2 > left / (shards - #starts + 1) then
+    starts[#starts + 1], left, total = index, left - total, 0
+  end
+  total = total + item.seconds
+end
+local first, last = starts[shard] or #tests + 1, (starts[shard + 1] or #tests + 1) - 1
 
 -- The runner names the test that was running when it stops a shard that took too long.
 local function progress(name)

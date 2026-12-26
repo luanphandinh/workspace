@@ -1005,7 +1005,7 @@ function M.create(opts)
   -- started or one whose attach was detached.
   -- Runs on every panel toggle. Only the first listing blocks; later ones run in the background
   -- and, when they find a terminal this Neovim does not show, make the next call block again.
-  local listed, unknown_seen
+  local listed, unknown_seen, checking
   function backend.restore(callback)
     read_layout_first()
     -- What the event stream already told needs no listing: asking hc takes a noticeable moment.
@@ -1032,12 +1032,14 @@ function M.create(opts)
     end
     unknown_seen = nil
     if listed then
-      listed = "checking"
-      pcall(vim.system, { binary, "ls", "--json", "--label", panel_label }, { text = true, clear_env = true, env = environment() }, function(result)
+      -- One check at a time: showing a panel asks several times in a row.
+      if checking then return end
+      checking = pcall(vim.system, { binary, "ls", "--json", "--label", panel_label },
+        { text = true, clear_env = true, env = environment(), timeout = 5000 }, function(result)
         local list = decode(result.stdout)
         vim.schedule(function()
-          if listed ~= "checking" then return end
-          listed = true
+          checking = false
+          if not listed then return end
           local shown = {}
           for _, pane in pairs(state.buffers) do shown[pane.address] = true end
           for _, item in ipairs(list and list.terminals or {}) do

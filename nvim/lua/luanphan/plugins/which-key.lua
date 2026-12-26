@@ -22,6 +22,9 @@ return {
         { "<leader>g", group = "Git" },
         { "<leader>h", group = "Flow / git hunks", icon = { icon = "󰛢 ", color = "azure" } },
         { "<leader>k", group = "Editor" },
+        -- A group shows only in a buffer that has keys under it.
+        { "<leader>n", group = "New" },
+        { "<leader>nt", group = "New tab" },
         { "<leader>r", group = "Run", icon = { icon = " ", color = "green" } },
         { "<leader>s", group = "Settings", icon = { icon = " ", color = "yellow" } },
         { "<leader>sa", group = "Agent" },

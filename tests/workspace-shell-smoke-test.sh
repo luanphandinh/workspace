@@ -332,9 +332,21 @@ old managed block
 keep-zsh
 SH
 printf 'keep-bash\n' > "$tmp/sync-home/.bashrc"
-printf 'keep-profile\n' > "$tmp/sync-home/.profile"
+# The last line of this one has no end.
+printf 'keep-profile' > "$tmp/sync-home/.profile"
 printf '# keep-zprofile\n' > "$tmp/sync-home/.zprofile"
-HOME="$tmp/sync-home" sh "$repo_root/bin/workspace-shell-sync" >/dev/null
+# npm is slow to start: it is asked to keep the prefix once, not on every sync.
+cat > "$fakebin/npm" <<SH
+#!/bin/sh
+printf '%s\n' "\$*" >> "$tmp/npm.log"
+printf 'prefix=%s\n' "\$4" >> "\$HOME/.npmrc"
+SH
+chmod +x "$fakebin/npm"
+sync_profiles() {
+	HOME="$tmp/sync-home" PATH="$fakebin:/usr/bin:/bin" NPM_CONFIG_PREFIX="$tmp/npm-prefix" \
+		sh "$repo_root/bin/workspace-shell-sync" >/dev/null
+}
+sync_profiles
 source_line='[ -f "$HOME/bin/shell/workspace.sh" ] && . "$HOME/bin/shell/workspace.sh"'
 env_source_line='[ -r "$HOME/bin/shell/workspace-env.sh" ] && . "$HOME/bin/shell/workspace-env.sh"'
 grep -Fxq "$source_line" "$tmp/sync-home/.zshrc"
@@ -351,9 +363,10 @@ grep -Fxq 'keep-profile' "$tmp/sync-home/.profile"
 grep -Fxq '# keep-zprofile' "$tmp/sync-home/.zprofile"
 cp "$tmp/sync-home/.zshrc" "$tmp/sync-home/.zshrc.after-first-sync"
 cp "$tmp/sync-home/.zprofile" "$tmp/sync-home/.zprofile.after-first-sync"
-HOME="$tmp/sync-home" sh "$repo_root/bin/workspace-shell-sync" >/dev/null
+sync_profiles
 cmp -s "$tmp/sync-home/.zshrc" "$tmp/sync-home/.zshrc.after-first-sync"
 cmp -s "$tmp/sync-home/.zprofile" "$tmp/sync-home/.zprofile.after-first-sync"
+test "$(cat "$tmp/npm.log")" = "config set prefix $tmp/npm-prefix --location=user"
 
 if [ -n "$zsh_bin" ]; then
 	test_stage='non-interactive login zsh environment'

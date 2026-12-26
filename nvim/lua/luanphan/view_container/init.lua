@@ -476,20 +476,11 @@ function Container:navigate(win, direction)
 end
 
 -- `new_keys(sidebar)` returns the panel's { lhs, callback, desc } mappings for creating panes;
--- they share one <leader>n which-key menu.
+-- they share one <leader>n which-key menu (plugins/which-key.lua names it).
 local function bind_new_keys(buf, keys)
 	local base = { buffer = buf, silent = true, nowait = true }
 	for _, key in ipairs(keys) do
 		vim.keymap.set("n", key[1], key[2], vim.tbl_extend("force", base, { desc = key[3] }))
-	end
-	if vim.b[buf].luanphan_view_new_menu then return end
-	local ok, which_key = pcall(require, "which-key")
-	if ok then
-		which_key.add({ { "<leader>n", group = "New", buffer = buf } })
-		if vim.iter(keys):any(function(key) return vim.startswith(key[1], "<leader>nt") end) then
-			which_key.add({ { "<leader>nt", group = "New tab", buffer = buf } })
-		end
-		vim.b[buf].luanphan_view_new_menu = true
 	end
 end
 

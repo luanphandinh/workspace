@@ -16,7 +16,8 @@ The runtime instruction files carry the **same instructions**, mirrored for diff
 
 ## Neovim configuration
 
-- Neovim config lives under `nvim/` in this repository. The `nvim-config` Makefile target first runs `workspace-bin` and `agents-config` (Claude Code, Codex, and Cursor settings and hooks), then copies it to `~/.config/nvim/` and restores plugins.
+- Neovim config lives under `nvim/` in this repository. The `nvim-config` Makefile target first runs `workspace-bin` and `agents-config` (Claude Code, Codex, and Cursor settings and hooks), then copies the files that changed to `~/.config/nvim/` and restores the plugins that are not at `lazy-lock.json`.
+- Before working on it, read `nvim/lua/luanphan/README.md`: where things are, what to reuse, the fastest test loop, and the rules that keep the editor fast.
 - After editing any file under `nvim/**/*.lua`, run from the repository root:
 
 ```bash

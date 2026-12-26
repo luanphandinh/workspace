@@ -1050,6 +1050,47 @@ local function test_toggle_icons_reflect_state()
   assert_true(ok, tostring(err))
 end
 
+-- `make nvim-config` restores the plugins only when one is not at the commit its lock file names.
+-- The plugin here is a throwaway repository, and lazy.nvim keeps everything it writes in the test's
+-- folder: the real plugins, lock file and help pages are the user's.
+local function test_plugins_at_lock_are_not_restored()
+  local root = temp_root .. "/lazy-sync"
+  local source, installed = root .. "/source", root .. "/plugins/example.nvim"
+  local function commit(text)
+    write(source .. "/lua/example.lua", { "return " .. text })
+    run({ "git", "add", "." }, source)
+    run({ "git", "-c", "user.name=Example User", "-c", "user.email=example@example.invalid", "commit", "-q", "-m", text }, source)
+    return run({ "git", "rev-parse", "HEAD" }, source)[1]
+  end
+  vim.fn.mkdir(source, "p")
+  run({ "git", "init", "-q", "-b", "main" }, source)
+  local first, second = commit("1"), commit("2")
+  local function quoted(path) return string.format("%q", path) end
+  write(root .. "/sync.lua", {
+    "vim.opt.rtp:prepend(" .. quoted(vim.fn.stdpath("data") .. "/lazy/lazy.nvim") .. ")",
+    "vim.opt.rtp:prepend(" .. quoted(vim.fn.stdpath("config")) .. ")",
+    "local sync = require('luanphan.lazy_sync')",
+    "require('lazy').setup({ { url = " .. quoted(source) .. ", name = 'example.nvim' }, { 'folke/lazy.nvim', enabled = false } }, {",
+    "  root = " .. quoted(root .. "/plugins") .. ", lockfile = " .. quoted(root .. "/lazy-lock.json") .. ",",
+    "  state = " .. quoted(root .. "/state.json") .. ", readme = { enabled = false },",
+    "  rocks = { enabled = false }, pkg = { enabled = false }, change_detection = { enabled = false },",
+    "})",
+    "sync('restore')",
+  })
+  local function sync(locked)
+    write(root .. "/lazy-lock.json", { vim.json.encode({ ["example.nvim"] = { branch = "main", commit = locked } }) })
+    local output = vim.fn.system({ "env", "XDG_CONFIG_HOME=" .. root .. "/config", "XDG_DATA_HOME=" .. root .. "/data",
+      "XDG_STATE_HOME=" .. root .. "/state", "nvim", "--headless", "--clean", "+luafile " .. root .. "/sync.lua", "+qa" })
+    assert_true(vim.v.shell_error == 0, "plugin sync failed: " .. output)
+    return run({ "git", "rev-parse", "HEAD" }, installed)[1], output
+  end
+  local at, output = sync(first)
+  assert_true(at == first, "the plugin was not installed at the lock's commit")
+  assert_true(output:find("plugins are at lazy-lock.json", 1, true) ~= nil and uv.fs_stat(installed .. "/.git/FETCH_HEAD") == nil,
+    "plugins at the lock were restored again: " .. output)
+  assert_true(sync(second) == second, "a plugin behind the lock was not restored")
+end
+
 local function test_worktree_plugin_starts_lazy()
   local plugin = worktree_plugin()
   assert_true(plugin and plugin.lazy == true, "worktree plugin is not lazy")
@@ -1757,6 +1798,7 @@ return {
   test_terminal_normal_mode_shows_shortcuts = test_terminal_normal_mode_shows_shortcuts,
   test_toggle_icons_reflect_state = test_toggle_icons_reflect_state,
   test_worktree_plugin_starts_lazy = test_worktree_plugin_starts_lazy,
+  test_plugins_at_lock_are_not_restored = test_plugins_at_lock_are_not_restored,
   test_worktree_keymaps_dispatch_to_pickers = test_worktree_keymaps_dispatch_to_pickers,
   test_telescope_keymaps_dispatch_to_modules = test_telescope_keymaps_dispatch_to_modules,
   test_run_actions = test_run_actions,

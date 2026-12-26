@@ -14,15 +14,18 @@ workspace_env_file="${2:-$HOME/bin/shell/workspace-env.sh}"
 interactive_source_line='[ -f "$HOME/bin/shell/workspace.sh" ] && . "$HOME/bin/shell/workspace.sh"'
 environment_source_line='[ -r "$HOME/bin/shell/workspace-env.sh" ] && . "$HOME/bin/shell/workspace-env.sh"'
 
-# Persist the prefix for tools that invoke npm without sourcing shell startup.
-if command -v npm >/dev/null 2>&1; then
-	npm config set prefix "${NPM_CONFIG_PREFIX:-$HOME/.local}" --location=user
+# Persist the prefix for tools that invoke npm without sourcing shell startup. npm takes most of a
+# second to start, so it runs only when its config file does not have the prefix yet.
+npm_prefix="${NPM_CONFIG_PREFIX:-$HOME/.local}"
+if ! grep -Fqx "prefix=$npm_prefix" "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}" 2>/dev/null &&
+	command -v npm >/dev/null 2>&1; then
+	npm config set prefix "$npm_prefix" --location=user
 fi
 
 sync_profile() {
 	profile=$1
 	source_line=$2
-	touch "$profile"
+	[ -e "$profile" ] || : > "$profile"
 	tmp="$(mktemp -t workspace-shell-profile.XXXXXX)"
 	awk -v source_line="$source_line" '
 		$0 == "# >>> workspace-bin" {
@@ -53,17 +56,7 @@ sync_profile() {
 		}
 	' "$profile" > "$tmp"
 
-	if [ -s "$profile" ]; then
-		last_hex="$(tail -c 1 "$profile" | od -An -tx1 | tr -d ' \n')"
-		if [ "$last_hex" != "0a" ]; then
-			with_newline="$(mktemp -t workspace-shell-profile.XXXXXX)"
-			cat "$profile" > "$with_newline"
-			printf '\n' >> "$with_newline"
-			cat "$with_newline" > "$profile"
-			rm -f "$with_newline"
-		fi
-	fi
-
+	# awk ends every line it prints, so a profile whose last line has no end gets one here too.
 	if cmp -s "$tmp" "$profile"; then
 		rm -f "$tmp"
 		printf 'workspace-bin: unchanged %s\n' "$profile"

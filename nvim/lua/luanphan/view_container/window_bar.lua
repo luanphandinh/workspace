@@ -20,6 +20,19 @@ local function valid(win)
   return win and api.nvim_win_is_valid(win)
 end
 
+-- A buffer for one of the bar's windows. Its file type is set without the FileType event:
+-- nothing is set up for these types, and the event makes Neovim look for file type plugins,
+-- indent rules and syntax in every runtime folder each time a panel is shown.
+local function scratch_buffer(filetype)
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  local ignored = vim.o.eventignore
+  vim.opt.eventignore:append("FileType")
+  vim.bo[buf].filetype = filetype
+  vim.o.eventignore = ignored
+  return buf
+end
+
 function Bar:visible()
   return valid(self.win) and not api.nvim_win_get_config(self.win).hide
 end
@@ -803,9 +816,7 @@ function Bar:layout_row(name, anchor, frame, filetype)
   end
   frame = vim.tbl_extend("force", frame, { focusable = false, mouse = true })
   if valid(win) then return api.nvim_win_set_config(win, frame) end
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].filetype = filetype
+  local buf = scratch_buffer(filetype)
   win = require("luanphan.view_container.terminal").new_window(buf, false,
     vim.tbl_extend("force", frame, { style = "minimal" }))
   vim.w[win].luanphan_view_companion_anchor = anchor
@@ -897,9 +908,7 @@ function Bar:layout(anchor, layout)
   self.anchor, self.style = anchor, style
   self:layout_header(anchor, layout.header)
   self:layout_pages(anchor, layout.tabs)
-  local buf = api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].filetype = self.opts.filetype or "window-bar"
+  local buf = scratch_buffer(self.opts.filetype or "window-bar")
   self.win = require("luanphan.view_container.terminal").new_window(buf, false,
     vim.tbl_extend("force", frame, { style = "minimal" }))
   vim.w[self.win].luanphan_view_companion_anchor = anchor
