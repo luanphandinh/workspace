@@ -24,6 +24,27 @@ rm -f -- "$f"
 exec "$@"
 ]]
 
+-- What a program tells its terminal about itself (its session, a title, a status: OSC sequences)
+-- is on no screen. Returns the whole ones in `data` as one string, and the start of one that
+-- `data` ends inside. Left out: a hyperlink, which colors the text after it, and a question,
+-- which the terminal would answer.
+local function reports(data)
+  local found, at = {}, 1
+  while true do
+    local start = data:find("\27]", at, true)
+    if not start then return table.concat(found), data:sub(-1) == "\27" and "\27" or "" end
+    local stop = data:find("[\7\27]", start + 2)
+    if not stop or (stop == #data and data:byte(stop) == 27) then
+      return table.concat(found), #data - start < 65536 and data:sub(start) or ""
+    end
+    local finish = data:byte(stop) == 7 and stop or data:byte(stop + 1) == 92 and stop + 1 or nil
+    local body = data:sub(start + 2, stop - 1)
+    if finish and not body:find("^8;") and not body:find(";%?$") then found[#found + 1] = data:sub(start, finish) end
+    -- Another escape inside one ends it without a report.
+    at = finish and finish + 1 or stop
+  end
+end
+
 function M.create(opts)
   local state = (opts.state_key and vim[opts.state_key]) or { buffers = {} }
   if opts.state_key then vim[opts.state_key] = state end
@@ -494,40 +515,69 @@ function M.create(opts)
       replaced = nil
     end
     local held = { data = {}, since = vim.uv.now(), flushed = vim.uv.now(), timer = vim.uv.new_timer() }
+    local function release()
+      if not held then return end
+      held.timer:stop()
+      held.timer:close()
+      held = nil
+    end
+    -- An attach that another one takes over from is the only one the program's output reaches
+    -- until hc sends the new one its screen, and that screen has none of what the program
+    -- reported meanwhile. So until the new screen is in, the reports in the output of the
+    -- attaches before it still go to the terminal (twice, when both attaches got one).
+    local shown, cut
+    local function keep_reports(data)
+      if not pane.job or pane.painted == pane.job or state.buffers[pane.bufnr] ~= pane then return end
+      -- One can start at the end of the last output this attach showed.
+      if shown then cut, shown = drawn_cursor.unfinished_tail(shown), nil end
+      local found
+      found, cut = reports((cut or "") .. data)
+      -- After a cancel: the terminal may be inside a sequence that was cut off.
+      if found ~= "" then pcall(api.nvim_chan_send, pane.term, "\24" .. found) end
+    end
     local function flush()
       if not held then return end
       local data = table.concat(held.data)
       held.data, held.flushed = {}, vim.uv.now()
-      if data:find(screen_start, 1, true) then pane.whole = job end
-      if pane.whole == job or vim.uv.now() - held.since > 1000 or pane.job ~= job then
-        held.timer:stop()
-        held.timer:close()
-        held = nil
+      local whole = data:find(screen_start, 1, true) ~= nil
+      if whole and pane.job == job then pane.whole = job end
+      if whole or vim.uv.now() - held.since > 1000 then
+        release()
         stop_replaced()
       end
-      if pane.job == job and data ~= "" then show_output(pane, job, data) end
+      if pane.job ~= job then return keep_reports(data) end
+      if data ~= "" then
+        shown = data
+        show_output(pane, job, data)
+      end
       -- Only now: hc greets a client a few milliseconds before the screen, and lines that change
       -- in between are still those of the size before.
-      if not held and pane.job == job then pane.painted = job end
+      if not held then pane.painted = job end
     end
     job = vim.fn.jobstart({ binary, "attach", pane.address, "--history", tostring(history) }, {
       pty = true, width = width, height = height, clear_env = true, env = environment(),
       on_stdout = function(_, data)
-        if pane.job ~= job then return end
         local chunk = table.concat(data, "\n")
-        if not held then return show_output(pane, job, chunk) end
-        held.data[#held.data + 1] = chunk
-        if vim.uv.now() - held.flushed >= 50 then return flush() end
-        held.timer:stop()
-        held.timer:start(5, 0, vim.schedule_wrap(flush))
+        if held then
+          held.data[#held.data + 1] = chunk
+          if vim.uv.now() - held.flushed >= 50 then return flush() end
+          held.timer:stop()
+          held.timer:start(5, 0, vim.schedule_wrap(flush))
+        elseif pane.job == job then
+          shown = chunk
+          show_output(pane, job, chunk)
+        else
+          keep_reports(chunk)
+        end
       end,
       on_exit = function()
+        release()
         stop_replaced()
         attach_ended(pane, job)
       end,
     })
     if job <= 0 then
-      held.timer:close()
+      release()
       stop_replaced()
       return false
     end

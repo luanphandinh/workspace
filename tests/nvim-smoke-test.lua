@@ -64,6 +64,7 @@ local agent_tests = {
   cli_commands = T.test_agent_cli_commands_available,
   sidebar_restore = T.test_agent_sidebar_restore,
   workspaces_resume = T.test_agent_workspaces_resume,
+  reattach_reports = T.test_reports_kept_while_reattaching,
   repeat_at_edge = T.test_terminal_repeat_at_edge,
   refused_quit_all = T.test_refused_quit_all_keeps_agent,
   running_command_reopen = T.test_running_command_status_after_reopen,
@@ -442,6 +443,9 @@ local setup_ok, setup_err = xpcall(function()
   end)
   test("a command still running in a terminal pane shows working after Neovim reopens on herdr-core", function()
     agent_tests.running_command_reopen(repo)
+  end)
+  test("what a program reports while its pane attaches again on herdr-core is kept", function()
+    agent_tests.reattach_reports(repo)
   end)
   test("Claude panes of three workspaces resume after herdr-core stops", function()
     agent_tests.workspaces_resume(repo, "claude", "herdr")

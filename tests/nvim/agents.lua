@@ -1954,6 +1954,80 @@ assert(vim.wait(5000, function() return row() == ' Workspaces' end, 20), 'with e
   assert_true(ok, tostring(output))
 end
 
+-- A second pane starts at the first one's size and attaches again at its tile's. Until hc sends
+-- the new attach its screen, the program's output reaches the old attach only: a long moment on a
+-- busy machine. What the program reports in it (its session, its title) still arrives.
+local function test_reports_kept_while_reattaching(repo)
+  local hc = vim.fn.exepath("herdr-core")
+  if hc == "" then hc = vim.fn.expand("~/.local/bin/herdr-core") end
+  if vim.fn.executable(hc) ~= 1 then return end
+  -- Its own hc session: the default one is the user's running work.
+  local hc_session = "ra" .. uv.os_getpid()
+  local root = temp_root .. "/reattach-reports"
+  -- hc, with a late start for an attach that takes over from another one (the only kind that
+  -- asks for no history). It names the terminal first.
+  write_executable(root .. "/bin/slow-hc", {
+    "#!/bin/sh",
+    'if [ "$1" = attach ] && [ "$4" = 0 ]; then',
+    '  echo "$2" >> "$TEST_AGENT_LOG.attaching"',
+    "  sleep 2",
+    "fi",
+    "exec " .. vim.fn.shellescape(hc) .. ' "$@"',
+  })
+  -- As Claude: the session start hook reports the session. The pane that is told to wait does so
+  -- once its own terminal is being attached to again.
+  write_executable(root .. "/bin/claude", {
+    "#!/bin/sh",
+    '[ "$1" = "--plugin-dir" ] || exit 1',
+    'hook="$2/hooks/record-session"',
+    'if [ -n "$TEST_AGENT_WAIT" ]; then',
+    "  i=0",
+    [[  until grep -qx "$(cat "$TEST_AGENT_LOG.pane" 2>/dev/null)" "$TEST_AGENT_LOG.attaching" 2>/dev/null || [ "$i" -ge 100 ]; do]],
+    "    i=$((i + 1))",
+    "    sleep 0.05",
+    "  done",
+    "fi",
+    [[printf '{"hook_event_name":"SessionStart","source":"startup","session_id":"%s"}\n' "$TEST_AGENT_THREAD" | "$hook"]],
+    'printf "\\033]0;✳ Example %s\\007" "${TEST_AGENT_THREAD##*-}"',
+    "exec cat",
+  })
+  local script = root .. "/session.lua"
+  write(script, {
+    "local root = " .. string.format("%q", root),
+    "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
+    "vim.g.luanphan_default_agent_file = root .. '/default'",
+    "vim.g.luanphan_recent_paths_file = root .. '/recent'",
+    "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
+    "vim.env.TEST_AGENT_LOG = root .. '/invocations'",
+    "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
+    "vim.o.columns = 160",
+    "vim.cmd.cd(root)",
+    "local agents = require('luanphan.agents.main')",
+    "local function reported(buf, id)",
+    "  return vim.wait(10000, function() return vim.b[buf].luanphan_view_thread_id == id end)",
+    "end",
+    "vim.env.TEST_AGENT_THREAD = '00000000-0001-4000-8000-000000000001'",
+    "local first = assert(agents.new('claude'))",
+    "assert(reported(first, vim.env.TEST_AGENT_THREAD), 'the first pane did not report its session')",
+    "vim.env.TEST_AGENT_THREAD, vim.env.TEST_AGENT_WAIT = '00000000-0002-4000-8000-000000000002', '1'",
+    "local second = assert(agents.new('claude'))",
+    "local address = vim.b[second].luanphan_hc_terminal",
+    "vim.fn.writefile({ address }, vim.env.TEST_AGENT_LOG .. '.pane')",
+    "assert(reported(second, vim.env.TEST_AGENT_THREAD), 'a session reported while its pane attached again was lost')",
+    "assert(vim.wait(5000, function() return (vim.b[second].term_title or ''):find('Example 000000000002', 1, true) ~= nil end),",
+    "  'a title set while its pane attached again was lost: ' .. tostring(vim.b[second].term_title))",
+    "assert(vim.list_contains(vim.fn.readfile(vim.env.TEST_AGENT_LOG .. '.attaching'), address),",
+    "  'the second pane never attached again: the report was not made while it did')",
+    "os.exit(0)",
+  })
+  local output = vim.fn.systemlist("export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. hc_session
+    .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(root .. "/bin/slow-hc") .. "; " .. child_nvim_luafile_command(repo, script))
+  local ok = vim.v.shell_error == 0
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = hc_session } }):wait()
+  assert_true(ok, table.concat(output, "\n"))
+end
+
 -- Agents in three workspaces come back after the backend is gone (a reboot): every pane in its
 -- own workspace, in any order.
 local function test_agent_workspaces_resume(repo, agent, backend)
@@ -3618,6 +3692,7 @@ return {
   test_leader_a_sends_visual_selection_to_active_agent = test_leader_a_sends_visual_selection_to_active_agent,
   test_agent_sidebar_restore = test_agent_sidebar_restore,
   test_agent_workspaces_resume = test_agent_workspaces_resume,
+  test_reports_kept_while_reattaching = test_reports_kept_while_reattaching,
   test_agent_usage_row = test_agent_usage_row,
   test_terminal_repeat_at_edge = test_terminal_repeat_at_edge,
   test_refused_quit_all_keeps_agent = test_refused_quit_all_keeps_agent,
