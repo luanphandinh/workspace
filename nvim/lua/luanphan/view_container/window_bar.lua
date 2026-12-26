@@ -777,7 +777,7 @@ function Bar:attach(buf)
   end
   -- Also while typing in a pane.
   require("luanphan.keybindings").bind_buffer(buf, "bar_tabs", function(map)
-    local nav = require("luanphan.keybindings").read().agent_navigation
+    local nav = require("luanphan.keybindings").read().view_container_navigation
     map({ "n", "t" }, nav.prev_tab_insert, function() self:cycle_page(-1) end,
       vim.tbl_extend("force", opts, { desc = "Previous tab" }))
     map({ "n", "t" }, nav.next_tab_insert, function() self:cycle_page(1) end,
@@ -968,7 +968,7 @@ function Bar:layout(anchor, layout)
   end
   local cycle_session = self.opts.cycle_session
   require("luanphan.keybindings").bind_buffer(buf, "sidebar_nav", function(map)
-    local nav = require("luanphan.keybindings").read().agent_navigation
+    local nav = require("luanphan.keybindings").read().view_container_navigation
     map("n", nav.move_pane_down, function() self:move(1) end,
       vim.tbl_extend("force", opts, { desc = "Move sidebar item down" }))
     map("n", nav.move_pane_up, function() self:move(-1) end,

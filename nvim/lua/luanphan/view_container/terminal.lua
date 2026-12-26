@@ -197,7 +197,7 @@ end
 function M.bind_navigation(buf, navigate)
   local opts = { buffer = buf, silent = true, nowait = true }
   require("luanphan.keybindings").bind_buffer(buf, "pane_focus", function(map)
-    local nav = require("luanphan.keybindings").read().agent_navigation
+    local nav = require("luanphan.keybindings").read().view_container_navigation
     for direction, name in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
       map("n", nav["focus_pane_" .. name], function()
         local win = api.nvim_get_current_win()

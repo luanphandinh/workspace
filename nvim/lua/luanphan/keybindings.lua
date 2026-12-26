@@ -4,7 +4,7 @@ local M = {}
 
 local SECTIONS = {
   {
-    name = "agent_navigation",
+    name = "view_container_navigation",
     comment = '# Comment out a key (or set it to "") to disable it. Save to apply live.',
     { "cycle_tab", "<Tab>" },
     { "cycle_tab_prev", "<S-Tab>" },
@@ -66,11 +66,42 @@ local function default_lines(section, mentioned)
   return lines
 end
 
+local function migrate_section_names(lines)
+  local has_new = false
+  for _, line in ipairs(lines) do
+    if vim.trim((line:gsub("#.*$", ""))) == "[view_container_navigation]" then has_new = true break end
+  end
+  local changed, i = false, 1
+  while i <= #lines do
+    if vim.trim((lines[i]:gsub("#.*$", ""))) == "[agent_navigation]" then
+      changed = true
+      if not has_new then
+        lines[i] = lines[i]:gsub("%[agent_navigation%]", "[view_container_navigation]", 1)
+        has_new = true
+        i = i + 1
+      else
+        table.remove(lines, i)
+        while lines[i] and not vim.trim((lines[i]:gsub("#.*$", ""))):match("^%[[^%]]+%]$") do
+          table.remove(lines, i)
+        end
+        if i > 1 and vim.trim(lines[i - 1]) == "" and (not lines[i] or vim.trim(lines[i]) == "") then
+          table.remove(lines, i - 1)
+          i = i - 1
+        end
+      end
+    else
+      i = i + 1
+    end
+  end
+  return changed
+end
+
 -- Creates the file when missing, and appends only keys that do not appear (active or commented).
 function M.ensure_config(path)
   path = path or M.config_path()
   local exists = vim.fn.filereadable(path) == 1
   local lines = exists and vim.fn.readfile(path) or {}
+  local changed = migrate_section_names(lines) or not exists
   local mentioned, last_line = {}, {}
   each_line(lines, function(section, key, _, _, index)
     mentioned[section] = mentioned[section] or {}
@@ -97,7 +128,7 @@ function M.ensure_config(path)
     end
   end
 
-  if not exists or #result > #lines then
+  if changed or #result > #lines then
     vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
     local ok, code = pcall(vim.fn.writefile, result, path)
     if not ok or code ~= 0 then

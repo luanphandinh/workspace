@@ -133,9 +133,9 @@ local function map_editor_tile_key(key, action, value, fallback, tracked)
   end, { expr = true, silent = true })
   if tracked then bound_editor_tile_keys[#bound_editor_tile_keys + 1] = key end
 end
-local function apply_agent_navigation_keys()
+local function apply_view_container_navigation_keys()
   clear_editor_tile_keys()
-  local nav = require("luanphan.keybindings").read().agent_navigation
+  local nav = require("luanphan.keybindings").read().view_container_navigation
   for _, direction in ipairs({ "h", "j", "k", "l" }) do
     vim.keymap.set("n", "<C-" .. direction .. ">", "<C-w>" .. direction, { silent = true })
   end
@@ -156,8 +156,8 @@ local function apply_agent_navigation_keys()
   map_editor_tile_key(nav.cycle_pane, "tile", 1, nil, true)
   map_editor_tile_key(nav.cycle_pane_prev, "tile", -1, nil, true)
 end
-apply_agent_navigation_keys()
-require("luanphan.keybindings").on_change(apply_agent_navigation_keys)
+apply_view_container_navigation_keys()
+require("luanphan.keybindings").on_change(apply_view_container_navigation_keys)
 -- Cmd+digit: sent by Neovide, and by a terminal that reports the Cmd key (kitty).
 for index = 1, 9 do
   vim.keymap.set({ "n", "t" }, "<D-" .. index .. ">", function()

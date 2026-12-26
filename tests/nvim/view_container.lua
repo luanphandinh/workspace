@@ -1875,7 +1875,7 @@ vim.fn.writefile({ '[floating_terminal]', 'backend = "shell"' }, vim.g.luanphan_
 require('lazy').load({ plugins = { 'luanphan-floating-terminal' } })
 
 local kb = require('luanphan.keybindings')
-local defaults = kb.read().agent_navigation
+local defaults = kb.read().view_container_navigation
 assert(defaults.cycle_tab == '<Tab>' and defaults.cycle_tab_prev == '<S-Tab>', 'default cycle_tab missing')
 assert(defaults.cycle_pane == nil and defaults.cycle_pane_prev == nil, 'cycle_pane should be commented out by default')
 assert(defaults.focus_pane_left == '<C-h>' and defaults.focus_pane_right == '<C-l>', 'default focus_pane keys missing')
@@ -1920,7 +1920,7 @@ assert(api.nvim_get_current_buf() == pane_b, 'default <C-l> did not focus right 
 
 -- Live rebind via saving keybindings.toml: comment out cycle_tab, enable cycle_pane, rebind focus_pane_left/right.
 local updated = {
-  '[agent_navigation]',
+  '[view_container_navigation]',
   '# cycle_tab = "<Tab>"',
   '# cycle_tab_prev = "<S-Tab>"',
   'cycle_pane = "<Tab>"',
@@ -1943,7 +1943,7 @@ api.nvim_buf_call(kb_buf, function() vim.cmd('silent write') end)
 
 -- ensure_config must not re-add commented-out cycle_tab.
 kb.ensure_config()
-local reread = kb.read().agent_navigation
+local reread = kb.read().view_container_navigation
 assert(reread.cycle_tab == nil and reread.cycle_pane == '<Tab>', 'commented cycle_tab was re-added or cycle_pane not read')
 
 -- Already-open panes rebind live: <Tab> cycles panes inside tab 1, <M-h>/<M-l> focus tiles & sidebar.

@@ -638,7 +638,7 @@ end
 
 function Container:bind_tile_moves(bufnr, context)
 	require("luanphan.keybindings").bind_buffer(bufnr, "tile_moves", function(map)
-		local nav = require("luanphan.keybindings").read().agent_navigation
+		local nav = require("luanphan.keybindings").read().view_container_navigation
 		for direction, label in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
 			map("n", nav["move_pane_" .. label], function() self:move_tile(direction, context) end,
 				{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
@@ -703,7 +703,7 @@ function Container:bind(bufnr, context)
 	local opts = { buffer = bufnr, silent = true, nowait = true }
 	if self.opts.paged then
 		require("luanphan.keybindings").bind_buffer(bufnr, "container_tabs", function(map)
-			local nav = require("luanphan.keybindings").read().agent_navigation
+			local nav = require("luanphan.keybindings").read().view_container_navigation
 			for _, spec in ipairs({
 				{ nav.cycle_tab, 1 }, { nav.cycle_tab_prev, -1 },
 				{ nav.next_tab, 1 }, { nav.prev_tab, -1 },
