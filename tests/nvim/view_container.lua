@@ -661,11 +661,30 @@ local function test_agent_view_container(repo)
     assert_true(vim.api.nvim_get_current_win() == main, "toggling the sidebar took focus from the terminal")
     invoke_map("<leader>e")
     assert_true(vim.api.nvim_get_current_win() == sidebar, "<leader>e did not focus the sidebar")
-    assert_true(vim.wo[sidebar].winhighlight:find("FloatBorder:DiagnosticOk", 1, true),
+    -- What a window shows a highlight as: its own choice for it, else the highlight itself.
+    local function shown(win, group)
+      local target = group
+      for from, to in vim.wo[win].winhighlight:gmatch("([^,:]+):([^,:]+)") do
+        if from == group then target = to end
+      end
+      local highlight = vim.api.nvim_get_hl(0, { name = target })
+      while highlight.link do highlight = vim.api.nvim_get_hl(0, { name = highlight.link }) end
+      return highlight
+    end
+    -- A colorscheme that gives floats their own background: the sidebar still has the panes'.
+    local float_colors, pane_background = vim.api.nvim_get_hl(0, { name = "NormalFloat" }), shown(main, "NormalFloat").bg
+    vim.api.nvim_set_hl(0, "NormalFloat", { fg = 0xeeeeee, bg = 0x445566 })
+    assert_true(pane_background ~= nil and pane_background ~= 0x445566, "the pane has no background of its own to compare with")
+    assert_true(shown(sidebar, "FloatBorder").fg == shown(sidebar, "DiagnosticOk").fg,
       "focused sidebar did not get a green border")
+    assert_true(shown(sidebar, "NormalFloat").bg == pane_background, "the focused sidebar does not have the panes' background")
     invoke_map("<leader>e")
     assert_true(vim.api.nvim_get_current_win() == main, "<leader>e did not return from the sidebar to the terminal")
-    assert_true(vim.wo[sidebar].winhighlight == "CursorLine:Visual", "sidebar kept its focus color after leaving")
+    assert_true(shown(sidebar, "FloatBorder").fg ~= shown(sidebar, "DiagnosticOk").fg,
+      "sidebar kept its focus color after leaving")
+    assert_true(shown(sidebar, "NormalFloat").bg == pane_background and shown(sidebar, "FloatBorder").bg == pane_background,
+      "the sidebar and its border do not have the panes' background: " .. vim.wo[sidebar].winhighlight)
+    vim.api.nvim_set_hl(0, "NormalFloat", float_colors)
 
     invoke_map("<leader>sg")
     local settings_buf = vim.api.nvim_get_current_buf()

@@ -9,6 +9,19 @@ local window_title = "LuanphanWindowBarTitle"
 local finished_row = "LuanphanWindowBarFinished"
 local tab_heading = "LuanphanWindowBarTab"
 local tab_pane, active_tab_pane = "LuanphanWindowBarTabPane", "LuanphanWindowBarTabPaneActive"
+-- The sidebar's border: the color of a float's border on the panes' background.
+M.border = "LuanphanWindowBarBorder"
+
+-- A highlight's own colors, at the end of its links. Not nvim_get_hl's `link = false`: that one
+-- goes through what the window the cursor is in shows the highlight as.
+local function colors(name)
+  local highlight = api.nvim_get_hl(0, { name = name })
+  for _ = 1, 8 do
+    if not highlight.link then break end
+    highlight = api.nvim_get_hl(0, { name = highlight.link })
+  end
+  return highlight
+end
 
 local function set_title_highlight()
   local directory = api.nvim_get_hl(0, { name = "Directory", link = false })
@@ -22,6 +35,7 @@ local function set_title_highlight()
   api.nvim_set_hl(0, tab_heading, { fg = normal.fg })
   api.nvim_set_hl(0, tab_pane, { fg = api.nvim_get_hl(0, { name = "Comment", link = false }).fg })
   api.nvim_set_hl(0, active_tab_pane, { fg = normal.fg, bold = true })
+  api.nvim_set_hl(0, M.border, { fg = colors("FloatBorder").fg, bg = colors("Normal").bg })
 end
 
 set_title_highlight()

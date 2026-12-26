@@ -148,7 +148,7 @@ function P.create(opts)
       -- its settings, what the sidebar lists.
       header = function(width, appeared)
         local chunks = usage.chunks(agent_order, providers, M.panel.icon_highlight, width, appeared)
-        return #chunks > 0 and chunks or { { "Workspaces", "FloatBorder" } }
+        return #chunks > 0 and chunks or { { "Workspaces" } }
       end,
       activate = function(item, view_mode)
         return window_bar.select_session(item.thread, view_mode and { view_mode = true } or nil)

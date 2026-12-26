@@ -832,7 +832,7 @@ function Bar:render_header(appeared)
   if not valid(self.header_win) then return end
   local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
   local chunks = self.opts.header and self.opts.header(api.nvim_win_get_width(self.header_win) - 1, appeared)
-    or { { title or "", "FloatBorder" } }
+    or { { title or "" } }
   local text, marks = " ", {}
   for _, chunk in ipairs(chunks) do
     if chunk[2] then marks[#marks + 1] = { #text, #text + #chunk[1], chunk[2] } end
@@ -886,7 +886,7 @@ function Bar:layout(anchor, layout)
     -- An empty title takes the border's title away when the header comes back, as a window gets taller.
     local title = type(self.opts.title) == "function" and self.opts.title() or self.opts.title
     frame = vim.tbl_extend("force", frame,
-      { title = title and not layout.header and { { "─" .. title, "FloatBorder" } } or "" })
+      { title = title and not layout.header and { { "─" .. title, sidebar.border } } or "" })
   end
   if valid(self.win) and self.anchor == anchor and self.style == style then
     api.nvim_win_set_config(self.win, frame)
@@ -908,15 +908,17 @@ function Bar:layout(anchor, layout)
   vim.wo[self.win].winfixbuf = true
   if style == "vertical" then
     local win = self.win
-    local highlights = "CursorLine:Visual"
+    -- The sidebar has the background of the panes, also under its border: only a tab or a pane
+    -- that is not the active one is dim. Its border is green while the cursor is in it.
+    local highlights = "NormalFloat:Normal,CursorLine:Visual,FloatBorder:"
     vim.wo[self.win].cursorline = true
     vim.wo[self.win].cursorlineopt = "line"
-    vim.wo[self.win].winhighlight = highlights
+    vim.wo[self.win].winhighlight = highlights .. sidebar.border
     api.nvim_create_autocmd({ "WinEnter", "WinLeave" }, {
       buffer = buf,
       callback = function(ev)
         if valid(win) then
-          vim.wo[win].winhighlight = ev.event == "WinEnter" and highlights .. ",FloatBorder:DiagnosticOk" or highlights
+          vim.wo[win].winhighlight = highlights .. (ev.event == "WinEnter" and "DiagnosticOk" or sidebar.border)
         end
       end,
     })
