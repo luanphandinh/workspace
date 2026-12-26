@@ -1797,7 +1797,7 @@ end
 
 local codex = assert(agents.new('codex', { view_mode = true, thread_id = session, args = { 'resume', session } }))
 -- Nothing saved yet by Codex or Claude; Cursor's service is asked as the row is drawn.
-shows({ codex = '--', cursor = '25% $123/$500', claude = '--' })
+shows({ codex = '--', cursor = 'M25% $123/$500', claude = '--' })
 local asked = vim.fn.readfile(root .. '/asked')
 assert(#asked == 2 and asked[1] == '/api/usage-summary|WorkosCursorSessionToken=user_42%3A%3A' .. login
   and asked[2] == '/api/usage?user=user_42|WorkosCursorSessionToken=user_42%3A%3A' .. login,
@@ -1819,7 +1819,7 @@ codex_reports('2026-01-02T03:04:05.000Z', { primary = { used_percent = 99, windo
   vim.env.CODEX_HOME .. '/sessions/2026/01/02/rollout-2026-01-02T03-04-06-00000000-0003-4000-8000-000000000003.jsonl')
 codex_reports('2026-01-02T03:04:06.000Z', { primary = { used_percent = 12.4, window_minutes = 10080, resets_at = later } })
 reopen()
-shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' })
+shows({ codex = 'W12%', cursor = 'M25% $123/$500', claude = '77%' })
 local colors = {}
 for _, mark in ipairs(api.nvim_buf_get_extmarks(api.nvim_win_get_buf(header()), -1, 0, -1, { details = true })) do
   colors[row():sub(mark[3] + 1, mark[4].end_col)] = mark[4].hl_group
@@ -1841,16 +1841,16 @@ local function wide(columns)
   vim.o.columns = columns
   api.nvim_exec_autocmds('VimResized', {})
 end
-wide(100)
-shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' }, ' ')
-wide(92)
-shows({ codex = '12%', cursor = '25% $123', claude = '77%' })
-wide(76)
-shows({ codex = '12%', cursor = '25%', claude = '77%' })
-wide(62)
-shows({ codex = '12%', cursor = '25%', claude = '77%' }, ' ')
+wide(108)
+shows({ codex = 'W12%', cursor = 'M25% $123/$500', claude = '77%' }, ' ')
+wide(98)
+shows({ codex = 'W12%', cursor = 'M25% $123', claude = '77%' })
+wide(83)
+shows({ codex = 'W12%', cursor = 'M25%', claude = '77%' })
+wide(70)
+shows({ codex = 'W12%', cursor = 'M25%', claude = '77%' }, ' ')
 wide(160)
-shows({ codex = '12%', cursor = '25% $123/$500', claude = '77%' })
+shows({ codex = 'W12%', cursor = 'M25% $123/$500', claude = '77%' })
 -- The quota's own numbers are gray next to its percentage.
 local function gray()
   local parts = {}
@@ -1870,13 +1870,13 @@ end
 local function asked_times() return #vim.fn.readfile(root .. '/asked') end
 finishes(codex, 'codex')
 -- Codex's session comes first, followed by the week.
-shows({ codex = '30% 65%', cursor = '25% $123/$500', claude = '77%' })
+shows({ codex = '30% W65%', cursor = 'M25% $123/$500', claude = '77%' })
 assert(asked_times() == 2, 'the service was asked with no Cursor agent finishing')
 
 -- A Cursor agent that finishes asks the service again: this plan counts requests.
 local cursor = assert(agents.new('cursor', { view_mode = true }))
 finishes(cursor, 'cursor-agent')
-shows({ codex = '30% 65%', cursor = '24% 120/500', claude = '77%' })
+shows({ codex = '30% W65%', cursor = 'M24% 120/500', claude = '77%' })
 assert(asked_times() == 4, 'the service was not asked once as the Cursor agent finished')
 
 -- A row that is not on screen asks for nothing. It reads as it comes back.
@@ -1890,9 +1890,9 @@ finishes(cursor, 'cursor-agent')
 vim.wait(300)
 assert(asked_times() == 4, 'a row that is not on screen asked the service')
 toggle_sidebar()
-shows({ codex = '30% 65%', cursor = '40% 200/500', claude = '80% 42%' })
+shows({ codex = '30% W65%', cursor = 'M40% 200/500', claude = '80% W42%' })
 assert(asked_times() == 6, 'the row that came back did not ask the service once')
-assert(vim.deep_equal(gray(), { ' 65%', ' 200/500', ' 42%' }), 'the gray parts of the row are ' .. vim.inspect(gray()))
+assert(vim.deep_equal(gray(), { ' W65%', ' 200/500', ' W42%' }), 'the gray parts of the row are ' .. vim.inspect(gray()))
 
 -- Every Claude session saves what it saw at its own last reply into the one file. One that waited
 -- is behind: its numbers do not replace newer ones. A later window does.
@@ -1906,12 +1906,12 @@ claude_reports({ seven_day = { used_percentage = 3, resets_at = later + 7 * 8640
 assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percentage == 3,
   'a later window was not kept: ' .. vim.inspect(kept()))
 reopen()
-shows({ codex = '30% 65%', cursor = '40% 200/500', claude = '80% 3%' })
+shows({ codex = '30% W65%', cursor = 'M40% 200/500', claude = '80% W3%' })
 
 -- A window that has ended starts again from nothing.
 codex_reports('2026-01-02T03:06:00.000Z', { primary = { used_percent = 90, window_minutes = 10080, resets_at = os.time() - 10 } })
 finishes(codex, 'codex')
-shows({ codex = '0%', cursor = '40% 200/500', claude = '80% 3%' })
+shows({ codex = 'W0%', cursor = 'M40% 200/500', claude = '80% W3%' })
 
 -- Each agent has its own section of the settings: what the row gives of it, and whether what is
 -- used or what is left.
@@ -1931,12 +1931,17 @@ end
 set('claude_usage', 'weekly', 'false')
 set('cursor_usage', 'show', '"left"')
 reopen()
-shows({ codex = '0%', cursor = '60% 300/500', claude = '80%' })
+shows({ codex = 'W0%', cursor = 'M60% 300/500', claude = '80%' })
 set('cursor_usage', 'detail', 'false')
 set('claude_usage', 'show', '"left"')
 set('codex_usage', 'show', '"left"')
 reopen()
-shows({ codex = '100%', cursor = '60%', claude = '20%' })
+shows({ codex = 'W100%', cursor = 'M60%', claude = '20%' })
+-- A monthly percentage with no quota amounts has the same prefix.
+vim.fn.writefile({ '{}' }, root .. '/requests.json')
+vim.fn.writefile({ vim.json.encode({ individualUsage = { plan = { totalPercentUsed = 37 } } }) }, root .. '/summary.json')
+finishes(cursor, 'cursor-agent')
+shows({ codex = 'W100%', cursor = 'M63%', claude = '20%' })
 -- With every agent off the row says what the sidebar lists.
 set('codex_usage', 'enable', 'false')
 set('cursor_usage', 'enable', 'false')

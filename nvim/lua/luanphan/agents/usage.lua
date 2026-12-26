@@ -8,6 +8,7 @@ local settings = require("luanphan.global_settings")
 -- Seconds a read may take. One that is busy for longer lost its answer: the next no longer waits for it.
 local PATIENCE = 60
 local window_order = { "session", "weekly", "monthly" }
+local window_prefix = { weekly = "W", monthly = "M" }
 
 -- By agent: usage (what was read last), at (when), busy (when the read that is running started),
 -- stale (a turn ended since the last read started), context (the session whose turn ended last).
@@ -75,7 +76,7 @@ end
 -- An agent's usage as its settings ask for it: the number the row gives first, then what is gray
 -- after it, if anything.
 --   "42%"        the first available window in display order, with the second in gray
---   "25%"        how much of a plan with a quota; its amounts are gray, "$120/$500" or "120/500"
+--   "M25%"       how much of a monthly quota; its amounts are gray, "$120/$500" or "120/500"
 --   "--"         nothing is known (yet), or the settings turn all of it off
 -- `detail`: how much of the gray part there is: "full", "short" (of a quota only the amount, "$120")
 -- or nil for none.
@@ -83,7 +84,7 @@ function M.texts(usage, options, detail)
   usage = usage or {}
   local quota = usage.quota
   if quota then
-    local main = percent(quota.used / quota.limit * 100, options)
+    local main = window_prefix.monthly .. percent(quota.used / quota.limit * 100, options)
     if not (detail and options.detail) then return main end
     local unit = quota.unit or ""
     local amount = unit .. round(options.show == "left" and math.max(0, quota.limit - quota.used) or quota.used)
@@ -95,7 +96,7 @@ function M.texts(usage, options, detail)
     if window then
       -- A window that has ended starts again from nothing.
       local ended = window.resets_at and window.resets_at <= os.time()
-      windows[#windows + 1] = percent(ended and 0 or window.percent, options)
+      windows[#windows + 1] = (window_prefix[name] or "") .. percent(ended and 0 or window.percent, options)
     end
   end
   return windows[1] or "--", detail and windows[2] or nil
