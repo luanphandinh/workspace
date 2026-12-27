@@ -41,7 +41,7 @@ make help
   - `jump_history` in the global settings (off): `<C-o>` / `<C-i>` between the tabs you used, numbered in the sidebar.
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
 - Above the agents sidebar: each agent's icon and how much of its plan is used.
-  - Claude, Codex: `42%` of the week's limit, then the session's in gray. Cursor: its month, `24%`, then `$120/$500` or `120/500` requests in gray. `--`: nothing known yet.
+  - Claude, Codex: `42%` of the session limit, then the week's in gray (`W65%`). Cursor: its month (`M24%`), then `$120/$500` or `120/500` requests in gray. `--`: nothing known yet.
   - `[codex_usage]`, `[claude_usage]`, `[cursor_usage]` in the global settings: `enable`, which of `weekly`, `session` and (Cursor) `detail` to show, and `show = "used"` or `"left"`.
   - Claude: the limits [its status line](bin/claude-code-statusline) is given, kept in a file. Codex: the limits in its session's log. No login, no network.
   - Cursor: asked of its dashboard with the login its CLI saved (macOS keychain, else `~/.config/cursor/auth.json`).

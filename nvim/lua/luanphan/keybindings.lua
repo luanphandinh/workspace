@@ -135,7 +135,7 @@ function M.ensure_config(path)
       vim.notify("Could not write key bindings: " .. tostring(code), vim.log.levels.WARN)
     end
   end
-  return path
+  return path, result
 end
 
 local cache = {}
@@ -154,7 +154,7 @@ function M.read(path)
   path = path or M.config_path()
   local cached = cache[path]
   if cached and cached.stamp == file_stamp(path) then return vim.deepcopy(cached.bindings) end
-  M.ensure_config(path)
+  local _, lines = M.ensure_config(path)
 
   local bindings, known = {}, {}
   for _, section in ipairs(SECTIONS) do
@@ -166,9 +166,8 @@ function M.read(path)
     end
   end
 
-  local ok, lines = pcall(vim.fn.readfile, path)
   local seen = {}
-  each_line(ok and lines or {}, function(section, key, text, commented)
+  each_line(lines or {}, function(section, key, text, commented)
     local entry = key and (known[section] or {})[key]
     if not entry then return end
     seen[section] = seen[section] or {}

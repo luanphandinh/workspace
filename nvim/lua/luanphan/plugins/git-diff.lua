@@ -1231,8 +1231,11 @@ return {
       })
 
 
+      local diffview_events = vim.api.nvim_create_augroup("LuanphanDiffviewEvents", { clear = true })
+
       -- The bar is as wide as the row under it.
       vim.api.nvim_create_autocmd("WinResized", {
+        group = diffview_events,
         callback = function()
           local view = workspace_diff and current_diffview()
           if view and view._luanphan_workspace_diff then show_repository_bar(view) end
@@ -1241,6 +1244,7 @@ return {
 
       -- Close a focused Diffview modal before closing its parent view.
       vim.api.nvim_create_autocmd("BufEnter", {
+        group = diffview_events,
         callback = function()
           local bufname = vim.api.nvim_buf_get_name(0)
           if bufname:match("diffview://") then
@@ -1250,6 +1254,7 @@ return {
       })
       -- WinEnter too: moving between two windows on the same file fires no BufEnter.
       vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+        group = diffview_events,
         callback = function()
           if current_tab_has_diffview() then
             local win = vim.api.nvim_get_current_win()
