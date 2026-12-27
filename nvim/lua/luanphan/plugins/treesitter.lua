@@ -1,5 +1,19 @@
 local setup_done = false
 local fold_manual_line_threshold = 10000
+local parser_available = {}
+
+local function has_parser(lang)
+  if lang == "" then
+    return false
+  end
+  local available = parser_available[lang]
+  if available == nil then
+    local ok, loaded = pcall(vim.treesitter.language.add, lang)
+    available = ok and loaded ~= false
+    parser_available[lang] = available
+  end
+  return available
+end
 
 local function prepend_nix_parser_runtime()
   local profile = vim.env.NIX_PROFILE
@@ -41,8 +55,12 @@ local function start_native_treesitter(ev)
 
   local lang = vim.treesitter.language.get_lang(ft) or ft
 
-  local highlighted = lang ~= ""
-    and (vim.treesitter.highlighter.active[ev.buf] ~= nil or pcall(vim.treesitter.start, ev.buf, lang))
+  local highlighted = false
+  if vim.treesitter.highlighter.active[ev.buf] ~= nil then
+    highlighted = true
+  elseif has_parser(lang) then
+    highlighted = pcall(vim.treesitter.start, ev.buf, lang)
+  end
   configure_folds(ev.buf, highlighted)
 end
 

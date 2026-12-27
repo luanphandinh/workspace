@@ -44,6 +44,9 @@ require("lazy").setup(specs, {
   checker = {
     enabled = false,
   },
+  rocks = {
+    enabled = false,
+  },
   -- Off: it looks at every plugin file each 2 seconds, and a running Neovim that reads the
   -- plugin files of a newer install mixes them with the code it already loaded.
   change_detection = {

@@ -214,4 +214,15 @@ if [ -s "$LOG" ]; then
     fail 'crashed remote helper fell back to local Go'
 fi
 
+: > "$LOG"
+ln -s "$ROOT/bin" "$TMP/wrapper-link"
+mkdir -p "$TMP/real-go-bin"
+ln -s "$FAKEBIN/real-go" "$TMP/real-go-bin/go"
+(
+    cd "$TMP/outside"
+    unset LOCAL_REAL_GO
+    PATH="$TMP/wrapper-link:$ROOT/bin:$TMP/real-go-bin:/usr/bin:/bin" "$ROOT/bin/go" version
+)
+assert_contains "$LOG" 'argument=<version>'
+
 printf 'PASS go wrapper smoke test\n'
