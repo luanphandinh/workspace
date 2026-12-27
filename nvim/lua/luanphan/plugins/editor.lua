@@ -4,9 +4,8 @@ return {
     "ellisonleao/gruvbox.nvim",
     config = function()
       local function disable_italic_highlights()
-        for name, _ in pairs(vim.api.nvim_get_hl(0, {})) do
-          local ok, highlight = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
-          if ok and highlight.italic then
+        for name, highlight in pairs(vim.api.nvim_get_hl(0, {})) do
+          if not highlight.link and highlight.italic then
             highlight.italic = false
             vim.api.nvim_set_hl(0, name, highlight)
           end
@@ -29,7 +28,6 @@ return {
       })
       vim.o.background = "dark"
       vim.cmd([[colorscheme gruvbox]])
-      disable_italic_highlights()
     end,
   },
 

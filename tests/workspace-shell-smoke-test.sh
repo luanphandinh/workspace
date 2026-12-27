@@ -157,6 +157,7 @@ rm -f "$fakebin/uname" "$fakebin/zsh" "$fakebin/id" "$fakebin/getent" "$fakebin/
 
 test_stage='environment initialization'
 env -i PATH="$fakebin:/usr/bin:/bin" HOME="$tmp/home" NO_COLOR=1 sh -c ". '$repo_root/bin/shell/workspace.sh'; test -z \"\${NO_COLOR+x}\"; test \"\$FORCE_COLOR\" = 1; test \"\$GOPATH\" = \"\$HOME/go\"; case \"\$PATH\" in \"\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$HOME/bin:\$HOME/.nix-profile/bin:\$HOME/.local/state/nix/profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:\"*) ;; *) exit 1 ;; esac; case \":\$PATH:\" in *\":\$GOPATH/bin:\"*) ;; *) exit 1 ;; esac"
+env -i PATH="$fakebin:/usr/bin:/bin:/usr/bin" HOME="$tmp/home" sh -c ". '$repo_root/bin/shell/workspace.sh'; first=\$PATH; . '$repo_root/bin/shell/workspace.sh'; test \"\$PATH\" = \"\$first\"; test -z \"\$(printf '%s\n' \"\$PATH\" | tr ':' '\n' | sort | uniq -d)\""
 
 test_stage='mise node version selection'
 mise_bin=$(command -v mise)

@@ -20,8 +20,8 @@ fi
 case $- in
   *i*)
     if [ -n "${ZSH_VERSION:-}" ]; then
-      bindkey "$(printf '\033[1;3D')" backward-word
-      bindkey "$(printf '\033[1;3C')" forward-word
+      bindkey '\e[1;3D' backward-word
+      bindkey '\e[1;3C' forward-word
       # Tells the terminal when a command starts and how it ended (prompt marks, OSC 133), so a
       # pane showing this shell can show a running command and whether the last one failed.
       _workspace_command_start() { _workspace_command=1; printf '\033]133;C\007'; }

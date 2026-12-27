@@ -23,6 +23,46 @@ local function cmp_opts(cmp)
   }
 end
 
+local package_major_cache = {}
+
+local function file_stamp(stat)
+  return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
+end
+
+local function manifest_typescript_major(manifest)
+  local stat = vim.uv.fs_stat(manifest)
+  if not stat then
+    package_major_cache[manifest] = nil
+    return nil
+  end
+  local stamp = file_stamp(stat)
+  local cached = package_major_cache[manifest]
+  if cached and cached.stamp == stamp then
+    return cached.major
+  end
+
+  local major = nil
+  local ok_lines, lines = pcall(vim.fn.readfile, manifest)
+  local ok_json, package = false, nil
+  if ok_lines then
+    ok_json, package = pcall(vim.json.decode, table.concat(lines, "\n"))
+  end
+  if ok_json and type(package) == "table" then
+    for _, group in ipairs({ "devDependencies", "dependencies", "peerDependencies" }) do
+      local dependencies = package[group]
+      local version = type(dependencies) == "table" and dependencies.typescript or nil
+      local parsed = type(version) == "string" and tonumber(version:match("%d+")) or nil
+      if parsed then
+        major = parsed
+        break
+      end
+    end
+  end
+
+  package_major_cache[manifest] = { stamp = stamp, major = major }
+  return major
+end
+
 local function typescript_major(buf)
   local path = vim.api.nvim_buf_get_name(buf)
   if path == "" then
@@ -36,20 +76,9 @@ local function typescript_major(buf)
     limit = math.huge,
   })
   for _, manifest in ipairs(manifests) do
-    local ok_lines, lines = pcall(vim.fn.readfile, manifest)
-    local ok_json, package = false, nil
-    if ok_lines then
-      ok_json, package = pcall(vim.json.decode, table.concat(lines, "\n"))
-    end
-    if ok_json and type(package) == "table" then
-      for _, group in ipairs({ "devDependencies", "dependencies", "peerDependencies" }) do
-        local dependencies = package[group]
-        local version = type(dependencies) == "table" and dependencies.typescript or nil
-        local major = type(version) == "string" and tonumber(version:match("%d+")) or nil
-        if major then
-          return major
-        end
-      end
+    local major = manifest_typescript_major(manifest)
+    if major then
+      return major
     end
   end
 end
@@ -60,22 +89,22 @@ local function typescript_server(buf)
 end
 
 local lsp_recover_filetypes = {
-  go = "gopls",
-  gomod = "gopls",
-  gowork = "gopls",
-  gotmpl = "gopls",
-  javascript = typescript_server,
-  javascriptreact = typescript_server,
-  rust = "rust_analyzer",
-  typescript = typescript_server,
-  typescriptreact = typescript_server,
+  go = { gopls = true },
+  gomod = { gopls = true },
+  gowork = { gopls = true },
+  gotmpl = { gopls = true },
+  javascript = { ts_ls = true, tsc = true },
+  javascriptreact = { ts_ls = true, tsc = true },
+  rust = { rust_analyzer = true },
+  typescript = { ts_ls = true, tsc = true },
+  typescriptreact = { ts_ls = true, tsc = true },
 }
 
 local lsp_recover_pending = {}
 
-local function has_lsp_client(buf, name)
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, name = name })) do
-    if not client:is_stopped() then
+local function has_lsp_client(buf, servers)
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+    if servers[client.name] and not client:is_stopped() then
       return true
     end
   end
@@ -84,7 +113,7 @@ end
 
 local function recover_lsp_for_entered_buffer(ev)
   local buf = ev.buf
-  if not vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= "" then
+  if lsp_recover_pending[buf] or not vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= "" then
     return
   end
   if vim.b[buf].luanphan_jumplist_replayed then
@@ -92,11 +121,8 @@ local function recover_lsp_for_entered_buffer(ev)
   end
 
   local ft = vim.bo[buf].filetype
-  local server = lsp_recover_filetypes[ft]
-  if type(server) == "function" then
-    server = server(buf)
-  end
-  if not server or has_lsp_client(buf, server) or lsp_recover_pending[buf] then
+  local servers = lsp_recover_filetypes[ft]
+  if not servers or has_lsp_client(buf, servers) then
     return
   end
 
