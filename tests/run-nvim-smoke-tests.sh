@@ -9,8 +9,8 @@ elif [ -n "${ONLY:-}" ]; then
 else
 	ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 	jobs=$ncpu
+	[ "$jobs" -lt 4 ] && jobs=4
 	[ "$jobs" -gt 12 ] && jobs=12
-	[ "$jobs" -lt 1 ] && jobs=1
 fi
 # A shard still running after this many seconds is stopped: a hung test then fails the run and is
 # named, instead of the run going on until CI cancels it without any test output.

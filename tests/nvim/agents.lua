@@ -2700,6 +2700,10 @@ local function herdr_fixture(repo, name, session_prefix)
     return
   end
   local root = temp_root .. "/" .. name
+  -- Each herdr test gets its own short XDG_STATE_HOME (hc limits socket path length, and the runner
+  -- cleans up $SMOKE_TMP/state-*/herdr-core/* on exit) so saved panes/workspaces from an earlier
+  -- test in the same shard never leak into the next test's sidebar.
+  local state_dir = uv.fs_realpath(assert(uv.fs_mkdtemp((vim.env.SMOKE_TMP or "/tmp") .. "/state-XXXXXX")))
   local session = session_prefix .. uv.os_getpid()
   local script = root .. "/session.lua"
   local setup = {
@@ -2722,20 +2726,27 @@ local function herdr_fixture(repo, name, session_prefix)
   }
   local function child(body)
     write(script, vim.list_extend(vim.list_slice(setup), vim.split(body, "\n", { plain = true })))
-    local env = "export LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; "
+    local env = "export XDG_STATE_HOME=" .. vim.fn.shellescape(state_dir)
+      .. " NVIM_RECENT_PATHS_FILE=" .. vim.fn.shellescape(root .. "/recent-paths.json")
+      .. " LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION=" .. session
+      .. " LUANPHAN_HC_BINARY=" .. vim.fn.shellescape(hc) .. "; "
     local output = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
     return vim.v.shell_error == 0, table.concat(output, "\n")
   end
+  local function stop()
+    vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session, XDG_STATE_HOME = state_dir } }):wait()
+    vim.fn.delete(state_dir, "rf")
+  end
   vim.fn.mkdir(root, "p")
   write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"' })
-  return root, session, hc, child
+  return root, session, hc, child, stop
 end
 
 -- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
 -- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
 -- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
 local function test_herdr_agents_panel(repo)
-  local root, session, hc, child = herdr_fixture(repo, "herdr-panel", "smk")
+  local root, _, _, child, stop = herdr_fixture(repo, "herdr-panel", "smk")
   if not root then return end
   -- Asks its terminal for the background and text colors, and prints the answer.
   write(root .. "/ask-colors.py", {
@@ -2966,14 +2977,14 @@ assert(_G._luanphan_wt_test.switch_to(other, "folder"), "switch folder")
 assert(herdr.panel.visible() == nil, "herdr panel still visible after a workspace switch")
 assert(herdr.container:context() == other, "herdr panel context " .. herdr.container:context())
 ]=])
-  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  stop()
   assert_true(ok, output)
 end
 
 -- External terminals from the herdr app, helper agents, app layout RPC, and cursor-painting
 -- programs (drawn_cursor) running in the agents panel on herdr-core.
 local function test_herdr_external_and_drawn_cursor(repo)
-  local root, session, hc, child = herdr_fixture(repo, "herdr-ext", "sme")
+  local root, _, _, child, stop = herdr_fixture(repo, "herdr-ext", "sme")
   if not root then return end
   local ok, output = child([=[
 assert(herdr.new("terminal"))
@@ -3191,14 +3202,14 @@ wait("the first pane's size after the app's tile closed", function()
   return info.cols == vim.api.nvim_win_get_width(shown) and info.rows == rows
 end)
 ]=])
-  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  stop()
   assert_true(ok, output)
 end
 
 -- Resize handling, flicker-free re-attach, OSC 8 labelled links, panel/jump switches, and
 -- restart adoption on herdr-core.
 local function test_herdr_resize_links_and_adoption(repo)
-  local root, session, hc, child = herdr_fixture(repo, "herdr-adopt", "sma")
+  local root, _, _, child, stop = herdr_fixture(repo, "herdr-adopt", "sma")
   if not root then return end
   local ok, output = child([=[
 assert(herdr.new("terminal"))
@@ -3439,7 +3450,7 @@ wait("the stopped terminal gone from the app layout", function()
 end)
 ]=])
   end
-  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  stop()
   assert_true(ok, output)
   assert_true(adopted_ok, adopted)
 end
@@ -3447,7 +3458,7 @@ end
 -- The panel's tabs on herdr-core are the herdr app's: they live in its layout document, and a
 -- change made on either side shows on the other.
 local function test_herdr_tabs(repo)
-  local root, session, hc, child = herdr_fixture(repo, "herdr-tabs", "smt")
+  local root, _, _, child, stop = herdr_fixture(repo, "herdr-tabs", "smt")
   if not root then return end
   local helpers = [=[
 local api = vim.api
@@ -3583,7 +3594,8 @@ local function listed()
 end
 local function lists(...)
   local wanted = { ... }
-  wait("the sidebar's rows", function() return vim.deep_equal(listed(), wanted) end)
+  assert(vim.wait(10000, function() return vim.deep_equal(listed(), wanted) end, 50),
+    "timeout waiting for the sidebar's rows: got " .. vim.inspect(listed()) .. ", wanted " .. vim.inspect(wanted))
 end
 local function heading(id)
   local index = vim.iter(bar.rows):enumerate():find(function(_, line)
@@ -3732,7 +3744,7 @@ assert(shown(bufs[d]), "the other tab lost its pane")
 app_has("the layout after a restart", { { page(bufs[d]), "row(" .. d .. ")", "logs" }, { page(bufs[c]), "row(" .. c .. " " .. e .. ")", "build" } })
 ]=])
   end
-  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  stop()
   assert_true(ok, output)
   assert_true(again, reopened)
 end
