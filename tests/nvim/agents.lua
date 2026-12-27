@@ -1908,6 +1908,12 @@ assert(kept().five_hour.used_percentage == 80 and kept().seven_day.used_percenta
 reopen()
 shows({ codex = '30% W65%', cursor = 'M40% 200/500', claude = '80% W3%' })
 
+-- Limits pushed past the quick tail window by later log output are still found when the log grows.
+codex_reports('2026-01-02T03:05:30.000Z', { primary = { used_percent = 44, window_minutes = 10080, resets_at = later } })
+vim.fn.writefile({ string.rep('x', 20 * 1024) }, log, 'a')
+finishes(codex, 'codex')
+shows({ codex = 'W44%', cursor = 'M40% 200/500', claude = '80% W3%' })
+
 -- A window that has ended starts again from nothing.
 codex_reports('2026-01-02T03:06:00.000Z', { primary = { used_percent = 90, window_minutes = 10080, resets_at = os.time() - 10 } })
 finishes(codex, 'codex')
