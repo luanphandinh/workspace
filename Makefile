@@ -220,10 +220,10 @@ tmux-config: workspace-bin ## Install tmux-config
 	@if ! tmux has-session 2>/dev/null; then \
 		env -u NO_COLOR tmux new-session -d -x 80 -y 24; \
 	fi
-	test -d ~/.tmux/plugins/tpm || git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
+	test -d ~/.config/tmux/plugins/tpm || git clone https://github.com/tmux-plugins/tpm ~/.config/tmux/plugins/tpm
 	cp ./tmux/.tmux.conf ~/.tmux.conf
 	tmux source ~/.tmux.conf
-	~/.tmux/plugins/tpm/scripts/install_plugins.sh
+	~/.config/tmux/plugins/tpm/scripts/install_plugins.sh
 
 alacritty: ## install alacritty and all config
 alacritty: alacritty-config

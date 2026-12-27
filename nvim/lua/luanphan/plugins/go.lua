@@ -45,8 +45,12 @@ local function go_bin()
   return path ~= "" and path or "go"
 end
 
+local function quote_arg(arg)
+  return arg:find("[^%w%-%._/=]", 1) and vim.fn.shellescape(arg) or arg
+end
+
 ---Run `go test` on the current package in a persistent workspace terminal tab.
----@param arguments string format of what follows `go test`; its %s is the import path
+---@param arguments string[] arguments passed to `go test` (`"%s"` and `"%s/..."` expand to the import path)
 local function run_go_tests(arguments)
   local import_path, package_dir = M.get_current_import_path()
   if not import_path then
@@ -54,7 +58,12 @@ local function run_go_tests(arguments)
     return
   end
 
-  local command = vim.fn.shellescape(go_bin()) .. " test " .. arguments:format(import_path)
+  local parts = { vim.fn.shellescape(go_bin()), "test" }
+  for _, arg in ipairs(arguments) do
+    local value = arg == "%s" and import_path or arg == "%s/..." and (import_path .. "/...") or arg
+    parts[#parts + 1] = quote_arg(value)
+  end
+  local command = table.concat(parts, " ")
   local full = string.format("printf '%%s\\n\\n' %s && %s", vim.fn.shellescape("$ " .. command), command)
   require("luanphan.terminal").run_command(full, package_dir, "Go test")
 end
@@ -66,17 +75,17 @@ function M.run_go_test_at_cursor()
     vim.notify("No test function found near cursor", vim.log.levels.WARN)
     return
   end
-  run_go_tests("-timeout 30s -run ^" .. test_name .. "$ %s -count=1 -v")
+  run_go_tests({ "-timeout", "30s", "-run", "^" .. test_name .. "$", "%s", "-count=1", "-v" })
 end
 
 ---Run all tests in the current package.
 function M.run_go_test_file()
-  run_go_tests("-timeout 30s %s -count=1 -v")
+  run_go_tests({ "-timeout", "30s", "%s", "-count=1", "-v" })
 end
 
 ---Run all tests in the current package and its subpackages.
 function M.run_go_test_package()
-  run_go_tests("-timeout 60s %s/... -count=1 -v")
+  run_go_tests({ "-timeout", "60s", "%s/...", "-count=1", "-v" })
 end
 
 return M
