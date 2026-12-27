@@ -185,9 +185,21 @@ nvim-config: workspace-bin agents-config
 nvim-lock: ## Refresh nvim/lazy-lock.json from the installed Neovim config.
 	cp ~/.config/nvim/lazy-lock.json ./nvim/lazy-lock.json
 
-nvim-test: verify-agent-clis ## Run headless Neovim smoke tests in JOBS parallel Neovims (default 4; ONLY="<part of a test name>" runs a subset)
-	nvim --headless -u NONE -i NONE "+luafile tests/nvim-agent-send-test.lua"
-	ONLY="$(ONLY)" JOBS="$(JOBS)" sh ./tests/run-nvim-smoke-tests.sh
+nvim-test: verify-agent-clis ## Run headless Neovim smoke tests in JOBS parallel Neovims (auto from CPU count, 1 for ONLY; ONLY="<part of a test name>" runs a subset)
+	@if [ -z "$(ONLY)" ]; then \
+		send_out=$$(mktemp /tmp/agent-send-XXXXXX); \
+		(nvim --headless -u NONE -i NONE "+luafile tests/nvim-agent-send-test.lua" >"$$send_out" 2>&1) & \
+		send_pid=$$!; \
+		ONLY="$(ONLY)" JOBS="$(JOBS)" sh ./tests/run-nvim-smoke-tests.sh; \
+		smoke_status=$$?; \
+		wait "$$send_pid"; \
+		send_status=$$?; \
+		cat "$$send_out"; \
+		rm -f "$$send_out"; \
+		[ "$$smoke_status" -eq 0 ] && [ "$$send_status" -eq 0 ]; \
+	else \
+		ONLY="$(ONLY)" JOBS="$(JOBS)" sh ./tests/run-nvim-smoke-tests.sh; \
+	fi
 
 agent-clis: ## Install terminal agent CLIs used by Neovim
 	chmod +x ./scripts/install-agent-clis.sh
@@ -277,7 +289,12 @@ workspace-bin: ## Install ./bin scripts and workspace shell setup
 	@sh ./bin/workspace-shell-sync
 	@sh ./bin/tmux-refresh-idle-zshrc
 
-test: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test ## Run smoke tests
+TEST_JOBS ?= 8
+test: ## Run smoke tests in parallel (override with TEST_JOBS=N)
+	$(MAKE) --no-print-directory -j$(TEST_JOBS) test-all
+
+.PHONY: test-all
+test-all: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling

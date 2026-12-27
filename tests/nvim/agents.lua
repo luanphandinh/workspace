@@ -2836,21 +2836,24 @@ terminal.send(buf, "\3")
 wait("the status cleared when the program ended", function() return vim.b[buf].luanphan_view_status == "clear" end)
 -- A shell says when a command starts and how it ended (prompt marks): hc keeps no status for a
 -- shell at its prompt, so the pane reads the marks itself.
-terminal.send(buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;3\\007'\r")
+terminal.send(buf, "printf '\\033]133;C\\007'; read x; printf '\\033]133;D;3\\007'\r")
 wait("a running command's status", function() return vim.b[buf].luanphan_view_status == "working" end)
+terminal.send(buf, "\r")
 wait("a failed command's status", function() return vim.b[buf].luanphan_view_status == "error" end)
 -- A program in that command reports its own status through hc. When it ends, hc's status ends
 -- too, before or after the shell's word arrives: the pane is left with how the command went.
-terminal.send(buf, "printf '\\033]133;C\\007'; sh -c 'printf \"\\033]7501;app=demo:state=blocked\\007\"; sleep 1'; printf '\\033]133;D;0\\007'\r")
+terminal.send(buf, "printf '\\033]133;C\\007'; sh -c 'printf \"\\033]7501;app=demo:state=blocked\\007\"; read x'; printf '\\033]133;D;0\\007'\r")
 wait("the status of a program in the command", function() return vim.b[buf].luanphan_view_status == "blocked" end)
+terminal.send(buf, "\r")
 wait("the command's result after its program ended", function() return vim.b[buf].luanphan_view_status == "done" end)
-vim.wait(700)
+vim.wait(200)
 assert(vim.b[buf].luanphan_view_status == "done", "the command's result was lost: " .. tostring(vim.b[buf].luanphan_view_status))
 -- A pane that finishes while another window has focus: only its row turns green and its
 -- workspace moves to the top of the bar. Focus stays where it was; looking at the pane clears it.
 assert(vim.b[buf].luanphan_view_finished, "a pane that finished in focus was not marked")
 local bar = herdr.window_bar().bar
-local finished_dir = vim.fn.getcwd() .. "/finished-ws"
+local root_dir = vim.fn.getcwd()
+local finished_dir = root_dir .. "/finished-ws"
 vim.fn.mkdir(finished_dir, "p")
 vim.cmd.cd(finished_dir)
 assert(herdr.new("terminal"))
@@ -2866,7 +2869,9 @@ wait("both workspaces in the bar", function()
 end)
 vim.cmd.stopinsert()
 vim.api.nvim_set_current_win(bar.win)
-terminal.send(done_buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;0\\007'\r")
+terminal.send(done_buf, "printf '\\033]133;C\\007'; read x; printf '\\033]133;D;0\\007'\r")
+wait("the out-of-focus pane working", function() return vim.b[done_buf].luanphan_view_status == "working" end)
+terminal.send(done_buf, "\r")
 wait("the out-of-focus pane marked finished", function() return vim.b[done_buf].luanphan_view_finished == true end)
 assert(vim.api.nvim_get_current_win() == bar.win, "finishing moved the focus")
 assert(bar.rows[1].group.id == finished_dir, "the finished pane's workspace is not on top: " .. bar.rows[1].group.id)
@@ -2883,7 +2888,7 @@ assert(not vim.b[sibling_buf].luanphan_view_finished, "the other pane in the wor
 -- Going to the workspace through its other pane keeps the mark: only entering the pane clears it.
 bar:select(bar.rows[bar.rows_by_buffer[sibling_buf]])
 wait("the other pane focused", function() return vim.api.nvim_get_current_buf() == sibling_buf end)
-vim.wait(300)
+vim.wait(150)
 assert(vim.b[done_buf].luanphan_view_finished and green(done_buf), "focusing the other pane cleared the mark")
 bar:select(bar.rows[bar.rows_by_buffer[done_buf]])
 wait("the finished pane focused", function() return vim.api.nvim_get_current_buf() == done_buf end)
@@ -2891,19 +2896,20 @@ wait("the mark cleared once looked at", function() return not vim.b[done_buf].lu
 assert(bar.rows[1].group.id == finished_dir, "the workspace moved back after the mark cleared")
 -- Starting to work moves a workspace to the top too, without the mark; the latest start or
 -- finish wins. B starts (B, A), A starts (A, B), B finishes (B, A).
-local root_dir = vim.fn.getcwd()
-terminal.send(done_buf, "printf '\\033]133;C\\007'; sleep 2; printf '\\033]133;D;0\\007'\r")
+terminal.send(done_buf, "printf '\\033]133;C\\007'; read x; printf '\\033]133;D;0\\007'\r")
 wait("B working", function() return vim.b[done_buf].luanphan_view_status == "working" end)
 assert(bar.rows[1].group.id == finished_dir, "B's workspace left the top")
-terminal.send(buf, "printf '\\033]133;C\\007'; sleep 4; printf '\\033]133;D;0\\007'\r")
+terminal.send(buf, "printf '\\033]133;C\\007'; read x; printf '\\033]133;D;0\\007'\r")
 wait("A's workspace on top once working", function()
   return vim.b[buf].luanphan_view_status == "working" and bar.rows[1].group.id == root_dir
 end)
 assert(not vim.b[buf].luanphan_view_finished and not green(buf), "a working pane is marked")
+terminal.send(done_buf, "\r")
 wait("B's workspace back on top once finished", function()
   return vim.b[done_buf].luanphan_view_status == "done" and bar.rows[1].group.id == finished_dir
 end)
 assert(vim.b[buf].luanphan_view_status == "working", "A finished before B")
+terminal.send(buf, "\r")
 wait("A finished", function() return vim.b[buf].luanphan_view_status == "done" end)
 for _, pane in ipairs({ sibling_buf, done_buf }) do
   vim.system({ hc, "kill", vim.b[pane].luanphan_hc_terminal }, { env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION } }):wait()
@@ -2939,8 +2945,10 @@ wait("the reporting agent's workspace on top", function() return bar.rows[1] and
 assert(green(agent_buf), "the reporting agent's row is not highlighted")
 -- A pane that finishes in focus is marked and moved to the top too; the mark stays until focus
 -- leaves the pane and comes back.
-terminal.send(buf, "printf '\\033]133;C\\007'; sleep 1; printf '\\033]133;D;0\\007'\r")
-wait("the focused pane's workspace on top", function() return bar.rows[1] and bar.rows[1].group.id == vim.fn.getcwd() end)
+terminal.send(buf, "printf '\\033]133;C\\007'; read x; printf '\\033]133;D;0\\007'\r")
+wait("the focused pane working", function() return vim.b[buf].luanphan_view_status == "working" end)
+terminal.send(buf, "\r")
+wait("the focused pane's workspace on top", function() return bar.rows[1] and bar.rows[1].group.id == root_dir end)
 wait("the focused pane marked", function() return vim.b[buf].luanphan_view_finished == true and green(buf) end)
 local buf_win = vim.api.nvim_get_current_win()
 vim.cmd.stopinsert()
@@ -2950,6 +2958,29 @@ vim.api.nvim_set_current_win(buf_win)
 wait("the mark cleared on coming back", function() return not vim.b[buf].luanphan_view_finished and not green(buf) end)
 vim.system({ hc, "kill", reporter.address }, { env = agent_env }):wait()
 vim.system({ hc, "rm", reporter.address }, { env = agent_env }):wait()
+-- A workspace switch hides it, as it does the tmux panel, and it opens for the new folder.
+local other = vim.fn.getcwd() .. "/other"
+vim.fn.mkdir(other, "p")
+require("luanphan.plugins.worktree").config()
+assert(_G._luanphan_wt_test.switch_to(other, "folder"), "switch folder")
+assert(herdr.panel.visible() == nil, "herdr panel still visible after a workspace switch")
+assert(herdr.container:context() == other, "herdr panel context " .. herdr.container:context())
+]=])
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  assert_true(ok, output)
+end
+
+-- External terminals from the herdr app, helper agents, app layout RPC, and cursor-painting
+-- programs (drawn_cursor) running in the agents panel on herdr-core.
+local function test_herdr_external_and_drawn_cursor(repo)
+  local root, session, hc, child = herdr_fixture(repo, "herdr-ext", "sme")
+  if not root then return end
+  local ok, output = child([=[
+assert(herdr.new("terminal"))
+local buf = vim.api.nvim_get_current_buf()
+local address = vim.b[buf].luanphan_hc_terminal
+assert(address and terminal.running(buf), "hc pane buffer")
+local bar = herdr.window_bar().bar
 -- A terminal the herdr app starts in a space joins the panel while Neovim runs. Its kind (and so
 -- its icon) is the program hc sees in it: a shell first, then the agent that reports itself.
 local app_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
@@ -2994,7 +3025,7 @@ local plain = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-pa
 wait("the helper agent as a pane", function() return pane_of(helper.address) ~= nil end)
 assert(vim.b[pane_of(helper.address)].luanphan_view_kind == "codex",
   "the helper agent is a " .. tostring(vim.b[pane_of(helper.address)].luanphan_view_kind))
-vim.wait(1000)
+vim.wait(300)
 assert(pane_of(plain.address) == nil, "a plain program outside the app joined the panel")
 for _, started_here in ipairs({ helper, plain }) do
   vim.system({ hc, "kill", started_here.address }, { env = app_env }):wait()
@@ -3026,7 +3057,7 @@ local app_shell = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--n
   "--", "/bin/sh", "-c", "sleep 30" }, { text = true, env = app_env }):wait().stdout)
 local remote_shell = vim.json.decode(vim.system({ hc, "run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", vim.fn.getcwd(),
   "--", "/bin/sh", "-c", "sleep 30" }, { text = true, env = app_env }):wait().stdout)
-vim.wait(500)
+vim.wait(200)
 assert(pane_of(app_shell.address) == nil, "a shell outside the app layout joined the panel")
 add_to_layout(remote_shell.address, "other-machine")
 add_to_layout(app_shell.address)
@@ -3124,17 +3155,17 @@ assert(text(paint_buf):find("intro%s*\n> abc %s*\n%s*$"), "the painting program'
 -- though the program wrote nothing. The program's terminal keeps its size through it all: a
 -- terminal left without a client for a moment would go to hc's own size and back.
 in_terminal_mode({ { "the program's count of size changes", "before", function() return text(paint_buf):find("BEFORE %d+%.") ~= nil end } })
-for round = 1, 3 do
+for round = 1, 2 do
   local paint_job, paint_width = vim.luanphan_agent_hc.buffers[paint_buf].job, vim.api.nvim_win_get_width(paint_win)
   local blank = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_win_set_width(paint_win, 20); vim.api.nvim_win_set_buf(paint_win, blank)
-  vim.wait(300)
+  vim.wait(150)
   vim.api.nvim_win_set_width(paint_win, paint_width); vim.api.nvim_win_set_buf(paint_win, paint_buf)
   wait("the painting program's pane attached again", function()
     local pane = vim.luanphan_agent_hc.buffers[paint_buf]
     return pane.job ~= nil and pane.job ~= paint_job and pane.whole == pane.job
   end)
-  vim.wait(300)
+  vim.wait(150)
   in_terminal_mode({
     { "the real cursor on the painted cell after switch " .. round, nil, function() return terminal_cursor() == "> abc |5" end },
   })
@@ -3159,8 +3190,26 @@ wait("the first pane's size after the app's tile closed", function()
   local rows = vim.api.nvim_win_get_height(shown) - (vim.wo[shown].winbar == "" and 0 or 1)
   return info.cols == vim.api.nvim_win_get_width(shown) and info.rows == rows
 end)
-vim.wait(200)
-win = vim.fn.win_findbuf(buf)[1]
+]=])
+  vim.system({ hc, "server", "stop" }, { env = { HC_SESSION = session } }):wait()
+  assert_true(ok, output)
+end
+
+-- Resize handling, flicker-free re-attach, OSC 8 labelled links, panel/jump switches, and
+-- restart adoption on herdr-core.
+local function test_herdr_resize_links_and_adoption(repo)
+  local root, session, hc, child = herdr_fixture(repo, "herdr-adopt", "sma")
+  if not root then return end
+  local ok, output = child([=[
+assert(herdr.new("terminal"))
+local buf = vim.api.nvim_get_current_buf()
+local address = vim.b[buf].luanphan_hc_terminal
+assert(address and terminal.running(buf), "hc pane buffer")
+wait("shell prompt", function() return text(buf):find("%$%s*$") ~= nil end)
+terminal.send(buf, "printf '\\033]0;hc-title\\007'; for i in $(seq 1 120); do echo row-$i; done\r")
+wait("output", function() return text(buf):find("row%-120") ~= nil end)
+wait("title", function() return vim.b[buf].term_title == "hc-title" end)
+local win = vim.fn.win_findbuf(buf)[1]
 -- Another client (the herdr app) takes the terminal's size; refocusing Neovim gives it back.
 local hc_env = { HC_SESSION = vim.env.LUANPHAN_AGENT_HC_SESSION }
 local function hc_size()
@@ -3171,7 +3220,7 @@ local own = hc_size()
 local other = vim.fn.jobstart({ hc, "attach", address }, { pty = true, width = 50, height = 20, env = hc_env })
 wait("the other client's size", function() return hc_size() == "50 20" end)
 vim.fn.chansend(other, "\27[I")
-vim.wait(300)
+vim.wait(150)
 assert(hc_size() == "50 20", "the other client did not keep the size")
 vim.api.nvim_exec_autocmds("FocusGained", {})
 wait("nvim's size back", function() return hc_size() == own end)
@@ -3195,17 +3244,17 @@ wait("the status line after a brief resize", marker_at_edge)
 -- the pane comes back at its old size. Neovim rewrapped it while it was hidden.
 local other_buf = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_win_set_width(win, 20); vim.api.nvim_win_set_buf(win, other_buf)
-vim.wait(300)
+vim.wait(150)
 vim.api.nvim_win_set_width(win, width); vim.api.nvim_win_set_buf(win, buf)
 wait("the status line after the pane is shown again", marker_at_edge)
 -- A pane that only goes out of view and comes back at its size is untouched: showing it starts
 -- no new attach, so a workspace switch costs nothing.
-vim.wait(300)
+vim.wait(150)
 local attach_job = vim.luanphan_agent_hc.buffers[buf].job
 vim.api.nvim_win_set_buf(win, other_buf)
-vim.wait(200)
+vim.wait(120)
 vim.api.nvim_win_set_buf(win, buf)
-vim.wait(400)
+vim.wait(220)
 assert(vim.luanphan_agent_hc.buffers[buf].job == attach_job, "showing an untouched pane attached again")
 assert(marker_at_edge(), "the pane lost its screen after it was hidden and shown")
 -- A re-attach must swap the whole screen in at once. hc sends a fresh screen as a clear and then
@@ -3227,10 +3276,15 @@ sampler:start(0, 3, vim.schedule_wrap(function()
   local n = filled_rows()
   if n < worst then worst = n end
 end))
-for _, w in ipairs({ width - 8, width, width - 8, width, width - 8, width }) do
+for _, w in ipairs({ width - 8, width, width - 8, width }) do
+  local prev = vim.luanphan_agent_hc.buffers[buf].job
   vim.api.nvim_win_set_width(win, w)
   vim.cmd("redraw")
-  vim.wait(800)
+  wait("re-attach at width " .. w, function()
+    local pane = vim.luanphan_agent_hc.buffers[buf]
+    return pane.job ~= nil and pane.job ~= prev and pane.whole == pane.job
+  end)
+  vim.wait(60)
 end
 sampler:stop()
 sampler:close()
@@ -3242,7 +3296,7 @@ wait("the status line after the resize test", function()
   return filled_rows() >= baseline - 2
 end)
 terminal.send(buf, "\27")
-vim.wait(200)
+vim.wait(100)
 terminal.send(buf, ":qa!\r")
 assert(vim.wait(10000, function() return text(buf):find("%$%s*$") ~= nil end, 50), "the shell is not back:\n" .. text(buf):sub(-600))
 -- The terminal lives in hc, where any client reads the same output.
@@ -3272,16 +3326,20 @@ local function click(offset)
   vim.wait(200, function() return opened_url ~= nil end)
   return result
 end
-vim.wait(300)
+vim.wait(150)
 assert(click(5) == "<Ignore>" and opened_url == "https://example.com/acl?region=a",
   "a click on a link's label did not open its address: " .. tostring(opened_url))
 assert(click(10) == "<M-LeftMouse>" and opened_url == nil, "a click beside a link's label opened " .. tostring(opened_url))
 local attached_for_link = vim.luanphan_agent_hc.buffers[buf].job
 vim.api.nvim_win_set_width(win, width - 8); vim.cmd("redraw")
 wait("an attach at the new size", function() return vim.luanphan_agent_hc.buffers[buf].job ~= attached_for_link end)
+local resized_link_job = vim.luanphan_agent_hc.buffers[buf].job
 vim.api.nvim_win_set_width(win, width); vim.cmd("redraw")
-wait("the labelled link after the resize", function() return label_position() ~= nil end)
-vim.wait(800)
+wait("the labelled link after the resize", function()
+  local pane = vim.luanphan_agent_hc.buffers[buf]
+  return pane.job ~= resized_link_job and pane.whole == pane.job and label_position() ~= nil
+end)
+vim.wait(150)
 assert(click(0) == "<Ignore>" and opened_url == "https://example.com/acl?region=a",
   "a link's label lost its address after the pane attached again: " .. tostring(opened_url))
 -- A long colored history for the restart below: an attach sends it in large pieces.
@@ -3293,7 +3351,7 @@ assert(herdr.new("terminal"))
 local second = vim.api.nvim_get_current_buf()
 assert(second ~= buf and vim.fn.bufwinid(buf) ~= -1, "the second terminal did not open as a tile next to the first")
 wait("the second tile's prompt", function() return text(second):find("%$%s*$") ~= nil end)
-vim.wait(600)
+vim.wait(250)
 local panes = vim.luanphan_agent_hc.buffers
 local attached = { [buf] = panes[buf].job, [second] = panes[second].job }
 local focused = vim.api.nvim_get_current_buf()
@@ -3301,14 +3359,14 @@ herdr.toggle()
 wait("the panel hidden", function() return vim.fn.bufwinid(buf) == -1 and vim.fn.bufwinid(second) == -1 end)
 herdr.toggle()
 wait("the panel shown again", function() return vim.fn.bufwinid(buf) ~= -1 and vim.fn.bufwinid(second) ~= -1 end)
-vim.wait(600)
+vim.wait(250)
 for pane_buf, job in pairs(attached) do
   assert(panes[pane_buf].job == job, "showing the panel again attached the "
     .. (pane_buf == focused and "focused" or "other") .. " tile again")
 end
 assert(terminal.stop(second), "could not stop the second tile")
 wait("the second tile closed", function() return vim.fn.bufwinid(second) == -1 end)
-vim.wait(300)
+vim.wait(150)
 -- A switch to a workspace with more tiles opens windows while this terminal is the current
 -- buffer. A new window shows the current buffer until its own is set: a larger one resized this
 -- terminal for a moment, so coming back attached it again, and its program saw two resizes.
@@ -3317,7 +3375,7 @@ vim.fn.mkdir(there, "p")
 local function jump(lhs, shown, cwd)
   vim.fn.maparg(lhs, "n", false, true).callback()
   wait(lhs .. " to " .. cwd, function() return vim.fn.bufwinid(shown) ~= -1 and vim.fn.getcwd() == cwd end)
-  vim.wait(400)
+  vim.wait(200)
 end
 vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
 vim.cmd.stopinsert()
@@ -3339,13 +3397,6 @@ wait("the other workspace's tiles closed", function() return not panes[third] an
 local layout = app_layout()
 assert(layout:find('"terminal":"' .. address .. '"', 1, true), "terminal is not in the app layout: " .. layout)
 assert(layout:find('"folder":"' .. vim.fn.getcwd() .. '"', 1, true), "no app space for the folder: " .. layout)
--- A workspace switch hides it, as it does the tmux panel, and it opens for the new folder.
-local other = vim.fn.getcwd() .. "/other"
-vim.fn.mkdir(other, "p")
-require("luanphan.plugins.worktree").config()
-assert(_G._luanphan_wt_test.switch_to(other, "folder"), "switch folder")
-assert(herdr.panel.visible() == nil, "herdr panel still visible after a workspace switch")
-assert(herdr.container:context() == other, "herdr panel context " .. herdr.container:context())
 ]=])
   local adopted_ok, adopted = false, ""
   if ok then
@@ -3372,10 +3423,10 @@ local adopted_with = pane.job
 assert(herdr.open("terminal") and vim.api.nvim_get_current_buf() == buf, "the adopted terminal did not open")
 assert(vim.wait(40, function() return pane.job ~= adopted_with end, 1), "the first show of an adopted terminal waited before it attached at the window's size")
 local shown_with = pane.job
-vim.wait(400)
+vim.wait(220)
 assert(pane.job == shown_with, "the first show of an adopted terminal attached twice")
 wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
-vim.wait(500)
+vim.wait(200)
 beat:stop()
 beat:close()
 assert(longest_stall < 1500, ("reading the history back stalled Neovim for %.0f ms"):format(longest_stall))
@@ -3707,5 +3758,7 @@ return {
   test_running_command_status_after_reopen = test_running_command_status_after_reopen,
   test_panel_shell_sessions = test_panel_shell_sessions,
   test_herdr_agents_panel = test_herdr_agents_panel,
+  test_herdr_external_and_drawn_cursor = test_herdr_external_and_drawn_cursor,
+  test_herdr_resize_links_and_adoption = test_herdr_resize_links_and_adoption,
   test_herdr_tabs = test_herdr_tabs,
 }

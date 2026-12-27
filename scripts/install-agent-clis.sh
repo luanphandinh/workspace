@@ -115,9 +115,17 @@ install_all() {
 }
 
 verify_all() {
-  verify_cli claude
-  verify_codex_cli
-  verify_cli cursor-agent
+  verify_cli claude &
+  pid_claude=$!
+  verify_codex_cli &
+  pid_codex=$!
+  verify_cli cursor-agent &
+  pid_cursor=$!
+  status=0
+  wait "$pid_claude" || status=1
+  wait "$pid_codex" || status=1
+  wait "$pid_cursor" || status=1
+  return "$status"
 }
 
 case "${1:-install}" in
