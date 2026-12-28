@@ -3458,6 +3458,99 @@ end)
   assert_true(adopted_ok, adopted)
 end
 
+-- A delayed greeting (>50ms before the clear) or a mid-screen pause (>5ms between the clear
+-- and the rows) must still land as one paint without dropping filled rows.
+local function test_herdr_reattach_coalesces_delayed_split_screen(repo)
+  require_command("python3", { "python3", "--version" })
+  local root = temp_root .. "/herdr-split-screen"
+  vim.fn.mkdir(root, "p")
+  local fake_hc = root .. "/fake-hc"
+  write_executable(fake_hc, {
+    "#!/usr/bin/env python3",
+    "import sys, time",
+    "cmd = sys.argv[1] if len(sys.argv) > 1 else ''",
+    "if cmd == 'events':",
+    "    sys.stdout.write('{\"terminals\":[]}\\n')",
+    "    sys.stdout.flush()",
+    "    time.sleep(5)",
+    "    sys.exit(0)",
+    "if cmd == 'attach':",
+    "    out = sys.stdout.buffer",
+    "    out.write(b'\\x1b]10;?\\x1b\\\\')",
+    "    out.flush()",
+    "    time.sleep(0.065)",
+    "    out.write(b'\\x18\\x1b[!')",
+    "    out.flush()",
+    "    out.write(b'p\\x1b[?1049l\\x1b[H\\x1b[2J\\x1b[?1049h' + b' ' * 50 + b'\\r\\n')",
+    "    out.flush()",
+    "    time.sleep(0.012)",
+    "    for i in range(2, 22):",
+    "        out.write(f'~ row-{i}\\r\\n'.encode())",
+    "    out.write(b'\\x1b[1;1H')",
+    "    out.flush()",
+    "    time.sleep(2)",
+    "    sys.exit(0)",
+    "sys.stdout.write('{}\\n')",
+  })
+  local script = root .. "/session.lua"
+  write(script, {
+    "local root = " .. string.format("%q", root),
+    "vim.o.columns = 100",
+    "vim.o.lines = 30",
+    "vim.cmd('vsplit')",
+    "local win = vim.api.nvim_get_current_win()",
+    "vim.api.nvim_win_set_width(win, 60)",
+    "local managed = require('luanphan.view_container.hc.managed')",
+    "local backend = managed.create({",
+    "  binary = " .. string.format("%q", fake_hc) .. ",",
+    "  panel = 'test-split-screen',",
+    "  augroup = 'TestHcSplitScreen',",
+    "  state_key = 'test_hc_split_screen',",
+    "  on_title = function() end,",
+    "  on_status = function() end,",
+    "  on_detached = function() end,",
+    "})",
+    "local buf = vim.api.nvim_create_buf(false, true)",
+    "vim.api.nvim_win_set_buf(win, buf)",
+    "local function filled_rows()",
+    "  local n = 0",
+    "  for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do",
+    "    if line:find('%S') then n = n + 1 end",
+    "  end",
+    "  return n",
+    "end",
+    "assert(backend.adopt(buf, {",
+    "  address = 'term-1', width = 60, height = 24,",
+    "  data = { cwd = root, kind = 'shell' },",
+    "}))",
+    "backend.show_view(win, buf, true)",
+    "assert(vim.wait(2000, function() return filled_rows() >= 20 end, 10), 'initial paint failed: ' .. filled_rows())",
+    "local baseline = filled_rows()",
+    "local worst = baseline",
+    "local sampler = assert(vim.uv.new_timer())",
+    "sampler:start(0, 2, vim.schedule_wrap(function()",
+    "  local n = filled_rows()",
+    "  if n < worst then worst = n end",
+    "end))",
+    "for _, w in ipairs({ 52, 60, 52, 60 }) do",
+    "  local prev = vim.test_hc_split_screen.buffers[buf].job",
+    "  vim.api.nvim_win_set_width(win, w)",
+    "  vim.cmd('redraw')",
+    "  assert(vim.wait(2000, function()",
+    "    local pane = vim.test_hc_split_screen.buffers[buf]",
+    "    return pane and pane.job ~= prev and pane.whole == pane.job",
+    "  end, 10), 're-attach did not complete at width ' .. w)",
+    "  vim.wait(60)",
+    "end",
+    "sampler:stop()",
+    "sampler:close()",
+    "assert(worst >= baseline, 'flicker during delayed split re-attach: dropped to ' .. worst .. ' from ' .. baseline)",
+    "os.exit(0)",
+  })
+  local output = vim.fn.systemlist("export HC_SESSION=fake-split-screen; " .. child_nvim_luafile_command(repo, script))
+  assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+end
+
 -- The panel's tabs on herdr-core are the herdr app's: they live in its layout document, and a
 -- change made on either side shows on the other.
 local function test_herdr_tabs(repo)
@@ -3775,5 +3868,6 @@ return {
   test_herdr_agents_panel = test_herdr_agents_panel,
   test_herdr_external_and_drawn_cursor = test_herdr_external_and_drawn_cursor,
   test_herdr_resize_links_and_adoption = test_herdr_resize_links_and_adoption,
+  test_herdr_reattach_coalesces_delayed_split_screen = test_herdr_reattach_coalesces_delayed_split_screen,
   test_herdr_tabs = test_herdr_tabs,
 }

@@ -78,6 +78,7 @@ local agent_tests = {
   herdr_panel = T.test_herdr_agents_panel,
   herdr_external = T.test_herdr_external_and_drawn_cursor,
   herdr_adoption = T.test_herdr_resize_links_and_adoption,
+  herdr_delayed_split = T.test_herdr_reattach_coalesces_delayed_split_screen,
   herdr_tabs = T.test_herdr_tabs,
   reference_links = T.test_terminal_reference_links,
   reference_view = T.test_agent_terminal_reference_restores_view,
@@ -400,6 +401,9 @@ local setup_ok, setup_err = xpcall(function()
   test("agents panel on herdr-core handles resizes, labelled links, jump switches and restart adoption", function()
     agent_tests.herdr_adoption(repo)
   end, 7)
+  test("herdr-core re-attach coalesces delayed and split screen paints", function()
+    agent_tests.herdr_delayed_split(repo)
+  end, 2)
   test("tabs on herdr-core are the herdr app's, both ways and after a restart", function()
     agent_tests.herdr_tabs(repo)
   end, 5)

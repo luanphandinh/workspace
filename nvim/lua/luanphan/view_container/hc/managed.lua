@@ -502,7 +502,9 @@ function M.create(opts)
 
   -- hc sends an attach's first screen as a clear and then the rows, in several reads, and
   -- Neovim can redraw between them: a blank pane for a frame. So until that screen is in, output
-  -- is held and sent when it pauses for a few milliseconds (at least every 50ms).
+  -- is held until a quiet gap (short before `screen_start` so greeting queries get answered
+  -- quickly, longer once `screen_start` arrives so scheduling pauses under load do not split the
+  -- clear from its rows) and capped per burst rather than since the previous flush.
   -- `replaced` is the attach this one takes over from. It stops once this one's screen is in (hc
   -- knows the new client by then): a terminal left without a client goes to hc's own size and
   -- comes back with the next attach, two size changes for the program, and one that draws all
@@ -514,7 +516,7 @@ function M.create(opts)
       if replaced then pcall(vim.fn.jobstop, replaced) end
       replaced = nil
     end
-    local held = { data = {}, since = vim.uv.now(), flushed = vim.uv.now(), timer = vim.uv.new_timer() }
+    local held = { data = {}, tail = "", since = vim.uv.now(), seq = 0, timer = vim.uv.new_timer() }
     local function release()
       if not held then return end
       held.timer:stop()
@@ -538,8 +540,8 @@ function M.create(opts)
     local function flush()
       if not held then return end
       local data = table.concat(held.data)
-      held.data, held.flushed = {}, vim.uv.now()
-      local whole = data:find(screen_start, 1, true) ~= nil
+      local whole = held.screen_since ~= nil or data:find(screen_start, 1, true) ~= nil
+      held.data, held.tail, held.burst_since, held.screen_since = {}, "", nil, nil
       if whole and pane.job == job then pane.whole = job end
       if whole or vim.uv.now() - held.since > 1000 then
         release()
@@ -562,10 +564,28 @@ function M.create(opts)
       on_stdout = function(_, data)
         local chunk = table.concat(data, "\n")
         if held then
+          if chunk == "" then return end
+          local now = vim.uv.now()
+          if not held.burst_since then held.burst_since = now end
           held.data[#held.data + 1] = chunk
-          if vim.uv.now() - held.flushed >= 50 then return flush() end
+          if not held.screen_since then
+            local joined = held.tail .. chunk
+            if joined:find(screen_start, 1, true) then
+              held.screen_since = now
+            else
+              held.tail = joined:sub(-(#screen_start - 1))
+            end
+          end
+          local since = held.screen_since or held.burst_since
+          local cap = held.screen_since and 250 or 50
+          local quiet = held.screen_since and 25 or 5
+          held.seq = held.seq + 1
+          if now - since >= cap then return flush() end
+          local seq = held.seq
           held.timer:stop()
-          held.timer:start(5, 0, vim.schedule_wrap(flush))
+          held.timer:start(quiet, 0, vim.schedule_wrap(function()
+            if held and held.seq == seq then flush() end
+          end))
         elseif pane.job == job then
           shown = chunk
           show_output(pane, job, chunk)
