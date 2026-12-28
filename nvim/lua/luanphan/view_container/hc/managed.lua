@@ -510,6 +510,12 @@ function M.create(opts)
   -- comes back with the next attach, two size changes for the program, and one that draws all
   -- its output again on each (the cursor agent) floods the pane twice.
   local screen_start = "\27[!p"
+  local function screen_start_prefix(data)
+    for length = #screen_start - 1, 1, -1 do
+      if data:sub(-length) == screen_start:sub(1, length) then return length end
+    end
+    return 0
+  end
   connect = function(pane, width, height, history, replaced)
     local job
     local function stop_replaced()
@@ -541,9 +547,18 @@ function M.create(opts)
       if not held then return end
       local data = table.concat(held.data)
       local whole = held.screen_since ~= nil or data:find(screen_start, 1, true) ~= nil
-      held.data, held.tail, held.burst_since, held.screen_since = {}, "", nil, nil
+      local done = whole or vim.uv.now() - held.since > 1000
+      local keep = not done and screen_start_prefix(data) or 0
+      if keep > 0 then
+        local tail = data:sub(-keep)
+        data = data:sub(1, #data - keep)
+        held.data, held.tail = { tail }, tail
+      else
+        held.data, held.tail = {}, ""
+      end
+      held.burst_since, held.screen_since = nil, nil
       if whole and pane.job == job then pane.whole = job end
-      if whole or vim.uv.now() - held.since > 1000 then
+      if done then
         release()
         stop_replaced()
       end
