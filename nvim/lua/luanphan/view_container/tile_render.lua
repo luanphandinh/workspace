@@ -1,4 +1,5 @@
 local M = {}
+local geometry_mod = require("luanphan.view_container.geometry")
 local window = require("luanphan.view_container.window")
 local fit = require("luanphan.view_container.sidebar").fit
 local inactive_tile_color = "LuanphanInactiveTile"
@@ -58,9 +59,11 @@ local tiled = setmetatable({}, { __mode = "k" })
 -- right. Each tile takes a share of the room the tiles before it left, the tiles after it get the rest:
 -- half, or what a drag of the line between them set (`shares`, by tile). Also returns those
 -- lines: where each one's room starts along and across the split, its size, and the tile's part.
-local function tile_geometry(geometry, count, shares)
-	local inset = geometry.border == "none" and 0 or 2
-	local last = { row = geometry.row, col = geometry.col, width = geometry.width + inset, height = geometry.height + inset }
+local function tile_geometry(geometry, count, shares, single_ratio)
+	local base, padded = geometry, false
+	if count == 1 then base, padded = geometry_mod.single_pane(geometry, single_ratio) end
+	local inset = base.border == "none" and 0 or 2
+	local last = { row = base.row, col = base.col, width = base.width + inset, height = base.height + inset }
 	local tiles, dividers = { last }, {}
 	for index = 2, count do
 		local next_tile = vim.tbl_extend("force", {}, last)
@@ -84,7 +87,7 @@ local function tile_geometry(geometry, count, shares)
 		tile.border = "single"
 		tile.zindex = geometry.zindex
 	end
-	return tiles, dividers
+	return tiles, dividers, padded
 end
 
 function M.can_tile(geometry, count)
@@ -116,9 +119,57 @@ local function set_tile_highlights(self, win, border, inactive)
 	if highlights ~= current then vim.wo[win].winhighlight = highlights end
 end
 
+local function close_backdrop(self)
+	local win = self.tile_backdrop
+	self.tile_backdrop = nil
+	if win and vim.api.nvim_win_is_valid(win) then pcall(vim.api.nvim_win_close, win, true) end
+end
+
+-- Covers the padded strips beside a centered single tile with the panel's background so the editor
+-- behind the float does not bleed through on either side.
+local function sync_backdrop(self, anchor, geometry, padded)
+	if not padded then return close_backdrop(self) end
+	local inset = geometry.border == "none" and 0 or 2
+	local frame = {
+		relative = geometry.relative, row = geometry.row, col = geometry.col,
+		width = geometry.width + inset, height = geometry.height + inset,
+		border = "none", zindex = math.max(1, (geometry.zindex or 40) - 1), focusable = false,
+	}
+	local win = self.tile_backdrop
+	if win and vim.api.nvim_win_is_valid(win) then
+		local now = vim.api.nvim_win_get_config(win)
+		if now.relative ~= frame.relative or now.row ~= frame.row or now.col ~= frame.col
+			or now.width ~= frame.width or now.height ~= frame.height or now.zindex ~= frame.zindex then
+			vim.api.nvim_win_set_config(win, frame)
+		end
+		vim.w[win].luanphan_view_companion_anchor = anchor
+		return
+	end
+	local buf = vim.api.nvim_create_buf(false, true)
+	vim.bo[buf].bufhidden, vim.bo[buf].buftype, vim.bo[buf].swapfile, vim.bo[buf].modifiable = "wipe", "nofile", false, false
+	win = require("luanphan.view_container.terminal").new_window(buf, false, vim.tbl_extend("force", frame, { style = "minimal" }))
+	vim.w[win].luanphan_view_companion_anchor = anchor
+	vim.w[win].luanphan_view_backdrop = true
+	vim.wo[win].winfixbuf = true
+	vim.wo[win].winhighlight = "NormalFloat:Normal"
+	vim.api.nvim_create_autocmd("WinEnter", {
+		buffer = buf,
+		callback = function()
+			vim.schedule(function()
+				local target = vim.api.nvim_win_is_valid(win) and vim.w[win].luanphan_view_companion_anchor
+				if vim.api.nvim_get_current_win() == win and target and vim.api.nvim_win_is_valid(target) then
+					vim.api.nvim_set_current_win(target)
+				end
+			end)
+		end,
+	})
+	self.tile_backdrop = win
+end
+
 local function reset_tiles(self, closing)
 	local anchor = self.tile_anchor
 	if anchor ~= closing then set_tile_highlights(self, anchor, nil, false) end
+	close_backdrop(self)
 	self.tile_anchor, self.tile_windows, self.tile_highlight_key, self.tile_dividers = nil, nil, nil, nil
 	if self.tile_autocmd then
 		pcall(vim.api.nvim_del_autocmd, self.tile_autocmd)
@@ -184,13 +235,13 @@ local function untile(self, anchor, context)
 	clear_tiles(self)
 end
 
-local function tile(self, anchor, context, geometry, tabs)
+local function tile(self, anchor, context, geometry, tabs, single_ratio)
 	if #tabs == 0 then return end
 	-- Dragged sizes are kept for each tab, in memory only.
 	local key = self:layout_key(context)
-	local layout, dividers = tile_geometry(geometry, #tabs, self.tile_shares and self.tile_shares[key])
+	local layout, dividers, padded = tile_geometry(geometry, #tabs, self.tile_shares and self.tile_shares[key], single_ratio)
 	-- Sizes that no longer fit (the screen got smaller) give way to the even split.
-	if not layout then layout, dividers = tile_geometry(geometry, #tabs) end
+	if not layout then layout, dividers, padded = tile_geometry(geometry, #tabs, nil, single_ratio) end
 	if not layout then return end
 	if self.tile_anchor ~= anchor then
 		clear_tiles(self)
@@ -261,6 +312,7 @@ local function tile(self, anchor, context, geometry, tabs)
 	self.tile_order = vim.tbl_map(function(pane) return pane.win end, panes)
 	self.tile_dividers, self.tile_share_key, self.tile_frame = dividers, key, { geometry, #tabs }
 	tiled[self] = true
+	sync_backdrop(self, anchor, geometry, padded)
 	close_unused_tiles(anchor, windows)
 	return panes
 end
@@ -360,13 +412,15 @@ vim.on_key(function(key)
 	if ok and taken then return "" end
 end, vim.api.nvim_create_namespace("LuanphanTileResize"))
 
-function M.display(self, anchor, context, geometry, style, visible_tabs)
+function M.display(self, anchor, context, geometry, style, visible_tabs, single_ratio)
 	self.display_style = style
 	local panes = (style == "tile" or visible_tabs)
-		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context))
+		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context), single_ratio)
 	if panes then return panes end
 	untile(self, anchor, context)
-	vim.api.nvim_win_set_config(anchor, geometry)
+	local frame, padded = geometry_mod.single_pane(geometry, single_ratio)
+	sync_backdrop(self, anchor, geometry, padded)
+	vim.api.nvim_win_set_config(anchor, frame)
 end
 
 return M

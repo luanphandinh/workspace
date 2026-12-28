@@ -1,6 +1,21 @@
 -- Float geometry for panels: the body window, the window bar beside or above it, the row of tabs
 -- on top of the body, and the sidebar's header beside that row.
 local M = {}
+local SINGLE_PANE_MIN_WIDTH = 100
+
+-- On a wide screen, center a single pane inside the body at `height * ratio` (never below the
+-- readable floor) instead of stretching text all the way across the monitor.
+function M.single_pane(body, ratio)
+  if not ratio or ratio <= 0 then return body, false end
+  local inset = body.border == "none" and 0 or 2
+  local outer_w, outer_h = body.width + inset, body.height + inset
+  local target = math.max(SINGLE_PANE_MIN_WIDTH, math.floor(outer_h * ratio))
+  if outer_w <= target then return body, false end
+  return vim.tbl_extend("force", {}, body, {
+    col = body.col + math.floor((outer_w - target) / 2),
+    width = target - inset,
+  }), true
+end
 
 function M.divide(frame, style, vertical_width)
   local border = frame.border == "none" and 0 or 2
@@ -96,7 +111,8 @@ function M.layout(settings, opts)
     header = tabs and settings.window_bar_style == "vertical" and header_row(bar) or nil,
     display_style = display_style, bar_style = settings.window_bar_style,
     -- The terminal split shows tabs by default and has no setting of its own for this.
-    tile_shift_percent = settings.tile_shift_percent or 70 }
+    tile_shift_percent = settings.tile_shift_percent or 70,
+    single_pane_width_ratio = settings.single_pane_width_ratio }
 end
 
 return M

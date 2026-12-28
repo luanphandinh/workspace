@@ -698,13 +698,47 @@ local function test_agent_view_container(repo)
     assert_true(custom_main.col == 68 and custom_main.width == 74, "terminal width or gap did not use the configured percentages")
     assert_true(custom_main.col + custom_main.width + 2 - custom_sidebar.col == 128, "configured total width was not applied")
 
+    local function backdrop_windows(anchor)
+      local wins = {}
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        if win ~= anchor and vim.w[win].luanphan_view_companion_anchor == anchor
+          and vim.w[win].luanphan_view_backdrop then
+          wins[#wins + 1] = win
+        end
+      end
+      return wins
+    end
+
     invoke_map("<leader>sg")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
       return line:gsub("^total_width_percent = .+$", "total_width_percent = 100")
     end, defaults))
     invoke_map("q")
+    local centered_main = vim.api.nvim_win_get_config(main)
+    local centered_sidebar = vim.api.nvim_win_get_config(sidebar)
+    assert_true(centered_sidebar.col == 0, "single-pane padding moved the sidebar off the left edge")
+    assert_true(centered_main.width + 2 == 100
+      and centered_main.col == centered_sidebar.col + centered_sidebar.width + 2 + 5,
+      "wide single pane was not centered inside the body: " .. vim.inspect({ centered_sidebar, centered_main }))
+    local backdrops = backdrop_windows(main)
+    assert_true(#backdrops == 1, "centered single pane did not open a body backdrop")
+    local backdrop_cfg = vim.api.nvim_win_get_config(backdrops[1])
+    assert_true(backdrop_cfg.col == centered_sidebar.col + centered_sidebar.width + 2
+      and backdrop_cfg.width == vim.o.columns - backdrop_cfg.col
+      and backdrop_cfg.height == centered_main.height + 2
+      and backdrop_cfg.zindex < centered_main.zindex,
+      "body backdrop did not cover the padded body behind the single pane: " .. vim.inspect(backdrop_cfg))
+    assert_terminal_grid_matches(other_buf, main, "centered fullscreen agent")
+
+    invoke_map("<leader>sg")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
+      return line:gsub("^total_width_percent = .+$", "total_width_percent = 100")
+        :gsub("^single_pane_width_ratio = .+$", "single_pane_width_ratio = 0")
+    end, defaults))
+    invoke_map("q")
     local full_main = vim.api.nvim_win_get_config(main)
     local full_sidebar = vim.api.nvim_win_get_config(sidebar)
+    assert_true(#backdrop_windows(main) == 0, "disabling single-pane padding left the body backdrop open")
     assert_true(type(full_main.border) == "table", "fullscreen terminal is missing its border")
     assert_true(vim.deep_equal(full_sidebar.border, sidebar_config.border), "fullscreen changed the sidebar border")
     assert_true(full_sidebar.col == 0 and full_sidebar.col + full_sidebar.width + 2 == full_main.col
@@ -829,12 +863,18 @@ local function test_agent_view_container(repo)
     local function tile_config(index)
       return vim.api.nvim_win_get_config(tile_window(tile_buffers[index]))
     end
+    local single_win = tile_window(tile_buffers[1])
     local single = tile_config(1)
+    local bottom = vim.o.lines - vim.o.cmdheight
+    local single_target = math.floor((bottom - 1) * 2.5)
     assert_true(vim.deep_equal(single.border[1], { "┏", "DiagnosticOk" }), "single fullscreen tile lacks the view mode border")
+    assert_true(single.width + 2 == single_target and single.col == 32 + math.floor((128 - single_target) / 2),
+      "tall fullscreen single tile did not scale its centered width by height: " .. vim.inspect(single))
+    assert_true(#backdrop_windows(single_win) == 1, "tall fullscreen single tile did not open a body backdrop")
     for _, provider in ipairs({ "cursor", "codex", "claude" }) do
       tile_buffers[#tile_buffers + 1] = agents.new(provider, { view_mode = true })
     end
-    local bottom = vim.o.lines - vim.o.cmdheight
+    assert_true(#backdrop_windows(single_win) == 0, "adding more tiles left the single-pane body backdrop open")
     -- The row of tabs is above the tiles.
     local cut = 1 + math.floor((bottom - 1) / 2)
     local bounds = { { 32, 1, 64, bottom - 1 }, { 96, 1, 64, cut - 1 }, { 96, cut, 32, bottom - cut }, { 128, cut, 32, bottom - cut } }
