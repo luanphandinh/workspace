@@ -206,6 +206,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_tree_stops_old_watches_after_the_switch()
   end)
 
+  test("file tree reopen during switch does not resize a floating terminal", function()
+    T.test_tree_reopen_during_switch_does_not_resize_terminal_float()
+  end)
+
   test("external files use a temporary dependency tree", function()
     T.test_dependency_tree_keeps_workspace_tree(repo)
   end)

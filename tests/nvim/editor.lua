@@ -1770,8 +1770,83 @@ local function test_picked_file_opens_beside_lone_tree()
   assert_true(ok, tostring(err))
 end
 
+local function test_tree_reopen_during_switch_does_not_resize_terminal_float()
+  local api = vim.api
+  local tree_api = require("nvim-tree.api")
+  local switch = require("luanphan.worktree.switch")
+  local backend_panes = require("luanphan.view_container.backend_panes")
+  local original_cwd, original_tab = vim.fn.getcwd(), api.nvim_get_current_tabpage()
+  local root = vim.uv.fs_realpath(vim.fn.tempname():match("^(.*)/")) .. "/tree-float-switch-" .. vim.fn.getpid()
+  local ws_a, ws_b = root .. "/ws-a", root .. "/ws-b"
+  vim.fn.mkdir(ws_a, "p")
+  vim.fn.mkdir(ws_b, "p")
+  local test_tab, term_buf, watch_group
+  local ok, err = xpcall(function()
+    vim.cmd("tabnew")
+    test_tab = api.nvim_get_current_tabpage()
+    vim.cmd.cd(ws_a)
+    tree_api.tree.open({ path = ws_a, focus = false })
+
+    term_buf = api.nvim_create_buf(false, true)
+    local float_w, float_h = 40, math.max(6, vim.o.lines - 6)
+    local float_win = require("luanphan.view_container.terminal").open_window(term_buf, true, {
+      relative = "editor", row = 1, col = 20, width = float_w, height = float_h, border = "single", zindex = 45,
+    })
+    local term = api.nvim_open_term(term_buf, {})
+    local fill = {}
+    for i = 1, float_h + 40 do fill[#fill + 1] = "line " .. i .. "\r\n" end
+    api.nvim_chan_send(term, table.concat(fill))
+    vim.wait(100)
+
+    local shrinks, anomalies = 0, {}
+    api.nvim_buf_attach(term_buf, false, {
+      on_lines = function(_, _, _, first, last, new_last)
+        if new_last < last and first > 0 then shrinks = shrinks + 1 end
+      end,
+    })
+    watch_group = api.nvim_create_augroup("LuanphanTestTreeFloatSwitch", { clear = true })
+    api.nvim_create_autocmd({ "WinNew", "WinEnter", "WinResized", "BufWinEnter" }, {
+      group = watch_group,
+      callback = function(ev)
+        local w, h = backend_panes.terminal_size(term_buf)
+        if w and (w ~= float_w or h ~= float_h) then
+          anomalies[#anomalies + 1] = string.format("%s:%dx%d", ev.event, w, h)
+        end
+      end,
+    })
+
+    api.nvim_set_current_win(float_win)
+    assert_true(switch.switch_to(ws_b, "workspace", nil, { float_win }), "switch_to failed")
+    vim.wait(100)
+
+    assert_true(tree_api.tree.is_visible(), "nvim-tree should reopen after workspace switch")
+    assert_true(vim.uv.fs_realpath(require("nvim-tree.core").get_cwd()) == vim.uv.fs_realpath(ws_b),
+      "nvim-tree root did not move to the new workspace")
+    assert_true(#anomalies == 0,
+      "reopening nvim-tree resized the floating terminal: " .. table.concat(anomalies, ", "))
+    assert_true(shrinks == 0,
+      "reopening nvim-tree caused terminal scrollback shrink events: " .. tostring(shrinks))
+  end, debug.traceback)
+
+  if watch_group then pcall(api.nvim_del_augroup_by_id, watch_group) end
+  if test_tab and api.nvim_tabpage_is_valid(test_tab) then
+    api.nvim_set_current_tabpage(test_tab)
+    pcall(tree_api.tree.close)
+    pcall(vim.cmd, "tabclose!")
+  end
+  if term_buf and api.nvim_buf_is_valid(term_buf) then pcall(api.nvim_buf_delete, term_buf, { force = true }) end
+  if api.nvim_tabpage_is_valid(original_tab) then api.nvim_set_current_tabpage(original_tab) end
+  if vim.fn.isdirectory(original_cwd) == 1 then
+    vim.cmd.cd(original_cwd)
+    pcall(tree_api.tree.change_root, original_cwd)
+  end
+  vim.fn.delete(root, "rf")
+  assert_true(ok, tostring(err))
+end
+
 return {
   test_picked_file_opens_beside_lone_tree = test_picked_file_opens_beside_lone_tree,
+  test_tree_reopen_during_switch_does_not_resize_terminal_float = test_tree_reopen_during_switch_does_not_resize_terminal_float,
   test_file_window_gets_editor_looks_back = test_file_window_gets_editor_looks_back,
   test_tree_stops_old_watches_after_the_switch = test_tree_stops_old_watches_after_the_switch,
   test_json_format_keymap = test_json_format_keymap,

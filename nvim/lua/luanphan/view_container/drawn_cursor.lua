@@ -81,15 +81,20 @@ local function follow(chunk, from, below)
 end
 
 -- Returns the start of an escape sequence or UTF-8 character that the next output chunk completes.
+-- Scanned backwards from the end rather than with an unanchored `.*`: on a large chunk with no
+-- escape byte, `.*()\27` backtracks quadratically and freezes the editor.
 function M.unfinished_tail(data)
-  local start = data:match(".*()\27")
+  local start
+  for index = #data, math.max(1, #data - 65535), -1 do
+    if data:byte(index) == 27 then start = index break end
+  end
   if start then
     local kind = data:sub(start + 1, start + 1)
     local rest = data:sub(start + 1)
     if kind == "" or (kind == "[" and rest:find("^%[[\48-\63]*[\32-\47]*$"))
       or (kind:find("^[%]P_%^X]") and not rest:find("\7", 2, true))
       or (kind:find("^[\32-\47]") and rest:find("^[\32-\47]*$")) then
-      return #data - start < 65536 and data:sub(start) or ""
+      return data:sub(start)
     end
   end
   for back = 1, math.min(3, #data) do

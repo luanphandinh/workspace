@@ -1433,6 +1433,15 @@ local function test_drawn_cursor_follows_painted_cell()
       "an update read in two pieces, cut after byte " .. cut .. ", left lines behind: " .. vim.inspect(lines))
     api.nvim_buf_delete(cut_buf, { force = true })
   end
+
+  -- A large chunk with no escape byte must not backtrack quadratically.
+  local big = ("a"):rep(40000)
+  local started = vim.uv.hrtime()
+  assert_true(drawn.unfinished_tail(big) == "", "plain chunk reported an unfinished tail")
+  local elapsed_ms = (vim.uv.hrtime() - started) / 1e6
+  assert_true(elapsed_ms < 200, ("unfinished_tail took too long on a plain chunk: %.1fms"):format(elapsed_ms))
+  assert_true(drawn.unfinished_tail(big .. "\27[38;2") == "\27[38;2", "unfinished CSI tail was missed")
+  assert_true(drawn.unfinished_tail(big .. "\226\148") == "\226\148", "unfinished UTF-8 tail was missed")
 end
 
 local function test_terminal_record_dump()

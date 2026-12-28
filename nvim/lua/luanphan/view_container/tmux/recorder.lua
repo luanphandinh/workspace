@@ -112,9 +112,14 @@ local function watch(buf, pane)
   })
 end
 
+local function has_panes()
+  local panes = vim.luanphan_tmux_panes_by_buffer
+  return panes ~= nil and next(panes) ~= nil
+end
+
 local function check(source, details)
   local panes = vim.luanphan_tmux_panes_by_buffer
-  if not panes then return end
+  if not panes or not next(panes) then return end
   local grids = {}
   for _, win in ipairs(api.nvim_list_wins()) do
     local buf = api.nvim_win_get_buf(win)
@@ -147,7 +152,7 @@ local function wrap(name)
   originals[name] = originals[name] or api[name]
   local original = originals[name]
   api[name] = function(...)
-    if tracing or not active() then return original(...) end
+    if tracing or not has_panes() or not active() then return original(...) end
     tracing = true
     last_call.name, last_call.time = name, vim.uv.now()
     local args = { ... }
@@ -172,13 +177,13 @@ end
 api.nvim_create_autocmd({ "BufWinEnter", "WinNew", "WinEnter", "WinResized", "VimResized" }, {
   group = api.nvim_create_augroup("LuanphanTerminalRecordGrid", { clear = true }),
   callback = function(event)
-    if active() then check(event.event, function() return debug.traceback("", 3) end) end
+    if has_panes() and active() then check(event.event, function() return debug.traceback("", 3) end) end
   end,
 })
 
 api.nvim_set_decoration_provider(api.nvim_create_namespace("luanphan_terminal_record"), {
   on_start = function()
-    if not tracing and active() then
+    if not tracing and has_panes() and active() then
       tracing = true
       pcall(check, "redraw", function() return " mode=" .. api.nvim_get_mode().mode .. " lines=" .. vim.o.lines .. " cmdheight=" .. vim.o.cmdheight end)
       tracing = false

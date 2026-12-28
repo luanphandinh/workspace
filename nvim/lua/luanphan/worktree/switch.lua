@@ -80,6 +80,22 @@ local function focus_after_switch(opened)
   if tree then pcall(vim.api.nvim_set_current_win, tree) end
 end
 
+-- nvim-tree opens its split with :vsp before switching to its own buffer. Running that from a
+-- terminal window puts the terminal in the taller split for a moment, which makes Neovim resize
+-- and rewrap it and forces a backend re-attach on every switch.
+local function open_tree(tree_api, folder)
+  if vim.bo.buftype == "terminal" then
+    local from = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(function(win)
+      return vim.api.nvim_win_get_config(win).relative == ""
+        and vim.bo[vim.api.nvim_win_get_buf(win)].buftype ~= "terminal"
+    end)
+    if from then
+      return vim.api.nvim_win_call(from, function() tree_api.tree.open({ path = folder, focus = false }) end)
+    end
+  end
+  tree_api.tree.open({ path = folder, focus = false })
+end
+
 -- `kind` names the folder in the message. `visit_path` is what the recent folders keep, `path` by
 -- default. With `agent_windows` those stay open and keep the focus.
 function M.switch_to(path, kind, visit_path, agent_windows)
@@ -127,7 +143,7 @@ function M.switch_to(path, kind, visit_path, agent_windows)
     -- (it cannot close as the last window) is not opened again: going into it before it has the
     -- new root makes it read its whole old root once more.
     if tree_was_open and not tree_visible() then
-      pcall(tree_api.tree.open, { path = folder, focus = false })
+      pcall(open_tree, tree_api, folder)
     end
     pcall(tree_api.tree.change_root, folder)
   end
