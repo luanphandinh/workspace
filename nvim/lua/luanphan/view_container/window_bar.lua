@@ -235,7 +235,7 @@ function Bar:history_offsets(groups, active)
 end
 
 local function jump_history()
-  return settings.read().view_container.jump_history
+  return settings.read().navigation.jump_history
 end
 
 -- The numbers beside the panes. The history is kept without them too: the window picker sorts by

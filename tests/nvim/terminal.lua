@@ -127,10 +127,10 @@ assert(vim.wo[source_win].foldmethod == "marker" and vim.wo[source_win].scrollof
 require("luanphan.global_settings").open_editor()
 local settings_buf = api.nvim_get_current_buf()
 local settings_lines = api.nvim_buf_get_lines(settings_buf, 0, -1, false)
-local floating_section = vim.fn.index(settings_lines, "[floating_terminal]") + 1
+local floating_section = vim.fn.index(settings_lines, "[terminal.float.layout]") + 1
 for index = floating_section + 1, #settings_lines do
   if settings_lines[index]:match("^%[") then break end
-  settings_lines[index] = settings_lines[index]:gsub("^total_width_percent = 100$", "total_width_percent = 80")
+  settings_lines[index] = settings_lines[index]:gsub("^total_width = 100$", "total_width = 80")
 end
 api.nvim_buf_set_lines(settings_buf, 0, -1, false, settings_lines)
 key("q")
@@ -1440,7 +1440,7 @@ local function test_terminal_record_dump()
   local root = H.short_temp("nvim-tmux-record")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
-  write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 4" })
+  write(root .. "/settings.toml", { "[terminal.record]", "enabled = true", "max_mb = 4" })
   write(script, vim.list_extend({
     "local root = " .. string.format("%q", root),
     "vim.g.luanphan_floating_tmux_socket = root .. '/socket'",
@@ -1498,7 +1498,7 @@ local function test_terminal_record_traces_grid_change()
   local root = H.short_temp("nvim-tmux-trace")
   local script, socket = root .. "/test.lua", root .. "/socket"
   write(root .. "/tmux.conf", { "set -g default-shell /bin/sh", "set -g default-command 'exec /bin/sh'" })
-  write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 4" })
+  write(root .. "/settings.toml", { "[terminal.record]", "enabled = true", "max_mb = 4" })
   write(script, vim.list_extend({
     "local root = " .. string.format("%q", root),
     "vim.g.luanphan_floating_tmux_socket = root .. '/socket'",
@@ -1549,8 +1549,8 @@ local function test_agent_tab_switch_keeps_terminal_grid()
   local root = H.short_temp("nvim-agent-switch")
   local script = root .. "/test.lua"
   write(root .. "/settings.toml", {
-    "[agent_float]", 'window_bar_style = "vertical"',
-    "[terminal_record]", "enabled = true", "max_mb = 4",
+    "[agents.layout]", 'bar = "vertical"',
+    "[terminal.record]", "enabled = true", "max_mb = 4",
   })
   local setup = {
     "local root = " .. string.format("%q", root),
@@ -1626,7 +1626,7 @@ local function test_terminal_record_limits()
   local root = H.short_temp("nvim-record-limit")
   local ok, err = pcall(function()
     vim.g.luanphan_global_settings_path = root .. "/settings.toml"
-    write(root .. "/settings.toml", { "[terminal_record]", "enabled = true", "max_mb = 1" })
+    write(root .. "/settings.toml", { "[terminal.record]", "enabled = true", "max_mb = 1" })
     recorder.reload()
     local pane, chunk = { id = "%limit" }, string.rep("x", 400 * 1024)
     for _ = 1, 5 do recorder.add(pane, "recv", chunk) end
@@ -1635,7 +1635,7 @@ local function test_terminal_record_limits()
       "the recorder kept more than its limit: " .. vim.inspect(stats))
     -- Settings are files with a modification stamp; give the rewrite a new one.
     vim.uv.sleep(10)
-    write(root .. "/settings.toml", { "[terminal_record]", "enabled = false", "max_mb = 1" })
+    write(root .. "/settings.toml", { "[terminal.record]", "enabled = false", "max_mb = 1" })
     recorder.reload()
     recorder.add(pane, "recv", chunk)
     stats = recorder.stats()
@@ -1715,7 +1715,7 @@ local function test_agent_icon_colors()
   for _, style in ipairs({ "vertical", "horizontal" }) do
     local root = H.short_temp("nvim-agent-icons")
     local script = root .. "/test.lua"
-    write(root .. "/settings.toml", { "[agent_float]", 'window_bar_style = "' .. style .. '"' })
+    write(root .. "/settings.toml", { "[agents.layout]", 'bar = "' .. style .. '"' })
     write(script, vim.list_extend({
       "local root = " .. string.format("%q", root),
       "local style = " .. string.format("%q", style),
@@ -1784,7 +1784,7 @@ local function test_terminal_view_container(repo)
   local panel_settings = temp_root .. "/terminal-panel-settings.toml"
   vim.g.luanphan_global_settings_path = panel_settings
   vim.g.luanphan_terminal_sessions_dir = temp_root .. "/terminal-panel-agent-sessions"
-  write(panel_settings, { "[terminal_split]", 'window_bar_style = "horizontal"', 'display_style = "tabs"' })
+  write(panel_settings, { "[terminal.split]", 'bar = "horizontal"', 'style = "tabs"' })
   vim.o.shell = "/bin/sh"
   vim.env.ENV = nil
   local agent_buf
@@ -1848,7 +1848,7 @@ local function test_terminal_view_container(repo)
     assert_true(vim.api.nvim_win_get_config(agent_win).zindex > terminal_layer
         and agent_bar and vim.api.nvim_win_get_config(agent_bar).zindex > terminal_layer,
       "integrated terminal can draw over the agent panel")
-    local floating = require("luanphan.view_container").layout(require("luanphan.global_settings").read().floating_terminal)
+    local floating = require("luanphan.view_container").layout(require("luanphan.global_settings").read().terminal.float)
     assert_true(floating.body.zindex > terminal_layer and (not floating.bar or floating.bar.zindex > terminal_layer),
       "integrated terminal can draw over the floating terminal")
     assert_true(agents.hide(), "could not close the agent overlay")
@@ -1982,8 +1982,8 @@ local function test_terminal_view_container(repo)
     invoke_map("<Tab>")
     assert_true(vim.api.nvim_get_current_buf() == fourth_buf, "outer window switch lost the active tab")
     invoke_map("<leader>-t")
-    write(panel_settings, { "[terminal_split]", 'window_bar_style = "vertical"', 'display_style = "tabs"',
-      "[view_container]", "jump_history = true" })
+    write(panel_settings, { "[terminal.split]", 'bar = "vertical"', 'style = "tabs"',
+      "[navigation]", "jump_history = true" })
     invoke_map("<leader>-t")
     local bar = window_bar()
     assert_true(vim.api.nvim_win_get_config(bar).border ~= nil, "vertical window bar lacks its border")

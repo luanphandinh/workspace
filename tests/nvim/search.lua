@@ -623,15 +623,15 @@ local function test_recent_navigation_ordering(repo, worktree)
     assert_true(settings.max_recent_folders(settings_path) == 5, "global settings did not create recent-folder default")
     assert_true(#settings.diff_repo_ignores(settings_path) == 0, "global settings created a non-empty diff ignore list")
     assert_true(
-      vim.tbl_contains(read_lines(settings_path), "[diff-repo-ignore]"),
+      vim.tbl_contains(read_lines(settings_path), "[git.diff]"),
       "global settings omitted the diff repository ignore section"
     )
     write(settings_path, {
-      "[recent_folder]",
-      "max_cache_entry = 5",
+      "[navigation]",
+      "max_recent_folders = 5",
       "",
-      "[diff-repo-ignore]",
-      "repositories = [",
+      "[git.diff]",
+      "ignore_repositories = [",
       '  "example-large",',
       '  "group/example-nested",',
       "]",
@@ -640,7 +640,7 @@ local function test_recent_navigation_ordering(repo, worktree)
       vim.deep_equal(settings.diff_repo_ignores(settings_path), { "example-large", "group/example-nested" }),
       "global settings did not parse ignored diff repositories"
     )
-    write(settings_path, { "[recent_folder]", "max_cache_entry = 2" })
+    write(settings_path, { "[navigation]", "max_recent_folders = 2" })
     vim.fn.mkdir(temp_root .. "/first", "p")
     vim.fn.mkdir(temp_root .. "/second", "p")
     vim.fn.mkdir(temp_root .. "/third", "p")
@@ -648,7 +648,7 @@ local function test_recent_navigation_ordering(repo, worktree)
     recent_paths.touch(temp_root .. "/second")
     recent_paths.touch(temp_root .. "/third")
     local cached = recent_paths.entries()
-    assert_true(#cached == 2, "recent folder cache did not enforce max_cache_entry")
+    assert_true(#cached == 2, "recent folder cache did not enforce max_recent_folders")
     assert_true(cached[1]:match("/third$") ~= nil, "recent folder cache did not keep last visit first")
     assert_true(cached[2]:match("/second$") ~= nil, "recent folder cache did not retain second-last visit")
     assert_true(recent_paths.remove(temp_root .. "/third"), "recent folder removal failed")
@@ -659,7 +659,7 @@ local function test_recent_navigation_ordering(repo, worktree)
     vim.fn.delete(temp_root .. "/third", "rf")
     cached = recent_paths.entries()
     assert_true(#cached == 1 and cached[1]:match("/second$") ~= nil, "recent folder cache retained a missing folder")
-    write(settings_path, { "[recent_folder]", "max_cache_entry = 5" })
+    write(settings_path, { "[navigation]", "max_recent_folders = 5" })
     vim.fn.delete(state_file)
 
     local items = {
@@ -1007,7 +1007,7 @@ local function test_workspace_folder_browser()
     "local agents = require('luanphan.agents.main')",
     "local global_settings = vim.g.luanphan_global_settings_path",
     "vim.g.luanphan_global_settings_path = " .. string.format("%q", temp_root .. "/folder-picker-agent-settings.toml"),
-    "vim.fn.writefile({ '[view_container]', 'jump_history = true' }, vim.g.luanphan_global_settings_path)",
+    "vim.fn.writefile({ '[navigation]', 'jump_history = true' }, vim.g.luanphan_global_settings_path)",
     "local first_tile = agents.new('codex')",
     "local agent_buf = agents.new('codex')",
     "local main = vim.api.nvim_get_current_win()",
@@ -1062,7 +1062,7 @@ local function test_workspace_folder_browser()
     "assert_true(not vim.api.nvim_win_is_valid(main) and not vim.api.nvim_win_is_valid(sidebar) and not vim.api.nvim_win_is_valid(other_tile), 'folder switch left an agent pane open')",
     "for _, buf in ipairs({ first_tile, agent_buf }) do assert_true(require('luanphan.view_container.terminal').running(buf), 'folder switch stopped an agent session') end",
     "vim.g.luanphan_global_settings_path = global_settings",
-    "vim.fn.writefile({ '[view_container]', 'jump_history = true' }, global_settings)",
+    "vim.fn.writefile({ '[navigation]', 'jump_history = true' }, global_settings)",
     "vim.api.nvim_buf_delete(first_tile, { force = true })",
     "assert_true(vim.fn.exists(':FolderSwitch') == 2, 'FolderSwitch command is missing')",
     "local middle_agent = agents.new('codex')",

@@ -50,21 +50,21 @@ end
 function M.float_geometry(frame, layout)
   local border = frame.border == "none" and 0 or 2
   local available = frame.width + border
-  local total = math.max(3, math.floor(available * layout.total_width_percent / 100))
+  local total = math.max(3, math.floor(available * layout.total_width / 100))
   local centered = vim.tbl_extend("force", {}, frame, {
     col = frame.col + math.floor((available - total) / 2),
     width = total - border,
   })
-  if layout.window_bar_style == "horizontal" then return M.divide(centered, "horizontal") end
-  if layout.window_bar_style ~= "vertical" or total < 6 then return centered end
+  if layout.bar == "horizontal" then return M.divide(centered, "horizontal") end
+  if layout.bar ~= "vertical" or total < 6 then return centered end
 
-  local terminal = math.min(total - 3, math.max(3, math.floor(total * layout.terminal_width_percent / 100)))
+  local terminal = math.min(total - 3, math.max(3, math.floor(total * layout.pane_width / 100)))
   -- An even width, so that two tiles side by side are equally wide; the spare column goes to the sidebar.
   if terminal % 2 == 1 and terminal > 3 then terminal = terminal - 1 end
   local remaining = total - terminal
   local sidebar = remaining
-  if layout.terminal_width_percent + layout.sidebar_width_percent < 100 - 1e-9 then
-    sidebar = math.min(remaining, math.max(3, math.floor(total * layout.sidebar_width_percent / 100)))
+  if layout.pane_width + layout.sidebar_width < 100 - 1e-9 then
+    sidebar = math.min(remaining, math.max(3, math.floor(total * layout.sidebar_width / 100)))
   end
   local body, bar = M.divide(centered, "vertical", sidebar)
   if bar then
@@ -96,8 +96,9 @@ end
 -- opts.tabs: the panel shows one tab of a workspace at a time, listed in a row above its panes.
 function M.layout(settings, opts)
   opts = opts or {}
+  local box = settings.layout or settings
   -- Only the terminal split has this setting; every other panel shows its panes as tiles.
-  local display_style = settings.display_style or "tile"
+  local display_style = box.style or "tile"
   local border = opts.border or (display_style == "tile" and "single" or "none")
   local inset = border == "none" and 0 or 2
   local frame = {
@@ -114,26 +115,17 @@ function M.layout(settings, opts)
       frame.height = vim.api.nvim_win_get_height(opts.win)
     end
     local sidebar = math.min(42, math.max(3, math.floor(frame.width * 0.3)))
-    body, bar = M.divide(frame, settings.window_bar_style, sidebar)
+    body, bar = M.divide(frame, box.bar, sidebar)
   else
-    body, bar = M.float_geometry(frame, settings)
+    body, bar = M.float_geometry(frame, box)
   end
   local tabs = opts.tabs and bar and tab_row(body) or nil
   return { body = body, bar = bar, tabs = tabs,
-    header = tabs and settings.window_bar_style == "vertical" and header_row(bar) or nil,
-    display_style = display_style, bar_style = settings.window_bar_style,
+    header = tabs and box.bar == "vertical" and header_row(bar) or nil,
+    display_style = display_style, bar_style = box.bar,
     -- The terminal split shows tabs by default and has no setting of its own for this.
-    tile_shift_percent = settings.tile_shift_percent or 70,
-    single_pane = {
-      agent = {
-        width_ratio = settings.agent_single_pane_width_ratio,
-        min_split_width = settings.agent_single_pane_min_split_width,
-      },
-      terminal = {
-        width_ratio = settings.terminal_single_pane_width_ratio,
-        min_split_width = settings.terminal_single_pane_min_split_width,
-      },
-    } }
+    tile_shift_percent = box.tile_shift or 70,
+    single_pane = settings.pane }
 end
 
 return M

@@ -784,7 +784,7 @@ local function test_git_diff_previews(worktree)
   local shell
   local ok, err = xpcall(function()
     for _, style in ipairs({ "vertical", "horizontal" }) do
-      write(settings, { "[floating_terminal]", 'backend = "shell"', 'window_bar_style = "' .. style .. '"' })
+      write(settings, { "[terminal.float]", 'backend = "shell"', "[terminal.float.layout]", 'bar = "' .. style .. '"' })
       floating.toggle()
       local pane = vim.api.nvim_get_current_win()
       shell = vim.api.nvim_get_current_buf()
@@ -798,7 +798,7 @@ local function test_git_diff_previews(worktree)
     end
 
     -- A toggle key brings its view to the front; on the front view it closes it and brings back what it covered.
-    write(settings, { "[floating_terminal]", 'backend = "shell"' })
+    write(settings, { "[terminal.float]", 'backend = "shell"' })
     -- Lazy-loaded keys replay themselves through typeahead; run it before checking.
     local function press(lhs)
       invoke_map(lhs)
@@ -1367,11 +1367,11 @@ local function test_git_diff_repository_bar_from_workspace_root()
   close_diffview()
 
   write(settings_path, {
-    "[recent_folder]",
-    "max_cache_entry = 5",
+    "[navigation]",
+    "max_recent_folders = 5",
     "",
-    "[diff-repo-ignore]",
-    'repositories = ["example-project-c"]',
+    "[git.diff]",
+    'ignore_repositories = ["example-project-c"]',
   })
   local function invoke_without_ignored_repo_git(lhs)
     local original_system = vim.fn.system

@@ -5,7 +5,7 @@ local backend, tmux
 local function tmux_panel()
   if not tmux then
     tmux = require("luanphan.view_container.tmux.panel").create({
-      settings = "floating_terminal",
+      settings = "terminal.float",
       server = function()
         local socket = vim.g.luanphan_floating_tmux_socket
         if not socket and vim.env.TMUX then
@@ -20,10 +20,10 @@ local function tmux_panel()
 end
 
 local function open_backend()
-  local settings = require("luanphan.global_settings").read().floating_terminal
+  local settings = require("luanphan.global_settings").read().terminal.float
   if settings.backend == "shell" then return require("luanphan.view_container.floating_shell") end
   if vim.fn.executable("tmux") == 1 then return tmux_panel() end
-  vim.notify("tmux is unavailable. Set floating_terminal.backend to \"shell\" to use a local shell.", vim.log.levels.ERROR)
+  vim.notify("tmux is unavailable. Set terminal.float.backend to \"shell\" to use a local shell.", vim.log.levels.ERROR)
 end
 
 function M.hide()

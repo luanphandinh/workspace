@@ -144,7 +144,7 @@ local function make_fixture()
   vim.fn.delete(temp_root, "rf")
   vim.fn.mkdir(temp_root, "p")
   vim.g.luanphan_recent_paths_file = temp_root .. "/recent-paths.json"
-  vim.g.luanphan_global_settings_path = temp_root .. "/global-settings.toml"
+  vim.g.luanphan_global_settings_path = temp_root .. "/settings.toml"
   vim.g.luanphan_keybindings_path = temp_root .. "/keybindings.toml"
   vim.g.luanphan_run_actions_path = temp_root .. "/run-actions.json"
 

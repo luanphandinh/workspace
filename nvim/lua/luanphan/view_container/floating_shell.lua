@@ -2,7 +2,7 @@ local api = vim.api
 local shell = require("luanphan.view_container.shell")
 
 return require("luanphan.view_container.shell_panel").create({
-  settings = "floating_terminal",
+  settings = "terminal.float",
   augroup = "LuanphanFloatingTerminal",
   close_on_exit = true,
   spawn = function(cwd)

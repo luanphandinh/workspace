@@ -114,7 +114,7 @@ local function test_agent_view_container(repo)
   vim.g.luanphan_cursor_sessions_dir = temp_root .. "/agent-view-cursor-sessions"
   vim.g.luanphan_claude_sessions_dir = temp_root .. "/agent-view-claude-sessions"
   vim.g.luanphan_terminal_sessions_dir = temp_root .. "/agent-view-terminal-sessions"
-  write(settings_path, { "[recent_folder]", "max_cache_entry = 3" })
+  write(settings_path, { "[navigation]", "max_recent_folders = 3" })
   close_agent_terminals()
 
   local ok, err = xpcall(function()
@@ -680,16 +680,35 @@ local function test_agent_view_container(repo)
       "the sidebar and its border do not have the panes' background: " .. vim.wo[sidebar].winhighlight)
     vim.api.nvim_set_hl(0, "NormalFloat", float_colors)
 
+    local function edit_section(lines, target_section, updates)
+      local inside
+      return vim.tbl_map(function(line)
+        local heading = line:match("^%[([^%]]+)%]$")
+        if heading then inside = heading return line end
+        if inside == target_section then
+          local key = line:match("^([%w_]+)%s*=")
+          if key and updates[key] ~= nil then return key .. " = " .. tostring(updates[key]) end
+        end
+        return line
+      end, lines)
+    end
+    local function section_has(lines, target_section, expected)
+      local inside
+      for _, line in ipairs(lines) do
+        local heading = line:match("^%[([^%]]+)%]$")
+        if heading then inside = heading elseif inside == target_section and line == expected then return true end
+      end
+      return false
+    end
+
     invoke_map("<leader>sg")
     local settings_buf = vim.api.nvim_get_current_buf()
     local defaults = vim.api.nvim_buf_get_lines(settings_buf, 0, -1, false)
-    assert_true(vim.tbl_contains(defaults, "[agent_float]") and vim.tbl_contains(defaults, "max_cache_entry = 3"),
-      "settings migration did not add the float section or preserve the existing setting")
-    local custom = vim.tbl_map(function(line)
-      return line:gsub("^total_width_percent = .+$", "total_width_percent = 80")
-        :gsub("^sidebar_width_percent = .+$", "sidebar_width_percent = 20.5")
-        :gsub("^terminal_width_percent = .+$", "terminal_width_percent = 60")
-    end, defaults)
+    assert_true(vim.tbl_contains(defaults, "[agents.layout]") and vim.tbl_contains(defaults, "max_recent_folders = 3"),
+      "settings did not add the agents layout section or preserve the existing setting")
+    local custom = edit_section(defaults, "agents.layout", {
+      total_width = 80, sidebar_width = 20.5, pane_width = 60,
+    })
     vim.api.nvim_buf_set_lines(settings_buf, 0, -1, false, custom)
     invoke_map("q")
     local custom_main = vim.api.nvim_win_get_config(main)
@@ -710,9 +729,7 @@ local function test_agent_view_container(repo)
     end
 
     invoke_map("<leader>sg")
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-      return line:gsub("^total_width_percent = .+$", "total_width_percent = 100")
-    end, defaults))
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, edit_section(defaults, "agents.layout", { total_width = 100 }))
     invoke_map("q")
     local centered_main = vim.api.nvim_win_get_config(main)
     local centered_sidebar = vim.api.nvim_win_get_config(sidebar)
@@ -731,10 +748,8 @@ local function test_agent_view_container(repo)
     assert_terminal_grid_matches(other_buf, main, "centered fullscreen agent")
 
     invoke_map("<leader>sg")
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-      return line:gsub("^total_width_percent = .+$", "total_width_percent = 100")
-        :gsub("^agent_single_pane_width_ratio = .+$", "agent_single_pane_width_ratio = 0")
-    end, defaults))
+    vim.api.nvim_buf_set_lines(0, 0, -1, false,
+      edit_section(edit_section(defaults, "agents.layout", { total_width = 100 }), "agents.pane.agent", { width_ratio = 0 }))
     invoke_map("q")
     local full_main = vim.api.nvim_win_get_config(main)
     local full_sidebar = vim.api.nvim_win_get_config(sidebar)
@@ -837,7 +852,7 @@ local function test_agent_view_container(repo)
     vim.api.nvim_win_close(sidebar, false)
     assert_true(not vim.api.nvim_win_is_valid(main), "closing the sidebar left the terminal visible")
 
-    write(settings_path, { "[agent_float]", "total_width_percent = 3" })
+    write(settings_path, { "[agents.layout]", "total_width = 3" })
     vim.cmd.cd({ args = { other_path } })
     local narrow = assert(agents.new("codex", { view_mode = true }))
     assert_true(not vim.w.luanphan_window_bar, "narrow agent panel unexpectedly displayed a sidebar")
@@ -850,9 +865,9 @@ local function test_agent_view_container(repo)
     close_agent_terminals()
     vim.o.lines = 48
     write(settings_path, {
-      -- Two settings of older versions: a tab always shows its panes as tiles, side by side first.
-      "[agent_float]", 'display_style = "tabs"', 'tile_layout = "horizontal"', "total_width_percent = 100",
-      "sidebar_width_percent = 20", "terminal_width_percent = 80", "[view_container]", "jump_history = true",
+      -- Unknown keys are ignored: a tab always shows its panes as tiles, side by side first.
+      "[agents.layout]", 'style = "tabs"', 'tile_layout = "horizontal"', "total_width = 100",
+      "sidebar_width = 20", "pane_width = 80", "[navigation]", "jump_history = true",
     })
     local tile_buffers = { agents.new("codex", { view_mode = true }) }
     local function tile_window(buf)
@@ -1112,9 +1127,9 @@ local function test_agent_view_container(repo)
     vim.o.columns = 212
     vim.o.lines = 48
     write(settings_path, {
-      "[agent_float]", "total_width_percent = 100", "sidebar_width_percent = 15",
-      "terminal_width_percent = 85", "agent_single_pane_width_ratio = 2.75",
-      "terminal_single_pane_width_ratio = 2.75",
+      "[agents.layout]", "total_width = 100", "sidebar_width = 15", "pane_width = 85",
+      "[agents.pane.agent]", "width_ratio = 2.75",
+      "[agents.pane.terminal]", "width_ratio = 2.75",
     })
     local wide_first = assert(agents.new("codex", { view_mode = true }))
     local wide_win = tile_window(wide_first)
@@ -1177,27 +1192,25 @@ local function test_agent_view_container(repo)
     for _, threshold in ipairs({ 60, 0 }) do
       invoke_map("<leader>sg")
       local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-      assert_true(vim.tbl_contains(lines, "agent_single_pane_min_split_width = " .. (threshold == 60 and 50 or 60)),
-        "agent_single_pane_min_split_width was not shown in global settings")
-      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-        return line:gsub("^agent_single_pane_min_split_width = .+$", "agent_single_pane_min_split_width = " .. threshold)
-      end, lines))
+      assert_true(section_has(lines, "agents.pane.agent", "min_split_width = " .. (threshold == 60 and 50 or 60)),
+        "[agents.pane.agent] min_split_width was not shown in global settings")
+      vim.api.nvim_buf_set_lines(0, 0, -1, false,
+        edit_section(lines, "agents.pane.agent", { min_split_width = threshold }))
       invoke_map("q")
       local even_left = vim.api.nvim_win_get_config(tile_window(wide_first))
       local even_right = vim.api.nvim_win_get_config(tile_window(wide_resplit))
       assert_true(even_left.width + 2 == math.floor(body_width / 2)
         and even_right.width + 2 == body_width - math.floor(body_width / 2),
-        "agent_single_pane_min_split_width = " .. threshold .. " did not fall back to a 50/50 split")
+        "[agents.pane.agent] min_split_width = " .. threshold .. " did not fall back to a 50/50 split")
     end
     terminal_io.stop(wide_resplit)
 
-    -- Regular terminal panes have their own single-pane config: default splits 50/50, and
-    -- terminal_single_pane_min_split_width / terminal_single_pane_width_ratio control them independently.
+    -- Regular terminal panes have their own [agents.pane.terminal] config: default splits 50/50.
     close_agent_terminals()
     local term_first = assert(agents.new("terminal", { view_mode = true }))
     local term_single = vim.api.nvim_win_get_config(tile_window(term_first))
     assert_true(term_single.width + 2 == expected_single,
-      "single terminal pane did not use terminal_single_pane_width_ratio: " .. vim.inspect(term_single))
+      "single terminal pane did not use [agents.pane.terminal] width_ratio: " .. vim.inspect(term_single))
     local term_second = assert(agents.new("terminal", { view_mode = true }))
     local term_left = vim.api.nvim_win_get_config(tile_window(term_first))
     local term_right = vim.api.nvim_win_get_config(tile_window(term_second))
@@ -1207,15 +1220,14 @@ local function test_agent_view_container(repo)
 
     invoke_map("<leader>sg")
     local term_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-    assert_true(vim.tbl_contains(term_lines, "terminal_single_pane_min_split_width = 0"),
-      "terminal_single_pane_min_split_width default was not shown in global settings")
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-      return line:gsub("^terminal_single_pane_min_split_width = .+$", "terminal_single_pane_min_split_width = 50")
-    end, term_lines))
+    assert_true(section_has(term_lines, "agents.pane.terminal", "min_split_width = 0"),
+      "[agents.pane.terminal] min_split_width default was not shown in global settings")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false,
+      edit_section(term_lines, "agents.pane.terminal", { min_split_width = 50 }))
     invoke_map("q")
     local term_preserved = vim.api.nvim_win_get_config(tile_window(term_first))
     assert_true(term_preserved.width == term_single.width and term_preserved.col == body_col,
-      "terminal_single_pane_min_split_width = 50 did not preserve the terminal pane's width: " .. vim.inspect(term_preserved))
+      "[agents.pane.terminal] min_split_width = 50 did not preserve the terminal pane's width: " .. vim.inspect(term_preserved))
 
     terminal_io.stop(term_second)
     wait_until("second terminal pane closes", function()
@@ -1223,13 +1235,12 @@ local function test_agent_view_container(repo)
     end, 3000)
     invoke_map("<leader>sg")
     local term_ratio_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-      return line:gsub("^terminal_single_pane_width_ratio = .+$", "terminal_single_pane_width_ratio = 0")
-    end, term_ratio_lines))
+    vim.api.nvim_buf_set_lines(0, 0, -1, false,
+      edit_section(term_ratio_lines, "agents.pane.terminal", { width_ratio = 0 }))
     invoke_map("q")
     local term_full = vim.api.nvim_win_get_config(tile_window(term_first))
     assert_true(term_full.col == body_col and term_full.width + 2 == body_width,
-      "terminal_single_pane_width_ratio = 0 did not fill the body width: " .. vim.inspect(term_full))
+      "[agents.pane.terminal] width_ratio = 0 did not fill the body width: " .. vim.inspect(term_full))
 
   end, debug.traceback)
 
@@ -1535,8 +1546,8 @@ local api = vim.api
 local root = vim.fn.getcwd()
 vim.g.luanphan_recent_paths_file = root .. '/recent.json'
 vim.g.luanphan_global_settings_path = root .. '/settings.toml'
-vim.fn.writefile({ '[floating_terminal]', 'backend = "shell"', 'total_width_percent = 80',
-  'sidebar_width_percent = 20' }, vim.g.luanphan_global_settings_path)
+vim.fn.writefile({ '[terminal.float]', 'backend = "shell"', '[terminal.float.layout]', 'total_width = 80',
+  'sidebar_width = 20' }, vim.g.luanphan_global_settings_path)
 vim.o.shell = '/bin/sh'
 vim.env.ENV = nil
 vim.o.columns, vim.o.lines = 160, 48
@@ -1595,9 +1606,9 @@ local name, name_frame = header()
 assert(name == ' Terminals' and sidebar.title == nil and name_frame.row == 0 and name_frame.height == 1
   and name_frame.col == sidebar.col and name_frame.width == sidebar.width + 2
   and sidebar.row == full.row and sidebar.height == full.height, "the sidebar's header is not on top of it, beside the row of tabs")
-local layout = require('luanphan.global_settings').read().floating_terminal
-assert(layout.backend == 'shell' and layout.total_width_percent == 80 and layout.sidebar_width_percent == 20
-  and layout.terminal_width_percent == 75, 'adding missing width settings changed existing settings')
+local float_cfg = require('luanphan.global_settings').read().terminal.float
+assert(float_cfg.backend == 'shell' and float_cfg.layout.total_width == 80 and float_cfg.layout.sidebar_width == 20
+  and float_cfg.layout.pane_width == 75, 'adding missing width settings changed existing settings')
 assert(vim.deep_equal(full.border[1], { '┏', 'DiagnosticOk' }), 'single shell tile lacks the view mode border')
 key('<leader>np')
 local upper = api.nvim_get_current_buf()
@@ -1640,7 +1651,7 @@ assert(#floats() == 4 and config(left).width == config(upper).width and config(l
 for width = 60, 71 do
   local body, bar = require('luanphan.view_container.geometry').float_geometry(
     { relative = 'editor', row = 0, col = 0, width = width, height = 20, border = 'single' },
-    { total_width_percent = 100, window_bar_style = 'vertical', terminal_width_percent = 85, sidebar_width_percent = 15 })
+    { total_width = 100, bar = 'vertical', pane_width = 85, sidebar_width = 15 })
   assert((body.width + 2) % 2 == 0 and bar.width + 2 + body.width + 2 == width + 2 and body.col == bar.width + 2,
     'the panel body is not an even width beside its sidebar at ' .. width)
 end
@@ -1725,9 +1736,9 @@ do
   check({ '<leader>>' }, upper, 0.7, 0.3, 'shift the outer split with the nested one shifted')
   local path = vim.g.luanphan_global_settings_path
   local saved = vim.fn.readfile(path)
-  assert(vim.tbl_contains(saved, 'tile_shift_percent = 70'), 'the shift setting was not written with its default')
+  assert(vim.tbl_contains(saved, 'tile_shift = 70'), 'the shift setting was not written with its default')
   vim.fn.writefile(vim.tbl_map(function(line)
-    return (line:gsub('^tile_shift_percent = 70$', 'tile_shift_percent = 60'))
+    return (line:gsub('^tile_shift = 70$', 'tile_shift = 60'))
   end, saved), path)
   check({ '<leader>=', '<leader>>' }, corner, 0.5, 0.6, 'shift by the configured share')
   vim.fn.writefile(saved, path)
@@ -2036,7 +2047,7 @@ vim.o.shell = '/bin/sh'
 vim.env.ENV = nil
 vim.g.luanphan_global_settings_path = root .. '/settings.toml'
 vim.g.luanphan_keybindings_path = root .. '/keybindings.toml'
-vim.fn.writefile({ '[floating_terminal]', 'backend = "shell"' }, vim.g.luanphan_global_settings_path)
+vim.fn.writefile({ '[terminal.float]', 'backend = "shell"' }, vim.g.luanphan_global_settings_path)
 require('lazy').load({ plugins = { 'luanphan-floating-terminal' } })
 
 local kb = require('luanphan.keybindings')

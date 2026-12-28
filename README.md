@@ -42,7 +42,7 @@ make help
 - Agents sidebar: each workspace heading shows `+120 −30` from its last `<leader>gd` / `<leader>gD`; nothing counts in the background.
 - Above the agents sidebar: each agent's icon and how much of its plan is used.
   - Claude, Codex: `42%` of the session limit, then the week's in gray (`W65%`). Cursor: its month (`M24%`), then `$120/$500` or `120/500` requests in gray. `--`: nothing known yet.
-  - `[codex_usage]`, `[claude_usage]`, `[cursor_usage]` in the global settings: `enable`, which of `weekly`, `session` and (Cursor) `detail` to show, and `show = "used"` or `"left"`.
+  - `[agents.usage.codex]`, `[agents.usage.claude]`, `[agents.usage.cursor]` in `settings.toml`: `enabled`, which of `weekly`, `session` and (Cursor) `detail` to show, and `show = "used"` or `"left"`.
   - Claude: the limits [its status line](bin/claude-code-statusline) is given, kept in a file. Codex: the limits in its session's log. No login, no network.
   - Cursor: asked of its dashboard with the login its CLI saved (macOS keychain, else `~/.config/cursor/auth.json`).
   - Read when the row comes on screen and when an agent finishes a turn. Nothing runs in the background, and nothing is read while the row is not on screen.

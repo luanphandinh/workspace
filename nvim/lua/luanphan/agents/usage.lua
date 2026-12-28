@@ -25,9 +25,10 @@ local function entry_of(kind)
   return entries[kind]
 end
 
--- What the settings say about an agent's usage: its own section, [<agent>_usage].
+-- What the settings say about an agent's usage: its own section, [agents.usage.<agent>].
 local function options_of(kind)
-  return settings.read()[kind .. "_usage"] or {}
+  local usage = settings.read().agents.usage
+  return (usage and usage[kind]) or {}
 end
 
 -- `drawing`: the row is being drawn. Then a value younger than the plugin keeps it (`usage.keep`
@@ -61,7 +62,7 @@ function M.refresh(kind, provider, context, shown)
   if not (provider and provider.usage) then return end
   local entry = entry_of(kind)
   entry.context, entry.stale = context, true
-  if shown and options_of(kind).enable then read(kind, provider.usage) end
+  if shown and options_of(kind).enabled then read(kind, provider.usage) end
 end
 
 local function round(value)
@@ -111,7 +112,7 @@ function M.chunks(kinds, providers, highlight, width, appearing)
   for _, kind in ipairs(kinds) do
     local source = providers[kind].usage
     options[kind] = source and options_of(kind)
-    if source and options[kind].enable then
+    if source and options[kind].enabled then
       shown[#shown + 1] = kind
       local entry = entries[kind]
       -- Also read for a row that is behind: an agent turned on while the row is on screen, or a

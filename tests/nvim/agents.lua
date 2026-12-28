@@ -1930,17 +1930,18 @@ local function set(section, key, value)
   end, vim.fn.readfile(settings)), settings)
 end
 local written = table.concat(vim.fn.readfile(settings), '\n') .. '\n'
-for _, section in ipairs({ 'codex_usage', 'claude_usage', 'cursor_usage' }) do
-  assert(written:find('\n[' .. section .. ']\n', 1, true) and written:find('%[' .. section .. '%]\n[^%[]*enable = true\n'),
+for _, section in ipairs({ 'agents.usage.codex', 'agents.usage.claude', 'agents.usage.cursor' }) do
+  local escaped = section:gsub('%.', '%%.')
+  assert(written:find('\n[' .. section .. ']\n', 1, true) and written:find('%[' .. escaped .. '%]\n[^%[]*enabled = true\n'),
     'the settings file has no [' .. section .. '] section: ' .. written)
 end
-set('claude_usage', 'weekly', 'false')
-set('cursor_usage', 'show', '"left"')
+set('agents.usage.claude', 'weekly', 'false')
+set('agents.usage.cursor', 'show', '"left"')
 reopen()
 shows({ codex = 'W0%', cursor = 'M60% 300/500', claude = '80%' })
-set('cursor_usage', 'detail', 'false')
-set('claude_usage', 'show', '"left"')
-set('codex_usage', 'show', '"left"')
+set('agents.usage.cursor', 'detail', 'false')
+set('agents.usage.claude', 'show', '"left"')
+set('agents.usage.codex', 'show', '"left"')
 reopen()
 shows({ codex = 'W100%', cursor = 'M60%', claude = '20%' })
 -- A monthly percentage with no quota amounts has the same prefix.
@@ -1949,11 +1950,11 @@ vim.fn.writefile({ vim.json.encode({ individualUsage = { plan = { totalPercentUs
 finishes(cursor, 'cursor-agent')
 shows({ codex = 'W100%', cursor = 'M63%', claude = '20%' })
 -- With every agent off the row says what the sidebar lists.
-set('codex_usage', 'enable', 'false')
-set('cursor_usage', 'enable', 'false')
+set('agents.usage.codex', 'enabled', 'false')
+set('agents.usage.cursor', 'enabled', 'false')
 reopen()
 shows({ claude = '20%' })
-set('claude_usage', 'enable', 'false')
+set('agents.usage.claude', 'enabled', 'false')
 reopen()
 assert(vim.wait(5000, function() return row() == ' Workspaces' end, 20), 'with every agent off the row is ' .. vim.inspect(row()))
 ]], "\n", { plain = true })))
@@ -2738,11 +2739,11 @@ local function herdr_fixture(repo, name, session_prefix)
     vim.fn.delete(state_dir, "rf")
   end
   vim.fn.mkdir(root, "p")
-  write(root .. "/settings.toml", { "[agent_float]", 'backend = "herdr"' })
+  write(root .. "/settings.toml", { "[agents]", 'backend = "herdr"' })
   return root, session, hc, child, stop
 end
 
--- The agents panel on a real herdr-core (hc) server, picked by [agent_float] backend: the program gets Neovim's environment and
+-- The agents panel on a real herdr-core (hc) server, picked by [agents] backend: the program gets Neovim's environment and
 -- the window's size; titles and scrollback come through hc's raw stream; the terminal lives in hc,
 -- where other clients see it; a second Neovim adopts it with its history; stopping removes it.
 local function test_herdr_agents_panel(repo)
@@ -2762,57 +2763,26 @@ local function test_herdr_agents_panel(repo)
   })
   -- The setting: herdr unless the file says tmux; a file without it gets the line added.
   local settings = require("luanphan.global_settings")
-  assert_true(settings.read(root .. "/new.toml").agent_float.backend == "herdr", "default backend")
+  assert_true(settings.read(root .. "/new.toml").agents.backend == "herdr", "default backend")
   assert_true(table.concat(vim.fn.readfile(root .. "/new.toml"), "\n"):find('backend = "herdr"', 1, true) ~= nil, "backend line not added")
-  write(root .. "/tmux.toml", { "[agent_float]", 'backend = "tmux"' })
-  assert_true(settings.read(root .. "/tmux.toml").agent_float.backend == "tmux", "tmux backend setting")
-  assert_true(settings.read(root .. "/new.toml").agent_float.prioritize_agent_task == true, "agent tasks first by default")
-  assert_true(table.concat(vim.fn.readfile(root .. "/tmux.toml"), "\n"):find("prioritize_agent_task = true", 1, true) ~= nil,
-    "the agent-task line was not added")
-  write(root .. "/off.toml", { "[agent_float]", "prioritize_agent_task = false" })
-  assert_true(settings.read(root .. "/off.toml").agent_float.prioritize_agent_task == false, "agent-task setting off")
-  -- The setting's old name is renamed in place, keeping its value.
-  write(root .. "/old.toml", { "[agent_float]", "# An agent that finishes while you look elsewhere: highlighted.",
-    "prioritize_finished_task = false" })
-  assert_true(settings.read(root .. "/old.toml").agent_float.prioritize_agent_task == false, "old setting's value lost")
-  local old_text = table.concat(vim.fn.readfile(root .. "/old.toml"), "\n")
-  assert_true(not old_text:find("finished", 1, true), "old setting name or comment left: " .. old_text)
-  assert_true(select(2, old_text:gsub("prioritize_agent_task", "")) == 1, "setting not renamed once: " .. old_text)
-  -- A Neovim still on the old code adds the old line back next to the new one: it is dropped.
-  write(root .. "/both.toml", { "[agent_float]", "# An agent that finishes: highlighted.", "prioritize_finished_task = true",
-    "prioritize_agent_task = false" })
-  assert_true(settings.read(root .. "/both.toml").agent_float.prioritize_agent_task == false, "new setting's value lost")
-  local both = table.concat(vim.fn.readfile(root .. "/both.toml"), "\n")
-  assert_true(not both:find("finished", 1, true) and select(2, both:gsub("prioritize_agent_task", "")) == 1,
-    "old line kept: " .. both)
-  -- The section with a line for each agent became a section for each, in its place and with its
-  -- values; the lines around it stay.
-  write(root .. "/usage.toml", { "[view_container]", "jump_history = true", "", "[display_usage]",
-    "# Above the agents sidebar: how much of each agent's plan is used.", "cursor = true", "codex = false # not used here",
-    "claude = true", "", "[agent_float]", 'backend = "tmux"' })
-  local split = settings.read(root .. "/usage.toml")
-  assert_true(split.view_container.jump_history == true and split.agent_float.backend == "tmux",
-    "the settings around the old section were lost")
-  assert_true(split.codex_usage.enable == false and split.cursor_usage.enable == true and split.claude_usage.enable == true,
-    "the old section's values were lost: " .. vim.inspect(split))
-  assert_true(split.codex_usage.session == true and split.claude_usage.show == "used" and split.cursor_usage.detail == true,
-    "an agent's usage section has no defaults: " .. vim.inspect(split))
-  local split_text = table.concat(vim.fn.readfile(root .. "/usage.toml"), "\n")
-  assert_true(not split_text:find("display_usage", 1, true), "the old section is still in the file: " .. split_text)
-  local places = {}
-  for _, heading in ipairs({ "jump_history = true\n\n[cursor_usage]\nenable = true\n", "\n\n[codex_usage]\nenable = false\n",
-    "\n\n[claude_usage]\nenable = true\n", "\n\n[agent_float]\nbackend = \"tmux\"" }) do
-    places[#places + 1] = split_text:find(heading, 1, true) or 0
-  end
-  assert_true(places[1] > 0 and places[1] < places[2] and places[2] < places[3] and places[3] < places[4],
-    "the new sections are not where the old one was: " .. split_text)
-  -- A Neovim still on the old code adds the old section back, with every agent on: it is taken
-  -- out again, and the agents keep what their own sections say.
-  vim.fn.writefile(vim.list_extend(vim.fn.readfile(root .. "/usage.toml"),
-    { "", "[display_usage]", "cursor = true", "codex = true", "claude = true" }), root .. "/usage.toml")
-  assert_true(settings.read(root .. "/usage.toml").codex_usage.enable == false, "the old section put back turned an agent on again")
-  local again = table.concat(vim.fn.readfile(root .. "/usage.toml"), "\n")
-  assert_true(again == split_text, "the old section put back changed the file:\n" .. again)
+  write(root .. "/tmux.toml", { "[agents]", 'backend = "tmux"' })
+  assert_true(settings.read(root .. "/tmux.toml").agents.backend == "tmux", "tmux backend setting")
+  assert_true(settings.read(root .. "/new.toml").agents.prioritize_tasks == true, "agent tasks first by default")
+  assert_true(table.concat(vim.fn.readfile(root .. "/tmux.toml"), "\n"):find("prioritize_tasks = true", 1, true) ~= nil,
+    "the prioritize_tasks line was not added")
+  write(root .. "/off.toml", { "[agents]", "prioritize_tasks = false" })
+  assert_true(settings.read(root .. "/off.toml").agents.prioritize_tasks == false, "agent-task setting off")
+  -- Nested dotted subtables preserve custom values and fill missing defaults.
+  write(root .. "/usage.toml", { "[navigation]", "jump_history = true", "", "[agents]", 'backend = "tmux"', "",
+    "[agents.usage.codex]", "enabled = false", "", "[agents.usage.cursor]", "detail = false" })
+  local parsed = settings.read(root .. "/usage.toml")
+  assert_true(parsed.navigation.jump_history == true and parsed.agents.backend == "tmux",
+    "settings around nested sections were lost")
+  assert_true(parsed.agents.usage.codex.enabled == false and parsed.agents.usage.cursor.detail == false
+    and parsed.agents.usage.cursor.enabled == true and parsed.agents.usage.claude.enabled == true,
+    "nested usage settings were wrong: " .. vim.inspect(parsed.agents.usage))
+  assert_true(parsed.agents.usage.codex.session == true and parsed.agents.usage.claude.show == "used",
+    "nested usage defaults missing: " .. vim.inspect(parsed.agents.usage))
   local ok, output = child([=[
 assert(herdr.new("terminal"))
 local buf = vim.api.nvim_get_current_buf()
@@ -3397,7 +3367,7 @@ local third = vim.api.nvim_get_current_buf()
 assert(herdr.new("terminal", { view_mode = true }))
 local fourth = vim.api.nvim_get_current_buf()
 assert(vim.fn.bufwinid(third) ~= -1 and vim.fn.bufwinid(fourth) ~= -1, "the other workspace does not show two tiles")
-vim.fn.writefile({ "[view_container]", "jump_history = true" }, vim.g.luanphan_global_settings_path)
+vim.fn.writefile({ "[navigation]", "jump_history = true" }, vim.g.luanphan_global_settings_path)
 jump("<C-o>", buf, here)
 jump("<C-i>", fourth, there)
 jump("<C-o>", buf, here)

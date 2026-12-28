@@ -180,7 +180,7 @@ nvim: setup-deps nvim-config cleanup
 nvim-config: ## Install neovim configuration, theme + extension + plugins, ~/bin scripts, and agent settings
 nvim-config: workspace-bin agents-config
 	$(call mirror,./nvim,~/.config/nvim)
-	nvim --headless "+lua require('luanphan.lazy_sync')('$(lazy_command)')" +qa
+	nvim --headless "+lua require('luanphan.lazy_sync')('$(lazy_command)'); require('luanphan.global_settings').ensure_config()" +qa
 
 nvim-lock: ## Refresh nvim/lazy-lock.json from the installed Neovim config.
 	cp ~/.config/nvim/lazy-lock.json ./nvim/lazy-lock.json

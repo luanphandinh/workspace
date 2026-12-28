@@ -35,7 +35,7 @@ function M.create(opts)
   end
 
   local function geometry()
-    return views.layout(settings.read()[opts.settings], { tabs = true })
+    return views.layout(settings.section(opts.settings), { tabs = true })
   end
 
   local function run(args, after, failed)

@@ -53,7 +53,7 @@ function P.create(opts)
     extend_api = selection.attach,
     hint_open = agent_key, toggle = M.toggle,
     prioritize_agent_task = function()
-      return require("luanphan.global_settings").read().agent_float.prioritize_agent_task
+      return require("luanphan.global_settings").read().agents.prioritize_tasks
     end,
     -- An agent that finishes a turn has used more of its plan.
     on_status = function(buf, kind, status)
@@ -66,7 +66,7 @@ function P.create(opts)
     startup_flag = "luanphan_agent_startup_restored",
     view = {
       layout = function()
-        return view_container.layout(require("luanphan.global_settings").read().agent_float,
+        return view_container.layout(require("luanphan.global_settings").read().agents,
           { border = "single", zindex = 45, min_height = 12, tabs = true })
       end,
       bar = function() return M.window_bar().bar end,

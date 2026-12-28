@@ -15,7 +15,7 @@ end
 
 -- Settings are read at most every few seconds, never once per output chunk.
 function M.reload()
-  local settings = require("luanphan.global_settings").read().terminal_record
+  local settings = require("luanphan.global_settings").read().terminal.record
   enabled, limit = settings.enabled, settings.max_mb * 1024 * 1024
   checked_at = vim.uv.now()
   if not enabled then clear() end

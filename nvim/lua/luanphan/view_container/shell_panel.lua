@@ -65,7 +65,7 @@ function M.create(opts)
   local function geometry()
     -- The floating panel shows one window at a time as a tab, its panes as tiles. The terminal split
     -- lists its windows in its bar.
-    return views.layout(settings.read()[opts.settings], opts.docked and { docked = true, win = dock, border = "none" }
+    return views.layout(settings.section(opts.settings), opts.docked and { docked = true, win = dock, border = "none" }
       or { tabs = true })
   end
 
