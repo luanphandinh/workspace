@@ -1105,6 +1105,90 @@ local function test_agent_view_container(repo)
     terminal_io.stop(away)
     wait_until("the other workspace's session closes", function() return not vim.api.nvim_buf_is_valid(away) end, 3000)
 
+    -- On a wide screen where the leftover width is at least 50 columns, splitting a centered single
+    -- pane slides it left at its exact width (no terminal resize/redraw) and gives the split pane
+    -- the rest; <leader>= still resets to an even 50/50 split.
+    close_agent_terminals()
+    vim.o.columns = 212
+    vim.o.lines = 48
+    write(settings_path, {
+      "[agent_float]", "total_width_percent = 100", "sidebar_width_percent = 15",
+      "terminal_width_percent = 85", "single_pane_width_ratio = 2.75",
+    })
+    local wide_first = assert(agents.new("codex", { view_mode = true }))
+    local wide_win = tile_window(wide_first)
+    local wide_single = vim.api.nvim_win_get_config(wide_win)
+    local body_col = 32
+    local body_width = vim.o.columns - body_col
+    local expected_single = math.floor((vim.o.lines - vim.o.cmdheight - 1) * 2.75)
+    assert_true(wide_single.width + 2 == expected_single
+      and wide_single.col == body_col + math.floor((body_width - expected_single) / 2),
+      "wide single pane did not center at its configured ratio: " .. vim.inspect(wide_single))
+    assert_true(#backdrop_windows(wide_win) == 1, "wide single pane is missing its body backdrop")
+
+    local wide_second = assert(agents.new("cursor", { view_mode = true }))
+    local first_after_split = vim.api.nvim_win_get_config(tile_window(wide_first))
+    local second_after_split = vim.api.nvim_win_get_config(tile_window(wide_second))
+    assert_true(first_after_split.col == body_col and first_after_split.width == wide_single.width
+      and first_after_split.height == wide_single.height,
+      "splitting resized the first pane instead of preserving its width: " .. vim.inspect({ wide_single, first_after_split }))
+    assert_true(second_after_split.col == body_col + expected_single
+      and second_after_split.width + 2 == body_width - expected_single,
+      "split pane did not take the leftover body width: " .. vim.inspect(second_after_split))
+    assert_true(#backdrop_windows(require("luanphan.view_container").group_anchor(tile_window(wide_first))) == 0,
+      "splitting left the single-pane body backdrop open")
+
+    local wide_third = assert(agents.new("claude", { view_mode = true }))
+    local first_with_three = vim.api.nvim_win_get_config(tile_window(wide_first))
+    local second_with_three = vim.api.nvim_win_get_config(tile_window(wide_second))
+    local third_with_three = vim.api.nvim_win_get_config(tile_window(wide_third))
+    assert_true(first_with_three.col == body_col and first_with_three.width == wide_single.width
+      and first_with_three.height == wide_single.height,
+      "adding a third pane resized the first pane: " .. vim.inspect(first_with_three))
+    assert_true(second_with_three.col == body_col + expected_single
+      and third_with_three.col == body_col + expected_single
+      and second_with_three.width == third_with_three.width,
+      "second and third panes did not stack in the leftover column")
+
+    invoke_map("<leader>=")
+    local first_even = vim.api.nvim_win_get_config(tile_window(wide_first))
+    local second_even = vim.api.nvim_win_get_config(tile_window(wide_second))
+    assert_true(first_even.width + 2 == math.floor(body_width / 2)
+      and second_even.width + 2 == body_width - math.floor(body_width / 2),
+      "<leader>= did not switch a preserved split to an even 50/50 split: " .. vim.inspect({ first_even, second_even }))
+
+    terminal_io.stop(wide_third)
+    wait_until("third wide pane closes", function()
+      return not vim.api.nvim_buf_is_valid(wide_third) and visible_agent_window_count() == 2
+    end, 3000)
+    terminal_io.stop(wide_second)
+    wait_until("returning to one wide pane", function()
+      return not vim.api.nvim_buf_is_valid(wide_second) and visible_agent_window_count() == 1
+    end, 3000)
+    local wide_back = vim.api.nvim_win_get_config(tile_window(wide_first))
+    assert_true(wide_back.width == wide_single.width and wide_back.col == wide_single.col,
+      "returning to one pane did not restore the centered single-pane frame")
+    local wide_resplit = assert(agents.new("cursor", { view_mode = true }))
+    local first_resplit = vim.api.nvim_win_get_config(tile_window(wide_first))
+    assert_true(first_resplit.width == wide_single.width and first_resplit.col == body_col,
+      "splitting after returning to one pane did not preserve the single pane's width again")
+
+    for _, threshold in ipairs({ 60, 0 }) do
+      invoke_map("<leader>sg")
+      local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      assert_true(vim.tbl_contains(lines, "single_pane_min_split_width = " .. (threshold == 60 and 50 or 60)),
+        "single_pane_min_split_width was not shown in global settings")
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
+        return line:gsub("^single_pane_min_split_width = .+$", "single_pane_min_split_width = " .. threshold)
+      end, lines))
+      invoke_map("q")
+      local even_left = vim.api.nvim_win_get_config(tile_window(wide_first))
+      local even_right = vim.api.nvim_win_get_config(tile_window(wide_resplit))
+      assert_true(even_left.width + 2 == math.floor(body_width / 2)
+        and even_right.width + 2 == body_width - math.floor(body_width / 2),
+        "single_pane_min_split_width = " .. threshold .. " did not fall back to a 50/50 split")
+    end
+    terminal_io.stop(wide_resplit)
 
   end, debug.traceback)
 

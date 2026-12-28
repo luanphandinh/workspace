@@ -287,14 +287,18 @@ function Container:display(anchor, context, layout)
 	local geometry, style = layout.body, layout.display_style
 	local options = self.opts.editor
 	self.tile_shift_percent = layout.tile_shift_percent
-	if not options then return tiles.display(self, anchor, context, geometry, style, nil, layout.single_pane_width_ratio) end
+	if not options then
+		return tiles.display(self, anchor, context, geometry, style, nil, layout.single_pane_width_ratio,
+			layout.single_pane_min_split_width)
+	end
 	editor.register(self, anchor, context)
 	local visible
 	if style ~= "tile" and editor.tab(options.key(context)) then
 		local active = options.active and options.active(context) or vim.api.nvim_win_get_buf(anchor)
 		visible = vim.tbl_filter(function(tab) return tab.separate_window or tab.bufnr == active end, self:tabs(context))
 	end
-	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.single_pane_width_ratio)
+	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.single_pane_width_ratio,
+		layout.single_pane_min_split_width)
 	if not panes or not vim.api.nvim_win_is_valid(anchor) then return end
 	for index, pane in ipairs(panes) do
 		if pane.tab.separate_window then

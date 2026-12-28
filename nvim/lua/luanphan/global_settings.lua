@@ -9,6 +9,7 @@ local function more_than_half(value) return value > 50 and value < 100 end
 local function count(value) return value >= 1 and value % 1 == 0 end
 local function positive(value) return value > 0 end
 local function non_negative(value) return value >= 0 end
+local function non_negative_int(value) return value >= 0 and value % 1 == 0 end
 
 local display_style = one_of("tabs", "tile")
 local direction = one_of("vertical", "horizontal")
@@ -16,6 +17,8 @@ local TILE_SHIFT_COMMENT =
   "# <leader>> gives the tiles on the left this percentage of the width, <leader>< the ones on the right."
 local SINGLE_PANE_RATIO_COMMENT =
   "# When a tab has one pane on a wide screen, cap its width to this multiple of its height and center it (0 disables)."
+local SINGLE_PANE_MIN_SPLIT_COMMENT =
+  "# On split, keep a centered single pane's width when at least this many columns remain for the new pane (0 always splits 50/50)."
 local PRIORITIZE_COMMENT =
   "# An agent that starts working or finishes moves its workspace to the top; one that finishes is highlighted until you go back to it."
 local OLD_PRIORITIZE_KEY = "prioritize_finished_task"
@@ -56,6 +59,7 @@ local SECTIONS = {
       comment = "# Percentages of the total float width. Unused width becomes the gap." },
     { "terminal_width_percent", 69, percent },
     { "single_pane_width_ratio", 2.5, non_negative, comment = SINGLE_PANE_RATIO_COMMENT },
+    { "single_pane_min_split_width", 50, non_negative_int, comment = SINGLE_PANE_MIN_SPLIT_COMMENT },
   },
   usage_windows("codex_usage"),
   usage_windows("claude_usage"),

@@ -17,6 +17,18 @@ function M.single_pane(body, ratio)
   }), true
 end
 
+-- When a wide body splits from a centered single pane, keep the first pane's width so it slides
+-- left without resizing/redrawing, provided the leftover room fits a usable split pane.
+function M.single_pane_split_width(body, ratio, min_split_width)
+  if not min_split_width or min_split_width <= 0 then return nil end
+  local single, padded = M.single_pane(body, ratio)
+  if not padded then return nil end
+  local inset = body.border == "none" and 0 or 2
+  local outer_w, single_w = body.width + inset, single.width + inset
+  if outer_w - single_w < min_split_width then return nil end
+  return single_w
+end
+
 function M.divide(frame, style, vertical_width)
   local border = frame.border == "none" and 0 or 2
   local body = vim.tbl_extend("force", {}, frame)
@@ -112,7 +124,8 @@ function M.layout(settings, opts)
     display_style = display_style, bar_style = settings.window_bar_style,
     -- The terminal split shows tabs by default and has no setting of its own for this.
     tile_shift_percent = settings.tile_shift_percent or 70,
-    single_pane_width_ratio = settings.single_pane_width_ratio }
+    single_pane_width_ratio = settings.single_pane_width_ratio,
+    single_pane_min_split_width = settings.single_pane_min_split_width }
 end
 
 return M
