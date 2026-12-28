@@ -733,7 +733,7 @@ local function test_agent_view_container(repo)
     invoke_map("<leader>sg")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
       return line:gsub("^total_width_percent = .+$", "total_width_percent = 100")
-        :gsub("^single_pane_width_ratio = .+$", "single_pane_width_ratio = 0")
+        :gsub("^agent_single_pane_width_ratio = .+$", "agent_single_pane_width_ratio = 0")
     end, defaults))
     invoke_map("q")
     local full_main = vim.api.nvim_win_get_config(main)
@@ -1113,7 +1113,8 @@ local function test_agent_view_container(repo)
     vim.o.lines = 48
     write(settings_path, {
       "[agent_float]", "total_width_percent = 100", "sidebar_width_percent = 15",
-      "terminal_width_percent = 85", "single_pane_width_ratio = 2.75",
+      "terminal_width_percent = 85", "agent_single_pane_width_ratio = 2.75",
+      "terminal_single_pane_width_ratio = 2.75",
     })
     local wide_first = assert(agents.new("codex", { view_mode = true }))
     local wide_win = tile_window(wide_first)
@@ -1168,27 +1169,67 @@ local function test_agent_view_container(repo)
     local wide_back = vim.api.nvim_win_get_config(tile_window(wide_first))
     assert_true(wide_back.width == wide_single.width and wide_back.col == wide_single.col,
       "returning to one pane did not restore the centered single-pane frame")
-    local wide_resplit = assert(agents.new("cursor", { view_mode = true }))
+    local wide_resplit = assert(agents.new("terminal", { view_mode = true }))
     local first_resplit = vim.api.nvim_win_get_config(tile_window(wide_first))
     assert_true(first_resplit.width == wide_single.width and first_resplit.col == body_col,
-      "splitting after returning to one pane did not preserve the single pane's width again")
+      "splitting an agent pane with a terminal did not preserve the agent pane's width")
 
     for _, threshold in ipairs({ 60, 0 }) do
       invoke_map("<leader>sg")
       local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-      assert_true(vim.tbl_contains(lines, "single_pane_min_split_width = " .. (threshold == 60 and 50 or 60)),
-        "single_pane_min_split_width was not shown in global settings")
+      assert_true(vim.tbl_contains(lines, "agent_single_pane_min_split_width = " .. (threshold == 60 and 50 or 60)),
+        "agent_single_pane_min_split_width was not shown in global settings")
       vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
-        return line:gsub("^single_pane_min_split_width = .+$", "single_pane_min_split_width = " .. threshold)
+        return line:gsub("^agent_single_pane_min_split_width = .+$", "agent_single_pane_min_split_width = " .. threshold)
       end, lines))
       invoke_map("q")
       local even_left = vim.api.nvim_win_get_config(tile_window(wide_first))
       local even_right = vim.api.nvim_win_get_config(tile_window(wide_resplit))
       assert_true(even_left.width + 2 == math.floor(body_width / 2)
         and even_right.width + 2 == body_width - math.floor(body_width / 2),
-        "single_pane_min_split_width = " .. threshold .. " did not fall back to a 50/50 split")
+        "agent_single_pane_min_split_width = " .. threshold .. " did not fall back to a 50/50 split")
     end
     terminal_io.stop(wide_resplit)
+
+    -- Regular terminal panes have their own single-pane config: default splits 50/50, and
+    -- terminal_single_pane_min_split_width / terminal_single_pane_width_ratio control them independently.
+    close_agent_terminals()
+    local term_first = assert(agents.new("terminal", { view_mode = true }))
+    local term_single = vim.api.nvim_win_get_config(tile_window(term_first))
+    assert_true(term_single.width + 2 == expected_single,
+      "single terminal pane did not use terminal_single_pane_width_ratio: " .. vim.inspect(term_single))
+    local term_second = assert(agents.new("terminal", { view_mode = true }))
+    local term_left = vim.api.nvim_win_get_config(tile_window(term_first))
+    local term_right = vim.api.nvim_win_get_config(tile_window(term_second))
+    assert_true(term_left.width + 2 == math.floor(body_width / 2)
+      and term_right.width + 2 == body_width - math.floor(body_width / 2),
+      "splitting a regular terminal pane did not default to 50/50: " .. vim.inspect({ term_left, term_right }))
+
+    invoke_map("<leader>sg")
+    local term_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    assert_true(vim.tbl_contains(term_lines, "terminal_single_pane_min_split_width = 0"),
+      "terminal_single_pane_min_split_width default was not shown in global settings")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
+      return line:gsub("^terminal_single_pane_min_split_width = .+$", "terminal_single_pane_min_split_width = 50")
+    end, term_lines))
+    invoke_map("q")
+    local term_preserved = vim.api.nvim_win_get_config(tile_window(term_first))
+    assert_true(term_preserved.width == term_single.width and term_preserved.col == body_col,
+      "terminal_single_pane_min_split_width = 50 did not preserve the terminal pane's width: " .. vim.inspect(term_preserved))
+
+    terminal_io.stop(term_second)
+    wait_until("second terminal pane closes", function()
+      return not vim.api.nvim_buf_is_valid(term_second) and visible_agent_window_count() == 1
+    end, 3000)
+    invoke_map("<leader>sg")
+    local term_ratio_lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(line)
+      return line:gsub("^terminal_single_pane_width_ratio = .+$", "terminal_single_pane_width_ratio = 0")
+    end, term_ratio_lines))
+    invoke_map("q")
+    local term_full = vim.api.nvim_win_get_config(tile_window(term_first))
+    assert_true(term_full.col == body_col and term_full.width + 2 == body_width,
+      "terminal_single_pane_width_ratio = 0 did not fill the body width: " .. vim.inspect(term_full))
 
   end, debug.traceback)
 

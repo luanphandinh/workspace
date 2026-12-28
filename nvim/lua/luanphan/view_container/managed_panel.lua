@@ -171,6 +171,7 @@ function M.create(owner, opts)
       page = page_of, pages = pages_of,
       backend = backend, kinds = opts.kinds,
       kind = function(buf) return vim.b[buf].luanphan_view_kind end,
+      is_shell = is_shell,
       last_used = function(buf) return tonumber(vim.b[buf].luanphan_view_last_used) or 0 end,
     },
     snapshot = sessions.snapshot,

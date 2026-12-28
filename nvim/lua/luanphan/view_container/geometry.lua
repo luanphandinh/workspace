@@ -124,8 +124,16 @@ function M.layout(settings, opts)
     display_style = display_style, bar_style = settings.window_bar_style,
     -- The terminal split shows tabs by default and has no setting of its own for this.
     tile_shift_percent = settings.tile_shift_percent or 70,
-    single_pane_width_ratio = settings.single_pane_width_ratio,
-    single_pane_min_split_width = settings.single_pane_min_split_width }
+    single_pane = {
+      agent = {
+        width_ratio = settings.agent_single_pane_width_ratio,
+        min_split_width = settings.agent_single_pane_min_split_width,
+      },
+      terminal = {
+        width_ratio = settings.terminal_single_pane_width_ratio,
+        min_split_width = settings.terminal_single_pane_min_split_width,
+      },
+    } }
 end
 
 return M

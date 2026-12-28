@@ -87,7 +87,7 @@ function M.create(profile)
     view_container.show_panel(profile.panel)
     local function open(initial)
       local layout = container.opts.layout()
-      local win = container:open_float(layout, initial, true)
+      local win = container:open_float(layout, initial, true, profile.shell and "terminal" or "agent")
       container:layout_sidebar(win, layout)
       return win
     end

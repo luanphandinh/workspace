@@ -243,8 +243,9 @@ local function untile(self, anchor, context)
 	clear_tiles(self)
 end
 
-local function tile(self, anchor, context, geometry, tabs, single_ratio, min_split_width)
+local function tile(self, anchor, context, geometry, tabs, single_pane)
 	if #tabs == 0 then return end
+	local single_ratio, min_split_width = self:single_pane_config(single_pane, tabs[1])
 	-- Dragged sizes are kept for each tab, in memory only; returning to one pane resets them so
 	-- the next split can preserve the single pane's width without an old override shrinking it.
 	local key = self:layout_key(context)
@@ -435,12 +436,13 @@ vim.on_key(function(key)
 	if ok and taken then return "" end
 end, vim.api.nvim_create_namespace("LuanphanTileResize"))
 
-function M.display(self, anchor, context, geometry, style, visible_tabs, single_ratio, min_split_width)
+function M.display(self, anchor, context, geometry, style, visible_tabs, single_pane)
 	self.display_style = style
 	local panes = (style == "tile" or visible_tabs)
-		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context), single_ratio, min_split_width)
+		and tile(self, anchor, context, geometry, visible_tabs or self:tabs(context), single_pane)
 	if panes then return panes end
 	untile(self, anchor, context)
+	local single_ratio = self:single_pane_config(single_pane, self:active(context))
 	local frame, padded = geometry_mod.single_pane(geometry, single_ratio)
 	sync_backdrop(self, anchor, geometry, padded)
 	vim.api.nvim_win_set_config(anchor, frame)

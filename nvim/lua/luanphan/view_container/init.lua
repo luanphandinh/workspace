@@ -283,13 +283,33 @@ function Container:tabs(context)
 	return items
 end
 
+function Container:single_pane_config(single_pane, target)
+	if type(single_pane) ~= "table" then return nil, nil end
+	local role
+	if target == "agent" or target == "terminal" then
+		role = target
+	else
+		local source = self.opts.panes
+		local kind
+		if type(target) == "table" then
+			if target.separate_window then return nil, nil end
+			kind = target.kind or (source and target.bufnr and source.kind(target.bufnr))
+		elseif type(target) == "number" and source then
+			kind = source.kind(target)
+		end
+		role = (kind and source and source.is_shell and source.is_shell(kind)) and "terminal" or "agent"
+	end
+	local cfg = single_pane[role]
+	if type(cfg) ~= "table" then return nil, nil end
+	return cfg.width_ratio, cfg.min_split_width
+end
+
 function Container:display(anchor, context, layout)
 	local geometry, style = layout.body, layout.display_style
 	local options = self.opts.editor
 	self.tile_shift_percent = layout.tile_shift_percent
 	if not options then
-		return tiles.display(self, anchor, context, geometry, style, nil, layout.single_pane_width_ratio,
-			layout.single_pane_min_split_width)
+		return tiles.display(self, anchor, context, geometry, style, nil, layout.single_pane)
 	end
 	editor.register(self, anchor, context)
 	local visible
@@ -297,8 +317,7 @@ function Container:display(anchor, context, layout)
 		local active = options.active and options.active(context) or vim.api.nvim_win_get_buf(anchor)
 		visible = vim.tbl_filter(function(tab) return tab.separate_window or tab.bufnr == active end, self:tabs(context))
 	end
-	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.single_pane_width_ratio,
-		layout.single_pane_min_split_width)
+	local panes = tiles.display(self, anchor, context, geometry, style, visible, layout.single_pane)
 	if not panes or not vim.api.nvim_win_is_valid(anchor) then return end
 	for index, pane in ipairs(panes) do
 		if pane.tab.separate_window then
@@ -370,8 +389,9 @@ function Container:use_anchor(win)
 	return win
 end
 
-function Container:open_float(layout, buf, enter)
-	local frame = geometry.single_pane(layout.body, layout.single_pane_width_ratio)
+function Container:open_float(layout, buf, enter, role)
+	local ratio = self:single_pane_config(layout.single_pane, role or buf)
+	local frame = geometry.single_pane(layout.body, ratio)
 	return self:use_anchor(terminal.open_window(buf, enter, frame))
 end
 
