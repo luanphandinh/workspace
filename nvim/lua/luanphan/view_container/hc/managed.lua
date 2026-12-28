@@ -464,7 +464,7 @@ function M.create(opts)
     if width and width >= 2 and height >= 2 then return width, height end
   end
 
-  local connect, refresh
+  local connect, refresh, sync_view
   local paints_cursor
 
   -- The attach ended on its own: the program exited (the terminal is gone with --rm), or this
@@ -552,7 +552,10 @@ function M.create(opts)
       end
       -- Only now: hc greets a client a few milliseconds before the screen, and lines that change
       -- in between are still those of the size before.
-      if not held then pane.painted = job end
+      if not held then
+        pane.painted = job
+        sync_view(pane)
+      end
     end
     job = vim.fn.jobstart({ binary, "attach", pane.address, "--history", tostring(history) }, {
       pty = true, width = width, height = height, clear_env = true, env = environment(),
@@ -615,6 +618,49 @@ function M.create(opts)
     end)
   end
 
+  -- Keeps a window showing a live terminal at the bottom of scrollback (instead of Neovim's
+  -- default line 1 on a newly filled buffer), while respecting an explicit user scrollback view.
+  sync_view = function(pane, target_win, opened)
+    local buf = pane.bufnr
+    if not buf or not api.nvim_buf_is_valid(buf) then return end
+    local saved = vim.b[buf].luanphan_terminal_view
+    local scrolled = type(saved) == "table" and saved.follow == false
+    local wins = target_win and { target_win } or vim.fn.win_findbuf(buf)
+    for _, win in ipairs(wins) do
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+        if scrolled then
+          if opened and type(saved.view) == "table" then
+            pcall(api.nvim_win_call, win, function() vim.fn.winrestview(saved.view) end)
+          end
+        elseif not (win == api.nvim_get_current_win() and api.nvim_get_mode().mode == "t") then
+          local lines = api.nvim_buf_line_count(buf)
+          local height = api.nvim_win_get_height(win)
+          local top = math.max(1, lines - height + 1)
+          pcall(api.nvim_win_call, win, function()
+            local view = vim.fn.winsaveview()
+            if view.topline < top or view.lnum < top then
+              local cell = pane.drawn and pane.drawn.cell
+              local lnum = cell and math.min(lines, top + cell[1] - 1) or lines
+              local col = cell and math.max(0, cell[2] - 1) or 0
+              vim.fn.winrestview({ topline = top, lnum = lnum, col = col, leftcol = 0 })
+            end
+          end)
+        end
+      end
+    end
+  end
+
+  local function start_pending(pane, width, height)
+    pane.pending_attach = nil
+    pane.dirty = nil
+    pane.seen = true
+    if not connect(pane, width, height, history) then
+      attach_ended(pane, nil)
+      return false
+    end
+    return true
+  end
+
   -- Neovim rewraps a terminal as soon as a window showing it changes size, even when the change
   -- is undone at once, and hc never learns of it. A pane whose terminal was at another size than
   -- its attach's is dirty: it attaches again once the layout settles, or when it is next shown.
@@ -622,16 +668,18 @@ function M.create(opts)
   local function check_size(pane)
     local width, height = window_size(pane)
     if not width then return end
+    if pane.pending_attach then
+      start_pending(pane, width, height)
+      return
+    end
     if width ~= pane.width or height ~= pane.height then pane.dirty = true end
     local first = not pane.seen
     pane.seen = true
     if not (pane.dirty and pane.job) or pane.settle then return end
-    -- A pane adopted at a start has hc's size until its first window, so its first show always
-    -- attaches again. Nothing is settling then: the screen made for the other size is cleared, and
-    -- the attach starts as soon as the code that opened the window returns. (Not before the first
-    -- attach's screen is in: its history comes ahead of that screen and is not sent again.)
+    -- A pane that attached before its first window has another size: attach at the window's size
+    -- once the code that opened the window returns. The new attach holds its screen until whole
+    -- so it replaces the old frame in one paint without a blank wipe or cursor jump.
     if first and pane.whole == pane.job then
-      pcall(api.nvim_chan_send, pane.term, "\27[H\27[2J")
       return vim.schedule(function() refresh(pane) end)
     end
     vim.schedule(function() settle_then_refresh(pane) end)
@@ -641,9 +689,11 @@ function M.create(opts)
     for _, pane in pairs(state.buffers) do check_size(pane) end
   end
 
-  function backend.show_view(_, buf)
+  function backend.show_view(win, buf, opened)
     local pane = state.buffers[buf]
-    if pane then check_size(pane) end
+    if not pane then return end
+    check_size(pane)
+    sync_view(pane, win, opened)
   end
 
   -- Each redraw too, measured during it: a size can change and change back between autocmds.
@@ -658,7 +708,12 @@ function M.create(opts)
 
   function backend.send(buf, bytes)
     local pane = state.buffers[buf]
-    if not pane or not pane.job then return false end
+    if not pane then return false end
+    if pane.pending_attach then
+      local width, height = window_size(pane)
+      if not start_pending(pane, width or pane.width or 80, height or pane.height or 24) then return false end
+    end
+    if not pane.job then return false end
     local ok, sent = pcall(vim.fn.chansend, pane.job, bytes)
     return ok and sent > 0
   end
@@ -691,6 +746,7 @@ function M.create(opts)
     if not ok or type(data) ~= "table" or type(data.cwd) ~= "string" or type(data.kind) ~= "string" then return end
     return {
       address = info.address, width = info.cols, height = info.rows, data = data,
+      title = type(info.title) == "string" and info.title ~= "" and info.title or nil,
       pane_order = tonumber(data.pane_order),
     }
   end
@@ -769,7 +825,7 @@ function M.create(opts)
     local labels = item.labels
     local record
     if labels["luanphan-panel"] == opts.panel then
-      record = record_of({ address = address, labels = labels, cols = item.cols, rows = item.rows })
+      record = record_of({ address = address, labels = labels, cols = item.cols, rows = item.rows, title = item.title })
       if not record or not record.data.external then return end
     elseif labels["luanphan-panel"] == nil and type(item.cwd) == "string" then
       -- Outside the app's spaces only an agent joins; it may show as a shell until hc sees it.
@@ -777,7 +833,7 @@ function M.create(opts)
       if not kind then return end
       local data = external.describe(item.cwd, kind)
       data.external = true
-      record = { address = address, width = item.cols, height = item.rows, data = data }
+      record = { address = address, width = item.cols, height = item.rows, title = item.title, data = data }
       run_async({ "label", address, panel_label, "luanphan=" .. vim.json.encode(data) })
     else
       return
@@ -801,6 +857,7 @@ function M.create(opts)
     if whole then
       item.labels = type(data.labels) == "table" and data.labels or {}
       item.cwd, item.cols, item.rows, item.live = data.cwd, data.cols, data.rows, data.state == "live"
+      item.title = type(data.title) == "string" and data.title ~= "" and data.title or nil
       item.pid = data.pid
       item.foreground = type(data.foreground) == "table" and data.foreground or nil
       data = { status = data.status }
@@ -811,6 +868,13 @@ function M.create(opts)
       set_status(address, data.status)
     end
     if type(data.labels) == "table" then item.labels = data.labels end
+    if type(data.title) == "string" then
+      item.title = data.title ~= "" and data.title or nil
+      local pane = pane_at(address)
+      if pane and pane.pending_attach and item.title and api.nvim_buf_is_valid(pane.bufnr) then
+        vim.b[pane.bufnr].term_title = item.title
+      end
+    end
     if type(data.argv) == "table" then
       item.foreground = data
       tell_command(address)
@@ -827,6 +891,14 @@ function M.create(opts)
     for _, item in ipairs(type(message.terminals) == "table" and message.terminals or {}) do
       if type(item) == "table" and item.address then see(item.address, item, true) end
     end
+    if type(message.terminals) == "table" then
+      for _, pane in pairs(state.buffers) do
+        if pane.pending_attach and not (known[pane.address] and known[pane.address].live) then
+          pane.pending_attach = nil
+          vim.schedule(function() detached(pane) end)
+        end
+      end
+    end
     local params = message.method == "event" and type(message.params) == "table" and message.params
     local data = params and params.terminal and type(params.data) == "table" and params.data
     if not data then return end
@@ -837,12 +909,19 @@ function M.create(opts)
       see(address, { status = data.status == nil and vim.NIL or data.status })
     elseif kind == "labels" then
       see(address, { labels = data.labels })
+    elseif kind == "title" then
+      see(address, { title = data.title })
     elseif kind == "foreground" then
       see(address, data)
     elseif kind == "finished" or kind == "removed" then
       if kind == "finished" then ended[address] = data.reason end
       known[address] = nil
       set_status(address, nil)
+      local pane = pane_at(address)
+      if pane and pane.pending_attach then
+        pane.pending_attach = nil
+        vim.schedule(function() detached(pane) end)
+      end
     end
   end
 
@@ -861,6 +940,12 @@ function M.create(opts)
       on_exit = function(job)
         if state.status_job ~= job then return end
         state.status_job = nil
+        for _, pane in pairs(state.buffers) do
+          if pane.pending_attach then
+            pane.pending_attach = nil
+            vim.schedule(function() detached(pane) end)
+          end
+        end
         -- The core restarted or is not there yet: listen again, slower while it stays away.
         local wait = heard and 1000 or math.min((delay or 1000) * 2, 30000)
         vim.defer_fn(function()
@@ -973,8 +1058,16 @@ function M.create(opts)
       end,
     })
     local width, height = window_size(record)
-    if not width then width, height = record.width or 80, record.height or 24 end
     record.launch = launch
+    if not width and not launch then
+      -- Defer attaching adopted panes until their first window opens at its exact size: attaching
+      -- into a hidden 80x24 buffer at hc's unattached 200x120 size would force a second attach and
+      -- full redraw on first show.
+      record.pending_attach = true
+      require("luanphan.view_container.terminal").register(buf, backend)
+      return true
+    end
+    if not width then width, height = record.width or 80, record.height or 24 end
     if not connect(record, width, height, history) then
       state.buffers[buf] = nil
       return false
@@ -1024,7 +1117,7 @@ function M.create(opts)
       for _, address in ipairs(addresses) do
         local item = known[address]
         if item.live and not shown[address] and item.labels["luanphan-panel"] == opts.panel then
-          local record = record_of({ address = address, labels = item.labels, cols = item.cols, rows = item.rows })
+          local record = record_of({ address = address, labels = item.labels, cols = item.cols, rows = item.rows, title = item.title })
           if record then callback(settle_page(record)) end
         end
       end
@@ -1067,7 +1160,8 @@ function M.create(opts)
   end
 
   function backend.adopt(buf, record)
-    if record.data.title then vim.b[buf].term_title = record.data.title end
+    local title = record.title or record.data.title
+    if title then vim.b[buf].term_title = title end
     if not attach(buf, record, nil) then return false end
     follow_program(record.address)
     return true
@@ -1075,7 +1169,7 @@ function M.create(opts)
 
   function backend.running(buf)
     local pane = state.buffers[buf]
-    return pane ~= nil and pane.job ~= nil
+    return pane ~= nil and (pane.job ~= nil or pane.pending_attach == true)
   end
 
   function backend.panes(kind, cwd) return backend_panes.list(state, kind, cwd) end

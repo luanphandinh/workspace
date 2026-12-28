@@ -173,7 +173,7 @@ end
 
 function M.show_view(win, buf, opened)
   if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf then return end
-  if processes[buf] and processes[buf].show_view then return processes[buf].show_view(win, buf) end
+  if processes[buf] and processes[buf].show_view then return processes[buf].show_view(win, buf, opened) end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.show_view(pane, win) end
   local job = vim.b[buf].terminal_job_id

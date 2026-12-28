@@ -3421,23 +3421,26 @@ beat:start(50, 50, function()
   longest_stall = math.max(longest_stall, (now - last_beat) / 1e6)
   last_beat = now
 end)
--- A start adopts the running terminals before any is shown.
+-- A start adopts the running terminals out of view without spawning a background attach at hc's
+-- unattached 200x120 size; the first window attaches once at its exact size and keeps the view at
+-- the bottom of scrollback.
 local adopted = herdr.instances()[1]
 assert(adopted and adopted.bufnr and vim.fn.bufwinid(adopted.bufnr) == -1, "the running terminal was not adopted out of view")
 local buf = adopted.bufnr
 local address = vim.b[buf].luanphan_hc_terminal
-wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
--- It has hc's size until its first window, so its first show attaches again at the window's
--- size: at once, not after the wait for a layout to settle, and only once.
 local pane = vim.luanphan_agent_hc.buffers[buf]
-local adopted_with = pane.job
-assert(herdr.open("terminal") and vim.api.nvim_get_current_buf() == buf, "the adopted terminal did not open")
-assert(vim.wait(40, function() return pane.job ~= adopted_with end, 1), "the first show of an adopted terminal waited before it attached at the window's size")
-local shown_with = pane.job
-vim.wait(220)
-assert(pane.job == shown_with, "the first show of an adopted terminal attached twice")
+assert(pane and pane.job == nil and pane.pending_attach, "adopted terminal eagerly attached before being shown")
+assert(vim.b[buf].term_title == "hc-title", "adopted title before attach: " .. tostring(vim.b[buf].term_title))
+assert(herdr.open("terminal", nil, { view_mode = true }) and vim.api.nvim_get_current_buf() == buf, "the adopted terminal did not open")
+local shown_with = assert(pane.job, "opening the adopted terminal did not attach it")
 wait("adopted history", function() return text(buf):find("\nrow%-1%s*\n") ~= nil and text(buf):find("bulk%-2999") ~= nil end)
-vim.wait(200)
+vim.wait(220)
+assert(pane.job == shown_with, "the first show of an adopted terminal attached more than once")
+local win = vim.fn.bufwinid(buf)
+local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+local live_top = math.max(1, vim.api.nvim_buf_line_count(buf) - vim.api.nvim_win_get_height(win) + 1)
+assert(view.topline >= live_top and view.lnum >= live_top,
+  "first show of an adopted terminal jumped to the top: " .. vim.inspect({ view = view, live_top = live_top }))
 beat:stop()
 beat:close()
 assert(longest_stall < 1500, ("reading the history back stalled Neovim for %.0f ms"):format(longest_stall))
