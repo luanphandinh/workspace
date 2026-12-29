@@ -114,9 +114,25 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float4 guess = place(d.cursor_trail_history_to[0], size, 0.0);
     float2 inset = min(float2(3.5), 0.5 * float2(guess.y - guess.x, guess.z - guess.w));
     float3 inside = t.backbuffer.Sample(float2(guess.x + inset.x, guess.z - inset.y) / size).rgb;
-    float3 rim = t.backbuffer.Sample(float2(guess.x + 0.5, guess.z - 0.5) / size).rgb;
     bool filled = d.cursor_color.a >= 0.99 && distance(inside, cursor) <= 0.06;
-    bool outline = !filled && distance(rim, cursor) <= 0.06;
+    if (filled && newest > SETTLED * SLOW) return color;
+    bool outline = !filled && distance(t.backbuffer.Sample(float2(guess.x + 0.5, guess.z - 0.5) / size).rgb, cursor) <= 0.06;
+    if (outline) return color;
+
+    // The recorded moves that are still under way, oldest first.
+    int oldest = -1;
+    float4 box = float4(1e9, -1e9, -1e9, 1e9);
+    for (int i = 0; i < 8; i++) {
+        float age = d.cursor_trail_history_age[i / 4][i % 4];
+        if (age < 0.0 || age > SETTLED * SLOW) break;
+        oldest = i;
+        float4 from = place(d.cursor_trail_history_from[i], size, 0.0), to = place(d.cursor_trail_history_to[i], size, 0.0);
+        box = float4(min(box.x, min(from.x, to.x)), max(box.y, max(from.y, to.y)), max(box.z, max(from.z, to.z)), min(box.w, min(from.w, to.w)));
+    }
+    float pad = 4.0 + float(MAX_THICK);
+    bool near = oldest >= 0 && p.x >= box.x - pad && p.x <= box.y + pad && p.y <= box.z + pad && p.y >= box.w - pad;
+    if (filled && !near) return color;
+
     bool bar = guess.y - guess.x < 0.3 * (guess.z - guess.w);
     bool thin = bar || guess.z - guess.w < 0.3 * (guess.y - guess.x);
 
@@ -131,31 +147,35 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         }
     }
 
-    // The recorded moves that are still under way, oldest first.
-    int oldest = -1;
-    float4 box = float4(1e9, -1e9, -1e9, 1e9);
-    for (int i = 0; i < 8; i++) {
-        float age = d.cursor_trail_history_age[i / 4][i % 4];
-        if (age < 0.0 || age > SETTLED * SLOW) break;
-        oldest = i;
-        float4 from = place(d.cursor_trail_history_from[i], size, 0.0), to = place(d.cursor_trail_history_to[i], size, 0.0);
-        box = float4(min(box.x, min(from.x, to.x)), max(box.y, max(from.y, to.y)), max(box.z, max(from.z, to.z)), min(box.w, min(from.w, to.w)));
-    }
-    float pad = 4.0 + float(MAX_THICK);
-    bool near = oldest >= 0 && p.x >= box.x - pad && p.x <= box.y + pad && p.y <= box.z + pad && p.y >= box.w - pad;
-
     // A bar that is not at the recorded place is looked for along its line, up to 2.5 cells either
     // side (typing): finding it tells that it has moved on, and how thick it is drawn.
+    // Rightward first (forward typing) with early break once the bar ends.
     bool found = false;
     bool around = p.x >= guess.x - 1.0 && p.x <= guess.x + float(MAX_THICK) && p.y <= guess.z && p.y >= guess.w;
-    if (bar && !filled && !outline && (near || around)) {
+    if (bar && !filled && (near || around)) {
         float reach = 2.5 * cell_of(guess).x;
         float run = 0.0, longest = 0.0;
-        int count = min(int(2.0 * reach) + MAX_THICK, 256);
-        for (int i = 0; i < count; i++) {
-            float2 at_x = float2(guess.x - reach + 0.5 + float(i), guess.z - inset.y);
-            run = distance(t.backbuffer.Sample(at_x / size).rgb, cursor) <= 0.06 ? run + 1.0 : 0.0;
-            longest = max(longest, run);
+        int right_count = min(int(reach) + MAX_THICK, 128);
+        for (int i = 0; i < right_count; i++) {
+            float2 at_x = float2(guess.x + 0.5 + float(i), guess.z - inset.y);
+            if (distance(t.backbuffer.Sample(at_x / size).rgb, cursor) <= 0.06) {
+                run += 1.0;
+                longest = max(longest, run);
+            } else if (longest > 0.0) {
+                break;
+            }
+        }
+        if (longest == 0.0) {
+            int left_count = min(int(reach), 128);
+            for (int i = 1; i <= left_count; i++) {
+                float2 at_x = float2(guess.x + 0.5 - float(i), guess.z - inset.y);
+                if (distance(t.backbuffer.Sample(at_x / size).rgb, cursor) <= 0.06) {
+                    run += 1.0;
+                    longest = max(longest, run);
+                } else if (longest > 0.0) {
+                    break;
+                }
+            }
         }
         found = longest > 0.0;
         if (longest <= float(MAX_THICK)) thick = longest;
@@ -194,16 +214,15 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         if (flying) cover = shape_cover(p, at);
     }
 
-    // The cell's background, read just beside the recorded place.
     float window_right = (d.active_window_geometry.x + d.active_window_geometry.z) * size.x;
-    float2 beside = now.y + 2.5 < window_right ? float2(now.y + 1.5, now.z - 0.5) : float2(now.x - 1.5, now.z - 0.5);
-    float3 background = t.backbuffer.Sample(beside / size).rgb;
-    float3 text = to_linear(CURSOR_TEXT);
 
-    if (filled || outline) {
+    if (filled) {
         // The cursor is where the record has it. At rest that is all there is to show.
-        if (!flying || outline) return color;
+        if (!flying) return color;
         if (!at_place) return float4(lerp(color.rgb, cursor, cover), color.a);
+        // The cell's background, read just beside the recorded place.
+        float2 beside = now.y + 2.5 < window_right ? float2(now.y + 1.5, now.z - 0.5) : float2(now.x - 1.5, now.z - 0.5);
+        float3 background = t.backbuffer.Sample(beside / size).rgb;
         float3 plain;
         if (thin) {
             // A bar or underline lies over the letter: only its own pixels go.
@@ -211,7 +230,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         } else {
             // A block shows the letter in a second colour: how much of the letter a pixel has
             // is read from where it lies between the two.
-            float3 to_text = text - cursor;
+            float3 to_text = to_linear(CURSOR_TEXT) - cursor;
             float letter = saturate(dot(color.rgb - cursor, to_text) / max(dot(to_text, to_text), 1e-6));
             plain = lerp(background, d.foreground.rgb, letter);
         }
@@ -239,7 +258,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 mark = t.backbuffer.Sample(float2(low.x + inset.x, top - inset.y) / size).rgb;
         if (distance(mark, cursor) <= 0.06) {
             float2 side = low.x + cell.x + 2.5 < window_right ? float2(low.x + cell.x + 1.5, top - 0.5) : float2(low.x - 1.5, top - 0.5);
-            float3 to_text = text - cursor;
+            float3 to_text = to_linear(CURSOR_TEXT) - cursor;
             float letter = saturate(dot(color.rgb - cursor, to_text) / max(dot(to_text, to_text), 1e-6));
             under = lerp(t.backbuffer.Sample(side / size).rgb, d.foreground.rgb, letter);
         }

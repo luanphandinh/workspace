@@ -495,11 +495,21 @@ function M.create(opts)
     vim.schedule(function() detached(pane) end)
   end
 
+  local function is_visible(pane)
+    local win = pane.checked_win
+    if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == pane.bufnr then
+      return true
+    end
+    return vim.fn.bufwinid(pane.bufnr) ~= -1
+  end
+
   -- Feeds attach output to the terminal. A program that paints its own cursor gets the
-  -- terminal's real one put on it (see drawn_cursor.lua).
+  -- terminal's real one put on it while visible (see drawn_cursor.lua); hidden panes skip
+  -- cursor tracking and position queries so background output does not do extra channel writes.
   local function show_output(pane, job, chunk)
     chunk = terminal_repeat.expand(chunk)
-    local alt = drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
+    local track = paints_cursor ~= nil and paints_cursor(pane.data.kind) and is_visible(pane)
+    local alt = drawn_cursor.write(pane.drawn, pane.term, chunk, track)
     terminal_references.record_links(pane.bufnr, chunk)
     if alt ~= nil then
       -- The attach's first screen is whole; a later return to the main screen after an
