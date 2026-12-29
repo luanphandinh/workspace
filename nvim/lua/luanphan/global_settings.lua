@@ -101,7 +101,7 @@ local SECTIONS = {
   },
   {
     name = "terminal.record",
-    { "enabled", true,
+    { "enabled", false,
       comment = "# Keep recent tmux terminal output in memory; :TerminalRecordDump writes it to a file." },
     { "max_mb", 64, positive },
   },
@@ -207,10 +207,11 @@ local function nest(root, name)
   return node
 end
 
-function M.read(path)
+-- Read-only view of the cached settings table (no deepcopy). Callers must not mutate it.
+function M.current(path)
   path = path or M.config_path()
   local cached = cache[path]
-  if cached and cached.stamp == file_stamp(path) then return vim.deepcopy(cached.settings) end
+  if cached and cached.stamp == file_stamp(path) then return cached.settings end
   M.ensure_config(path)
 
   local settings, known = {}, {}
@@ -241,7 +242,11 @@ function M.read(path)
   end)
 
   cache[path] = { stamp = file_stamp(path), settings = settings }
-  return vim.deepcopy(settings)
+  return settings
+end
+
+function M.read(path)
+  return vim.deepcopy(M.current(path))
 end
 
 function M.section(name, path)
@@ -254,11 +259,11 @@ function M.section(name, path)
 end
 
 function M.max_recent_folders(path)
-  return M.read(path).navigation.max_recent_folders
+  return M.current(path).navigation.max_recent_folders
 end
 
 function M.diff_repo_ignores(path)
-  return M.read(path).git.diff.ignore_repositories
+  return vim.deepcopy(M.current(path).git.diff.ignore_repositories)
 end
 
 function M.open_editor()

@@ -354,8 +354,7 @@ local function set_diffview_tab_keymaps(view)
 end
 
 local function current_tab_has_diffview()
-  local ok, active = pcall(vim.api.nvim_tabpage_get_var, vim.api.nvim_get_current_tabpage(), "diffview_active")
-  return ok and active == true
+  return vim.t.diffview_active == true
 end
 
 local function each_diffview_directory(view, callback)

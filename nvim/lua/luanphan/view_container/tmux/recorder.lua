@@ -7,7 +7,8 @@ local SETTINGS_TTL_MS = 5000
 -- Lua memory for one event table, measured; counted so max_mb also covers many tiny chunks.
 local EVENT_BYTES = 256
 local events, first, last, size = {}, 1, 0, 0
-local enabled, limit, checked_at = false, 0, nil
+local enabled, limit, checked_at, checked_path = false, 0, nil, nil
+local sync_hooks
 
 local function clear()
   events, first, last, size = {}, 1, 0, 0
@@ -15,10 +16,13 @@ end
 
 -- Settings are read at most every few seconds, never once per output chunk.
 function M.reload()
-  local settings = require("luanphan.global_settings").read().terminal.record
+  local gs = require("luanphan.global_settings")
+  checked_path = gs.config_path()
+  local settings = gs.current(checked_path).terminal.record
   enabled, limit = settings.enabled, settings.max_mb * 1024 * 1024
   checked_at = vim.uv.now()
   if not enabled then clear() end
+  if sync_hooks then sync_hooks(enabled) end
 end
 
 local function drop_oldest()
@@ -35,7 +39,8 @@ local function drop_oldest()
 end
 
 local function active()
-  if not checked_at or vim.uv.now() - checked_at > SETTINGS_TTL_MS then M.reload() end
+  local path = require("luanphan.global_settings").config_path()
+  if not checked_at or path ~= checked_path or vim.uv.now() - checked_at > SETTINGS_TTL_MS then M.reload() end
   return enabled
 end
 
@@ -145,6 +150,13 @@ local function check(source, details)
 end
 
 local tracing = false
+local hooked = false
+local record_ns = api.nvim_create_namespace("luanphan_terminal_record")
+local wrapped_names = {
+  "nvim_set_option_value", "nvim_win_set_buf", "nvim_win_set_config", "nvim_win_set_height",
+  "nvim_win_set_width", "nvim_open_win", "nvim_win_close", "nvim_win_hide", "nvim_set_current_win",
+  "nvim_command", "nvim_cmd", "nvim_exec2",
+}
 -- A config reload loads this file again; wrap the original functions, not the previous wrappers.
 local originals = vim.luanphan_record_api_originals or {}
 vim.luanphan_record_api_originals = originals
@@ -166,31 +178,40 @@ local function wrap(name)
   end
 end
 
-for _, name in ipairs({ "nvim_set_option_value", "nvim_win_set_buf", "nvim_win_set_config", "nvim_win_set_height",
-  "nvim_win_set_width", "nvim_open_win", "nvim_win_close", "nvim_win_hide", "nvim_set_current_win",
-  "nvim_command", "nvim_cmd", "nvim_exec2" }) do
-  wrap(name)
+-- Only monkey-patch vim.api and register grid/redraw hooks when recording is actually enabled.
+sync_hooks = function(on)
+  if on == hooked then return end
+  hooked = on
+  if on then
+    for _, name in ipairs(wrapped_names) do wrap(name) end
+    -- These run inside calls such as nvim_win_set_buf, so they also see a grid that changes and
+    -- changes back before the call returns.
+    api.nvim_create_autocmd({ "BufWinEnter", "WinNew", "WinEnter", "WinResized", "VimResized" }, {
+      group = api.nvim_create_augroup("LuanphanTerminalRecordGrid", { clear = true }),
+      callback = function(event)
+        if has_panes() and active() then check(event.event, function() return debug.traceback("", 3) end) end
+      end,
+    })
+    api.nvim_set_decoration_provider(record_ns, {
+      on_start = function()
+        if not tracing and has_panes() and active() then
+          tracing = true
+          pcall(check, "redraw", function() return " mode=" .. api.nvim_get_mode().mode .. " lines=" .. vim.o.lines .. " cmdheight=" .. vim.o.cmdheight end)
+          tracing = false
+        end
+        return false
+      end,
+    })
+  else
+    for _, name in ipairs(wrapped_names) do
+      if originals[name] then api[name] = originals[name] end
+    end
+    api.nvim_create_augroup("LuanphanTerminalRecordGrid", { clear = true })
+    api.nvim_set_decoration_provider(record_ns, {})
+  end
 end
 
--- These run inside calls such as nvim_win_set_buf, so they also see a grid that changes and
--- changes back before the call returns.
-api.nvim_create_autocmd({ "BufWinEnter", "WinNew", "WinEnter", "WinResized", "VimResized" }, {
-  group = api.nvim_create_augroup("LuanphanTerminalRecordGrid", { clear = true }),
-  callback = function(event)
-    if has_panes() and active() then check(event.event, function() return debug.traceback("", 3) end) end
-  end,
-})
-
-api.nvim_set_decoration_provider(api.nvim_create_namespace("luanphan_terminal_record"), {
-  on_start = function()
-    if not tracing and has_panes() and active() then
-      tracing = true
-      pcall(check, "redraw", function() return " mode=" .. api.nvim_get_mode().mode .. " lines=" .. vim.o.lines .. " cmdheight=" .. vim.o.cmdheight end)
-      tracing = false
-    end
-    return false
-  end,
-})
+M.reload()
 
 vim.api.nvim_create_user_command("TerminalRecordDump", function(command)
   local path = command.args ~= "" and vim.fn.expand(command.args)

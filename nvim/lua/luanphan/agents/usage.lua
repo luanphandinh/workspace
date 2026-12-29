@@ -26,8 +26,8 @@ local function entry_of(kind)
 end
 
 -- What the settings say about an agent's usage: its own section, [agents.usage.<agent>].
-local function options_of(kind)
-  local usage = settings.read().agents.usage
+local function options_of(kind, all)
+  local usage = all or settings.current().agents.usage
   return (usage and usage[kind]) or {}
 end
 
@@ -109,9 +109,10 @@ end
 -- between the agents, then less of the gray parts, then none.
 function M.chunks(kinds, providers, highlight, width, appearing)
   local shown, options = {}, {}
+  local all_usage = settings.current().agents.usage
   for _, kind in ipairs(kinds) do
     local source = providers[kind].usage
-    options[kind] = source and options_of(kind)
+    options[kind] = source and options_of(kind, all_usage)
     if source and options[kind].enabled then
       shown[#shown + 1] = kind
       local entry = entries[kind]

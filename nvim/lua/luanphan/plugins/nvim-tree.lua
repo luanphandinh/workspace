@@ -25,6 +25,9 @@ return {
 
       require("nvim-tree").setup({
         on_attach = on_attach,
+        git = {
+          enable = false,
+        },
         filters = {
           custom = { "^\\.git$" },
           dotfiles = true,

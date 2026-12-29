@@ -53,6 +53,7 @@ function M.create(opts)
   local binary = opts.binary or "herdr-core"
   local panel_label = "luanphan-panel=" .. opts.panel
   local history = 10000
+  local idle_detach_ms = opts.idle_detach_ms ~= nil and opts.idle_detach_ms or (5 * 60 * 1000)
   local script = vim.fn.stdpath("state") .. "/hc-launch.sh"
   local store_path = vim.fn.stdpath("state") .. "/hc-" .. opts.panel .. ".json"
 
@@ -466,6 +467,7 @@ function M.create(opts)
       vim.wait(500, function() return ended[pane.address] or not state.status_job end, 10)
     end
     local reason = ended[pane.address]
+    ended[pane.address] = nil
     finish(pane, live or not (reason == "exited" or reason == "killed"))
   end
 
@@ -739,8 +741,10 @@ function M.create(opts)
     local width, height, sole, raw_width, raw_height = window_size(pane)
     if not width then
       pane.checked_win = nil
+      if pane.job and not pane.hidden_since then pane.hidden_since = uv.now() end
       return
     end
+    pane.hidden_since = nil
     if pane.pending_attach then
       pane.checked_win = nil
       start_pending(pane, width, height)
@@ -1134,7 +1138,7 @@ function M.create(opts)
     api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, _, first, last, new_last)
         if state.buffers[buf] ~= record then return true end
-        if new_last < last and first > 0 and not record.dirty and record.painted == record.job then
+        if new_last < last and first > 0 and not record.dirty and record.job and record.painted == record.job then
           record.dirty = true
           vim.schedule(function() check_size(record) end)
         end
@@ -1303,32 +1307,100 @@ function M.create(opts)
     group = events,
     callback = function(event)
       local pane = state.buffers[event.buf]
-      if pane then check_size(pane) end
+      if not pane then return end
+      check_size(pane)
+      if pane.job and idle_detach_ms > 0 then
+        vim.schedule(function()
+          if state.buffers[pane.bufnr] == pane and pane.job and not is_visible(pane) and not pane.hidden_since then
+            pane.hidden_since = uv.now()
+          end
+        end)
+      end
     end,
   })
+
+  -- Hidden panes that stay off-screen for `idle_detach_ms` stop their `hc attach` client and
+  -- drop back to `pending_attach` so background PTY output and scrollback stop consuming Neovim's
+  -- main thread and RAM. Showing the pane again re-attaches seamlessly via `start_pending`.
+  local function detach_idle_panes()
+    if state.leaving or idle_detach_ms <= 0 then return end
+    local now = uv.now()
+    for _, pane in pairs(state.buffers) do
+      if pane.job and not pane.pending_attach and (not pane.launch or pane.launch.written) then
+        if is_visible(pane) then
+          pane.hidden_since = nil
+        else
+          pane.hidden_since = pane.hidden_since or now
+          if now - pane.hidden_since >= idle_detach_ms then
+            local job = pane.job
+            pane.job, pane.painted, pane.whole, pane.checked_win = nil, nil, nil, nil
+            pane.dirty, pane.hidden_since, pane.pending_attach = nil, nil, true
+            if pane.settle then vim.fn.timer_stop(pane.settle); pane.settle = nil end
+            pcall(vim.fn.jobstop, job)
+            if pane.term then pcall(api.nvim_chan_send, pane.term, "\27c\27[3J") end
+          end
+        end
+      end
+    end
+  end
+
+  if state.idle_timer then
+    pcall(state.idle_timer.stop, state.idle_timer)
+    if not state.idle_timer:is_closing() then pcall(state.idle_timer.close, state.idle_timer) end
+    state.idle_timer = nil
+  end
+  local idle_timer
+  if idle_detach_ms > 0 then
+    idle_timer = uv.new_timer()
+    state.idle_timer = idle_timer
+    local interval = math.min(60000, math.max(50, math.floor(idle_detach_ms / 2)))
+    idle_timer:start(interval, interval, vim.schedule_wrap(detach_idle_panes))
+  end
+
   -- Back from the herdr app, which may have resized a pane this Neovim shows.
+  -- Debounced and batched into one `terminal.list` RPC instead of N `hc get` spawns inside
+  -- FocusGained (on macOS with endpoint security, each synchronous posix_spawn stalls the loop).
+  local focus_timer, focus_checking = nil, false
   api.nvim_create_autocmd("FocusGained", {
     group = events,
     callback = function()
+      if state.leaving or focus_checking then return end
+      local any_visible = false
       for _, pane in pairs(state.buffers) do
-        if pane.job and vim.fn.bufwinid(pane.bufnr) ~= -1 then
-          pcall(vim.system, { binary, "get", pane.address, "--json" }, { text = true, clear_env = true, env = environment() }, function(result)
-            local info = decode(result.stdout)
-            vim.schedule(function()
-              if info and state.buffers[pane.bufnr] == pane and (info.cols ~= pane.width or info.rows ~= pane.height) then
-                pane.dirty = true
-                refresh(pane)
-              end
-            end)
-          end)
-        end
+        if pane.job and is_visible(pane) then any_visible = true; break end
       end
+      if not any_visible then return end
+      if focus_timer then focus_timer:stop() else focus_timer = uv.new_timer() end
+      focus_timer:start(40, 0, vim.schedule_wrap(function()
+        if state.leaving or focus_checking then return end
+        local visible = {}
+        for _, pane in pairs(state.buffers) do
+          if pane.job and is_visible(pane) then visible[pane.address] = pane end
+        end
+        if not next(visible) then return end
+        focus_checking = true
+        rpc("terminal.list", {}, function(reply)
+          focus_checking = false
+          local items = reply and type(reply.result) == "table" and reply.result.terminals
+          if type(items) ~= "table" then return end
+          for _, info in ipairs(items) do
+            local pane = type(info) == "table" and visible[info.address]
+            if pane and state.buffers[pane.bufnr] == pane and pane.job
+              and (info.cols ~= pane.width or info.rows ~= pane.height) then
+              pane.dirty = true
+              refresh(pane)
+            end
+          end
+        end)
+      end))
     end,
   })
   api.nvim_create_autocmd("VimLeavePre", {
     group = events,
     callback = function()
       state.leaving = true
+      if idle_timer then idle_timer:stop(); idle_timer:close(); idle_timer = nil end
+      if focus_timer then focus_timer:stop(); focus_timer:close(); focus_timer = nil end
       if state.status_job then pcall(vim.fn.jobstop, state.status_job) end
       if state.layout_job then pcall(vim.fn.jobstop, state.layout_job) end
       flush()
