@@ -57,6 +57,8 @@ local SECTIONS = {
     { "prioritize_tasks", true, comment = PRIORITIZE_COMMENT },
     { "scrollback", 3000, scrollback_count,
       comment = "# Scrollback lines kept per terminal pane (1..100000; lower uses less RAM and attaches faster)." },
+    { "idle_detach_minutes", 5, non_negative,
+      comment = "# Detach hidden agent panes after this many minutes off-screen to save RAM and CPU (0 disables)." },
   },
   {
     name = "agents.layout",

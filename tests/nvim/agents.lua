@@ -3348,6 +3348,21 @@ end
 assert(terminal.stop(second), "could not stop the second tile")
 wait("the second tile closed", function() return vim.fn.bufwinid(second) == -1 end)
 vim.wait(150)
+-- A positive idle_detach_minutes detaches hidden panes after they stay off-screen and re-attaches
+-- them seamlessly on show; 0 disables idle detach live without a restart.
+vim.fn.writefile({ "[agents]", "idle_detach_minutes = 0.005" }, vim.g.luanphan_global_settings_path)
+herdr.toggle()
+wait("hidden pane detached after idle_detach_minutes", function() return panes[buf].job == nil and panes[buf].pending_attach == true end)
+herdr.toggle()
+wait("re-attached pane after idle detach", function() return vim.fn.bufwinid(buf) ~= -1 and panes[buf].job ~= nil and text(buf):find("bulk%-2999") ~= nil end)
+local reattached_job = panes[buf].job
+vim.fn.writefile({ "[agents]", "idle_detach_minutes = 0" }, vim.g.luanphan_global_settings_path)
+herdr.toggle()
+wait("the panel hidden with idle detach disabled", function() return vim.fn.bufwinid(buf) == -1 end)
+vim.wait(450)
+herdr.toggle()
+wait("the panel shown again with idle detach disabled", function() return vim.fn.bufwinid(buf) ~= -1 end)
+assert(panes[buf].job == reattached_job, "idle_detach_minutes = 0 still detached a hidden pane")
 -- A switch to a workspace with more tiles opens windows while this terminal is the current
 -- buffer. A new window shows the current buffer until its own is set: a larger one resized this
 -- terminal for a moment, so coming back attached it again, and its program saw two resizes.

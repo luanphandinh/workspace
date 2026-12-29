@@ -55,7 +55,10 @@ function M.create(opts)
   local function scrollback_limit()
     return opts.scrollback or require("luanphan.global_settings").current().agents.scrollback
   end
-  local idle_detach_ms = opts.idle_detach_ms ~= nil and opts.idle_detach_ms or (5 * 60 * 1000)
+  local function idle_detach_ms()
+    if opts.idle_detach_ms ~= nil then return opts.idle_detach_ms end
+    return math.floor(require("luanphan.global_settings").current().agents.idle_detach_minutes * 60 * 1000)
+  end
   local script = vim.fn.stdpath("state") .. "/hc-launch.sh"
   local store_path = vim.fn.stdpath("state") .. "/hc-" .. opts.panel .. ".json"
 
@@ -1307,6 +1310,28 @@ function M.create(opts)
   -- size. Only a larger one resizes the terminal; the panel's own windows avoid that
   -- (terminal.new_window), and the line watch in `attach` notices any other.
   api.nvim_create_autocmd({ "WinResized", "WinClosed", "VimResized", "BufWinEnter" }, { group = events, callback = check_sizes })
+  local idle_timer, idle_interval = nil, nil
+  local function stop_idle_timer()
+    if idle_timer then
+      pcall(idle_timer.stop, idle_timer)
+      if not idle_timer:is_closing() then pcall(idle_timer.close, idle_timer) end
+      idle_timer, idle_interval = nil, nil
+    end
+    state.idle_timer = nil
+  end
+  local detach_idle_panes
+  local function sync_idle_timer()
+    if state.leaving then stop_idle_timer(); return end
+    local limit = idle_detach_ms()
+    if limit <= 0 then stop_idle_timer(); return end
+    local interval = math.min(30000, math.max(50, math.floor(limit / 2)))
+    if idle_timer and idle_interval == interval then return end
+    stop_idle_timer()
+    idle_timer, idle_interval = uv.new_timer(), interval
+    state.idle_timer = idle_timer
+    idle_timer:start(interval, interval, vim.schedule_wrap(detach_idle_panes))
+  end
+
   -- A window is often resized for the next layout just before it shows another buffer, and this
   -- is the last moment that size can be seen.
   api.nvim_create_autocmd("BufWinLeave", {
@@ -1315,7 +1340,8 @@ function M.create(opts)
       local pane = state.buffers[event.buf]
       if not pane then return end
       check_size(pane)
-      if pane.job and idle_detach_ms > 0 then
+      sync_idle_timer()
+      if pane.job and idle_detach_ms() > 0 then
         vim.schedule(function()
           if state.buffers[pane.bufnr] == pane and pane.job and not is_visible(pane) and not pane.hidden_since then
             pane.hidden_since = uv.now()
@@ -1325,11 +1351,13 @@ function M.create(opts)
     end,
   })
 
-  -- Hidden panes that stay off-screen for `idle_detach_ms` stop their `hc attach` client and
+  -- Hidden panes that stay off-screen for `idle_detach_ms()` stop their `hc attach` client and
   -- drop back to `pending_attach` so background PTY output and scrollback stop consuming Neovim's
   -- main thread and RAM. Showing the pane again re-attaches seamlessly via `start_pending`.
-  local function detach_idle_panes()
-    if state.leaving or idle_detach_ms <= 0 then return end
+  detach_idle_panes = function()
+    sync_idle_timer()
+    local limit = idle_detach_ms()
+    if state.leaving or limit <= 0 then return end
     local now = uv.now()
     for _, pane in pairs(state.buffers) do
       if pane.job and not pane.pending_attach and (not pane.launch or pane.launch.written) then
@@ -1337,7 +1365,7 @@ function M.create(opts)
           pane.hidden_since = nil
         else
           pane.hidden_since = pane.hidden_since or now
-          if now - pane.hidden_since >= idle_detach_ms then
+          if now - pane.hidden_since >= limit then
             local job = pane.job
             pane.job, pane.painted, pane.whole, pane.checked_win = nil, nil, nil, nil
             pane.dirty, pane.hidden_since, pane.pending_attach = nil, nil, true
@@ -1355,13 +1383,7 @@ function M.create(opts)
     if not state.idle_timer:is_closing() then pcall(state.idle_timer.close, state.idle_timer) end
     state.idle_timer = nil
   end
-  local idle_timer
-  if idle_detach_ms > 0 then
-    idle_timer = uv.new_timer()
-    state.idle_timer = idle_timer
-    local interval = math.min(60000, math.max(50, math.floor(idle_detach_ms / 2)))
-    idle_timer:start(interval, interval, vim.schedule_wrap(detach_idle_panes))
-  end
+  sync_idle_timer()
 
   -- Back from the herdr app, which may have resized a pane this Neovim shows.
   -- Debounced and batched into one `terminal.list` RPC instead of N `hc get` spawns inside
@@ -1405,7 +1427,7 @@ function M.create(opts)
     group = events,
     callback = function()
       state.leaving = true
-      if idle_timer then idle_timer:stop(); idle_timer:close(); idle_timer = nil end
+      stop_idle_timer()
       if focus_timer then focus_timer:stop(); focus_timer:close(); focus_timer = nil end
       if state.status_job then pcall(vim.fn.jobstop, state.status_job) end
       if state.layout_job then pcall(vim.fn.jobstop, state.layout_job) end
