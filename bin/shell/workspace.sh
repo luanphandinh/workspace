@@ -42,7 +42,10 @@ case $- in
 esac
 if command -v fzf >/dev/null 2>&1; then
   if [ -n "${ZSH_VERSION:-}" ]; then
-    eval "$(fzf --zsh)"
+    case $- in
+      *i*) [ -t 0 ] && eval "$(fzf --zsh)" ;;
+      *) eval "$(fzf --zsh)" ;;
+    esac
   elif [ -n "${BASH_VERSION:-}" ]; then
     eval "$(fzf --bash)"
   fi
