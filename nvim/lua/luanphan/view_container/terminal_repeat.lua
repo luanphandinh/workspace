@@ -23,7 +23,8 @@ local function last_character(text)
   while start > 1 and text:byte(start) >= 0x80 and text:byte(start) < 0xC0 do start = start - 1 end
   local character = text:sub(start)
   -- A mark that joins the character before it (an accent, an emoji selector) is not repeated alone.
-  if character == "" or vim.fn.strdisplaywidth("a" .. character) == 1 then return nil end
+  if character == "" then return nil end
+  if character:byte(1) >= 0x80 and vim.fn.strdisplaywidth("a" .. character) == 1 then return nil end
   return character
 end
 

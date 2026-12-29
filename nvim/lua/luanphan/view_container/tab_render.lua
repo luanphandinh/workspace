@@ -130,9 +130,13 @@ function M.render_windows(bar)
 	local value, colors = table.concat(labels), table.concat(highlights, ",")
 	if vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == value and bar.colors == colors then return end
 	bar.colors = colors
+	local ignored = vim.o.eventignore
+	vim.o.eventignore = ignored == "" and "OptionSet" or ignored .. ",OptionSet"
 	vim.bo[buf].modifiable = true
-	vim.api.nvim_buf_set_lines(buf, 0, 1, false, { value })
+	local ok, err = pcall(vim.api.nvim_buf_set_lines, buf, 0, 1, false, { value })
 	vim.bo[buf].modifiable = false
+	vim.o.eventignore = ignored
+	if not ok then error(err) end
 	vim.api.nvim_buf_clear_namespace(buf, window_tabs, 0, -1)
 	local offset = 0
 	for index, text in ipairs(labels) do

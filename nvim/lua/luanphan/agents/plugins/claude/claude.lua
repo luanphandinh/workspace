@@ -48,7 +48,10 @@ function M.decode_event(bufnr, event, emit)
   local buf = vim.b[bufnr]
   -- Coming to rest after work means the turn finished.
   if status == "idle" and (buf.luanphan_view_status == "working" or buf.luanphan_view_status == "done") then status = "done" end
-  emit({ status = status })
+  if status ~= buf.luanphan_view_status or buf.luanphan_claude_emitted_status ~= status then
+    buf.luanphan_claude_emitted_status = status
+    emit({ status = status })
+  end
   -- The prefix animates every second; only a new name needs the bar redrawn.
   if buf.luanphan_claude_title == name then return end
   buf.luanphan_claude_title = name

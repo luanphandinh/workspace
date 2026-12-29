@@ -26,6 +26,7 @@ end
 local function scratch_buffer(filetype)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].undolevels = -1
   local ignored = vim.o.eventignore
   vim.opt.eventignore:append("FileType")
   vim.bo[buf].filetype = filetype
@@ -428,10 +429,12 @@ function Bar:name_tiles()
   container:name_tiles(names)
 end
 
-function Bar:render_statuses()
+function Bar:render_statuses(tick)
   self.animating = false
   if self.style == "horizontal" then tabs.render_windows(self) else sidebar.statuses(self) end
-  self:render_pages()
+  if not tick or (self.page_row and self.page_row.animating) then
+    self:render_pages()
+  end
 end
 
 -- The timer only runs while a status glyph is animated (the status callback's third value).
@@ -440,7 +443,7 @@ function Bar:animate()
   self.timer = vim.fn.timer_start(130, function()
     if not self:on_screen() then self:stop_timer() return end
     self.frame = self.frame + 1
-    self:render_statuses()
+    self:render_statuses(true)
     if not self.animating then self:stop_timer() end
   end, { ["repeat"] = -1 })
 end

@@ -5,6 +5,7 @@
 local api, uv = vim.api, vim.uv
 local backend_panes = require("luanphan.view_container.backend_panes")
 local drawn_cursor = require("luanphan.view_container.drawn_cursor")
+local terminal_references = require("luanphan.terminal_references")
 local terminal_repeat = require("luanphan.view_container.terminal_repeat")
 
 local M = {}
@@ -460,8 +461,8 @@ function M.create(opts)
   -- a new size, the pane attaches again at that size and gets a whole screen. A new attach also
   -- takes the size back from another client (the herdr app).
   local function window_size(pane)
-    local width, height = backend_panes.terminal_size(pane.bufnr)
-    if width and width >= 2 and height >= 2 then return width, height end
+    local width, height, sole, raw_width, raw_height = backend_panes.terminal_size(pane.bufnr)
+    if width and width >= 2 and height >= 2 then return width, height, sole, raw_width, raw_height end
   end
 
   local connect, refresh, sync_view
@@ -479,9 +480,8 @@ function M.create(opts)
   -- terminal's real one put on it (see drawn_cursor.lua).
   local function show_output(pane, job, chunk)
     chunk = terminal_repeat.expand(chunk)
-    drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
-    require("luanphan.terminal_references").record_links(pane.bufnr, chunk)
-    local alt = drawn_cursor.last_switch(chunk, "\27[?1049")
+    local alt = drawn_cursor.write(pane.drawn, pane.term, chunk, paints_cursor ~= nil and paints_cursor(pane.data.kind))
+    terminal_references.record_links(pane.bufnr, chunk)
     if alt ~= nil then
       -- The attach's first screen is whole; a later return to the main screen after an
       -- attach during a full-screen program shows Neovim's stale copy, so attach again.
@@ -621,7 +621,7 @@ function M.create(opts)
     end
     -- The attach writes the whole screen and the cursor's place again.
     pane.drawn = drawn_cursor.new(pane.drawn)
-    pane.job, pane.width, pane.height = job, width, height
+    pane.job, pane.width, pane.height, pane.checked_win = job, width, height, nil
     return true
   end
 
@@ -700,16 +700,31 @@ function M.create(opts)
   -- is undone at once, and hc never learns of it. A pane whose terminal was at another size than
   -- its attach's is dirty: it attaches again once the layout settles, or when it is next shown.
   -- A pane that only went out of view and came back is untouched, so showing it costs nothing.
-  local function check_size(pane)
-    local width, height = window_size(pane)
-    if not width then return end
+  local function check_size(pane, win)
+    if win and pane.seen and not pane.dirty and not pane.pending_attach and pane.checked_win == win
+      and api.nvim_win_get_width(win) == pane.win_width
+      and api.nvim_win_get_height(win) == pane.win_height
+    then
+      return
+    end
+    local width, height, sole, raw_width, raw_height = window_size(pane)
+    if not width then
+      pane.checked_win = nil
+      return
+    end
     if pane.pending_attach then
+      pane.checked_win = nil
       start_pending(pane, width, height)
       return
     end
     if width ~= pane.width or height ~= pane.height then pane.dirty = true end
     local first = not pane.seen
     pane.seen = true
+    if not pane.dirty and sole then
+      pane.checked_win, pane.win_width, pane.win_height = sole, raw_width, raw_height
+    else
+      pane.checked_win = nil
+    end
     if not (pane.dirty and pane.job) or pane.settle then return end
     -- A pane that attached before its first window has another size: attach at the window's size
     -- once the code that opened the window returns. The new attach holds its screen until whole
@@ -734,9 +749,9 @@ function M.create(opts)
   -- Each redraw too, measured during it: a size can change and change back between autocmds.
   local size_watch = api.nvim_create_namespace(opts.augroup .. "Size")
   api.nvim_set_decoration_provider(size_watch, {
-    on_win = function(_, _, buf)
+    on_win = function(_, win, buf)
       local pane = state.buffers[buf]
-      if pane then check_size(pane) end
+      if pane then check_size(pane, win) end
       return false
     end,
   })
@@ -914,8 +929,12 @@ function M.create(opts)
       item.foreground = data
       tell_command(address)
     end
-    consider(address)
-    follow_program(address)
+    -- Title-only events fire several times a second for animated titles and cannot change
+    -- adoption or program kind.
+    if whole or data.status ~= nil or type(data.labels) == "table" or type(data.argv) == "table" then
+      consider(address)
+      follow_program(address)
+    end
   end
 
   local function terminal_event(line)

@@ -1712,6 +1712,45 @@ assert(vim.wait(8000, function()
 end, 20), "claude title never reported done: " .. table.concat(seen, ","))
 assert(vim.tbl_contains(seen, "working"), "claude title never reported working: " .. table.concat(seen, ","))
 assert(view.tab_label(buf) == "Fix the parser", "claude title kept its status prefix: " .. view.tab_label(buf))
+
+-- Animated working titles (e.g. rotating spinner or dots) must not emit unchanged statuses repeatedly.
+local cursor = require("luanphan.agents.plugins.cursor.cursor")
+local claude = require("luanphan.agents.plugins.claude.claude")
+for _, case in ipairs({
+  {
+    provider = cursor,
+    working = { "Task - ⏳ Working .··", "Task - ⏳ Working ..·", "Task - ⏳ Working ..." },
+    done = "Task - ✅ Ready",
+  },
+  {
+    provider = claude,
+    working = { "◐ Task", "◑ Task", "◐ Task" },
+    done = "✳ Task",
+  },
+}) do
+  local b = vim.api.nvim_create_buf(false, true)
+  local emitted = {}
+  local function emit(ev)
+    if ev.status then
+      emitted[#emitted + 1] = ev.status
+      vim.b[b].luanphan_view_status = ev.status
+    end
+  end
+  for _, title in ipairs(case.working) do
+    case.provider.decode_event(b, { sequence = "", title = title }, emit)
+  end
+  assert(#emitted == 1 and emitted[1] == "working", "animated working titles emitted " .. #emitted .. " times")
+  -- A same-tick done -> working transition (before vim.b updates) must still emit working.
+  local deferred = {}
+  case.provider.decode_event(b, { sequence = "", title = case.done }, function(ev)
+    if ev.status then deferred[#deferred + 1] = ev.status end
+  end)
+  case.provider.decode_event(b, { sequence = "", title = case.working[1] }, function(ev)
+    if ev.status then deferred[#deferred + 1] = ev.status end
+  end)
+  assert(table.concat(deferred, ",") == "done,working", "same-tick transition lost status: " .. table.concat(deferred, ","))
+  vim.api.nvim_buf_delete(b, { force = true })
+end
 ]=], "\n", { plain = true })))
   local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
   vim.system({ "tmux", "-S", agent_socket(script), "kill-server" }):wait()

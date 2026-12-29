@@ -238,7 +238,9 @@ function M.create(owner, opts)
     local changed_model = event.model ~= nil and vim.b[bufnr].luanphan_view_model ~= event.model
     if changed_model then vim.b[bufnr].luanphan_view_model = event.model end
     local changed_id = sessions.update(bufnr, event)
-    panel.remember(bufnr)
+    if status_changed or changed_model or changed_id or event.save_title or event.refresh_title then
+      panel.remember(bufnr)
+    end
     local bar = container.opts.bar()
     if raise then
       bar:raise(bufnr)

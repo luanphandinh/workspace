@@ -3,13 +3,15 @@ local M = {}
 
 -- Neovim sizes a terminal to the smallest window showing it; nil when no window does.
 function M.terminal_size(buf)
-  local width, height
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+  local width, height, sole, raw_width, raw_height
+  local wins = vim.fn.win_findbuf(buf)
+  for _, win in ipairs(wins) do
     local info = vim.fn.getwininfo(win)[1]
     width = math.min(width or math.huge, info.width - info.textoff)
     height = math.min(height or math.huge, info.height)
+    if #wins == 1 then sole, raw_width, raw_height = win, info.width, info.height end
   end
-  return width, height
+  return width, height, sole, raw_width, raw_height
 end
 
 -- An id for a new tab, in the form the herdr app gives its own. Later ids sort after earlier ones.

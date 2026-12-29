@@ -173,6 +173,7 @@ function M.write(self, term, chunk, enabled)
   pcall(api.nvim_chan_send, term, restore .. chunk)
   self.writing = false
   if self.cell then place(self) end
+  return alternate
 end
 
 -- Takes the terminal's answers to the position requests out of what it sends to the program,

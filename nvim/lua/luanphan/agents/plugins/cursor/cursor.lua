@@ -129,7 +129,12 @@ function M.decode_event(bufnr, event, emit)
     if status == "idle" and (previous == "working" or previous == "blocked" or previous == "done") then
       status = "done"
     end
-    emit({ status = status == "loading" and "idle" or status })
+    local next_status = status == "loading" and "idle" or status
+    -- The title animates several times a second while working; only emit when the status changes.
+    if next_status and (next_status ~= previous or buf.luanphan_cursor_emitted_status ~= next_status) then
+      buf.luanphan_cursor_emitted_status = next_status
+      emit({ status = next_status })
+    end
     if buf.luanphan_cursor_title == name then return end
     buf.luanphan_cursor_title = name
     vim.schedule(function() emit({ refresh_title = true, save_title = true }) end)
