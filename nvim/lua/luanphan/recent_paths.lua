@@ -1,4 +1,5 @@
 local M = {}
+local uv = vim.uv or vim.loop
 
 local function state_path()
   local path = vim.g.luanphan_recent_paths_file or vim.env.NVIM_RECENT_PATHS_FILE
@@ -45,15 +46,20 @@ end
 
 local function write_entries(entries)
   local path = state_path()
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  local dir = vim.fn.fnamemodify(path, ":h")
+  if not uv.fs_stat(dir) then vim.fn.mkdir(dir, "p") end
   local tmp = path .. "." .. vim.fn.getpid()
-  if vim.fn.writefile({ vim.json.encode(entries) }, tmp) ~= 0 then
+  -- libuv write + atomic rename avoids vim.fn.writefile's macOS F_FULLFSYNC stall on every switch.
+  local fd = uv.fs_open(tmp, "w", 420)
+  if not fd then return false end
+  local ok = uv.fs_write(fd, vim.json.encode(entries) .. "\n", -1) ~= nil
+  uv.fs_close(fd)
+  if not ok then
+    uv.fs_unlink(tmp)
     return false
   end
-
-  local ok = (vim.uv or vim.loop).fs_rename(tmp, path)
-  if not ok then
-    pcall(vim.fn.delete, tmp)
+  if not uv.fs_rename(tmp, path) then
+    uv.fs_unlink(tmp)
     return false
   end
   return true

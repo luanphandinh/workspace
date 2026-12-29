@@ -99,8 +99,11 @@ function M.create(owner, opts)
     if not choosable(kind) then return false end
     local path = opts.default_kind_file()
     local ok = pcall(vim.fn.mkdir, vim.fn.fnamemodify(path, ":h"), "p")
-    local wrote, result = pcall(vim.fn.writefile, { kind }, path)
-    if not ok or not wrote or result ~= 0 then
+    local uv = vim.uv
+    local fd = ok and uv.fs_open(path, "w", 420)
+    local wrote = fd and uv.fs_write(fd, kind .. "\n", -1) ~= nil
+    if fd then uv.fs_close(fd) end
+    if not wrote then
       vim.notify("Could not save the default " .. opts.noun, vim.log.levels.ERROR)
       return false
     end

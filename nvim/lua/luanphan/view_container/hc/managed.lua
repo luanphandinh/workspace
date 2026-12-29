@@ -64,7 +64,8 @@ function M.create(opts)
   end
 
   local function decode(text)
-    local ok, value = pcall(vim.json.decode, text or "")
+    if type(text) ~= "string" or text == "" then return nil end
+    local ok, value = pcall(vim.json.decode, text)
     return ok and type(value) == "table" and value or nil
   end
 
@@ -367,14 +368,25 @@ function M.create(opts)
 
   -- The window order is this Neovim's layout, so it stays in a local file.
   function backend.load_window_order()
+    if not uv.fs_stat(store_path) then return end
     local ok, lines = pcall(vim.fn.readfile, store_path)
     local data = ok and decode(table.concat(lines, "\n"))
     if data and vim.islist(data.window_order) then return data.window_order end
   end
 
   function backend.save_window_order(order)
-    vim.fn.mkdir(vim.fs.dirname(store_path), "p")
-    return vim.fn.writefile({ vim.json.encode({ window_order = order }), }, store_path) == 0
+    local dir = vim.fs.dirname(store_path)
+    if not uv.fs_stat(dir) then vim.fn.mkdir(dir, "p") end
+    local tmp = store_path .. "." .. vim.fn.getpid() .. ".tmp"
+    local fd = uv.fs_open(tmp, "w", 420)
+    if not fd then return false end
+    local ok = uv.fs_write(fd, vim.json.encode({ window_order = order }) .. "\n", -1) ~= nil
+    uv.fs_close(fd)
+    if not ok or not uv.fs_rename(tmp, store_path) then
+      uv.fs_unlink(tmp)
+      return false
+    end
+    return true
   end
 
   -- Writes changed metadata once, after a burst of updates.
@@ -424,7 +436,14 @@ function M.create(opts)
     end
     lines[#lines + 1] = "set -- " .. table.concat(vim.tbl_map(vim.fn.shellescape, command), " ")
     local temp = path .. ".part"
-    if vim.fn.writefile(lines, temp) ~= 0 then return false end
+    local fd = uv.fs_open(temp, "w", 384)
+    if not fd then return false end
+    local ok = uv.fs_write(fd, table.concat(lines, "\n") .. "\n", -1) ~= nil
+    uv.fs_close(fd)
+    if not ok then
+      uv.fs_unlink(temp)
+      return false
+    end
     return uv.fs_rename(temp, path) ~= nil
   end
 
@@ -592,7 +611,7 @@ function M.create(opts)
             end
           end
           local since = held.screen_since or held.burst_since
-          local cap = held.screen_since and 250 or 50
+          local cap = held.screen_since and 60 or 50
           local quiet = held.screen_since and 25 or 5
           held.seq = held.seq + 1
           if now - since >= cap then return flush() end
@@ -1131,8 +1150,13 @@ function M.create(opts)
   end
 
   function backend.launch(buf, command, data, width, height, position)
-    vim.fn.mkdir(vim.fs.dirname(script), "p")
-    vim.fn.writefile(vim.split(launcher, "\n"), script)
+    local dir = vim.fs.dirname(script)
+    if not uv.fs_stat(dir) then vim.fn.mkdir(dir, "p") end
+    local fd = uv.fs_open(script, "w", 420)
+    if fd then
+      uv.fs_write(fd, launcher, -1)
+      uv.fs_close(fd)
+    end
     data.pane_order = position
     local path = vim.fn.tempname() .. "-hc-launch"
     local info, err = run({
