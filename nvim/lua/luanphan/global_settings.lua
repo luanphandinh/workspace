@@ -7,6 +7,7 @@ end
 local function percent(value) return value >= 1 and value <= 100 end
 local function more_than_half(value) return value > 50 and value < 100 end
 local function count(value) return value >= 1 and value % 1 == 0 end
+local function scrollback_count(value) return value >= 1 and value <= 100000 and value % 1 == 0 end
 local function positive(value) return value > 0 end
 local function non_negative(value) return value >= 0 end
 local function non_negative_int(value) return value >= 0 and value % 1 == 0 end
@@ -54,6 +55,8 @@ local SECTIONS = {
     { "backend", "herdr", one_of("herdr", "tmux"),
       comment = '# Agent terminals: "herdr" (herdr-core) or "tmux". Applies after a restart.' },
     { "prioritize_tasks", true, comment = PRIORITIZE_COMMENT },
+    { "scrollback", 3000, scrollback_count,
+      comment = "# Scrollback lines kept per terminal pane (1..100000; lower uses less RAM and attaches faster)." },
   },
   {
     name = "agents.layout",

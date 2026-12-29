@@ -92,6 +92,7 @@ function M.input(pane, data)
 end
 
 function M.open(pane)
+  vim.bo[pane.bufnr].scrollback = require("luanphan.global_settings").current().agents.scrollback
   pane.term = api.nvim_open_term(pane.bufnr, {
     force_crlf = false,
     on_input = function(_, _, _, data)

@@ -52,7 +52,9 @@ function M.create(opts)
   local backend = { state = state }
   local binary = opts.binary or "herdr-core"
   local panel_label = "luanphan-panel=" .. opts.panel
-  local history = 10000
+  local function scrollback_limit()
+    return opts.scrollback or require("luanphan.global_settings").current().agents.scrollback
+  end
   local idle_detach_ms = opts.idle_detach_ms ~= nil and opts.idle_detach_ms or (5 * 60 * 1000)
   local script = vim.fn.stdpath("state") .. "/hc-launch.sh"
   local store_path = vim.fn.stdpath("state") .. "/hc-" .. opts.panel .. ".json"
@@ -720,7 +722,9 @@ function M.create(opts)
     pane.pending_attach = nil
     pane.dirty = nil
     pane.seen = true
-    if not connect(pane, width, height, history) then
+    local limit = scrollback_limit()
+    if api.nvim_buf_is_valid(pane.bufnr) then vim.bo[pane.bufnr].scrollback = limit end
+    if not connect(pane, width, height, limit) then
       attach_ended(pane, nil)
       return false
     end
@@ -1120,6 +1124,8 @@ function M.create(opts)
     local vars = vim.b[buf]
     vars.luanphan_persist_term = true
     vars.luanphan_hc_terminal, vars.luanphan_view_kind, vars.luanphan_view_cwd = record.address, record.data.kind, record.data.cwd
+    local limit = scrollback_limit()
+    vim.bo[buf].scrollback = limit
     record.term = api.nvim_open_term(buf, {
       force_crlf = false,
       on_input = function(_, _, _, data)
@@ -1155,7 +1161,7 @@ function M.create(opts)
       return true
     end
     if not width then width, height = record.width or 80, record.height or 24 end
-    if not connect(record, width, height, history) then
+    if not connect(record, width, height, limit) then
       state.buffers[buf] = nil
       return false
     end
