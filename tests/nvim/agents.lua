@@ -2376,6 +2376,21 @@ local function check_tile_appearance(win)
   assert(appearance.winbar == '' and title and title[#title][1] == '[' .. name .. ']',
     'the border does not name the editor tile: ' .. vim.inspect(title))
 end
+local function feed(lhs)
+  api.nvim_feedkeys(vim.keycode((lhs:gsub('<leader>', vim.g.mapleader))), 'xt', false)
+end
+-- <leader>np from a code buffer opens the agents panel with a fresh terminal pane (and no extra agent).
+feed('<leader>np')
+assert(vim.wait(3000, function() return vim.b[api.nvim_get_current_buf()].luanphan_view_kind == 'terminal' end),
+  'leader-np from a code buffer did not open a terminal pane in the agents panel')
+local cold_shell = api.nvim_get_current_buf()
+assert(#agents.instances(false) == 1, 'leader-np from a code buffer opened more than one pane: ' .. #agents.instances(false))
+vim.cmd.stopinsert()
+feed('<leader>a')
+assert(api.nvim_get_current_win() == main_win and vim.fn.bufwinid(cold_shell) == -1,
+  'leader-a did not hide the agents panel opened by leader-np and return to the code buffer')
+terminal.stop(cold_shell)
+assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(cold_shell) end), 'cold shell did not close')
 local agent = assert(agents.new('codex', { thread_id = agent_id, view_mode = true }))
 assert(vim.wait(3000, function()
   return vim.tbl_contains(vim.api.nvim_buf_get_lines(agent, 0, -1, false),
@@ -2512,7 +2527,8 @@ local tile_shell = api.nvim_get_current_buf()
 assert(tile_shell ~= agent and vim.bo[tile_shell].buftype == 'terminal' and current_editor_tile() == reopened,
   'leader-np on the editor tile did not open a terminal tile beside it')
 for _, key in ipairs({ '<leader>np', '<leader>ntp', '<leader>nta', '<leader>ntA', '<leader>na', '<leader>nA', '<leader>nr' }) do
-  assert(vim.tbl_isempty(api.nvim_buf_call(main_buf, function() return vim.fn.maparg(key, 'n', false, true) end)),
+  local mapped = api.nvim_buf_call(main_buf, function() return vim.fn.maparg(key, 'n', false, true) end)
+  assert((key == '<leader>np' and mapped.buffer ~= 1) or vim.tbl_isempty(mapped),
     'the file kept the panel key ' .. key .. ' off the editor tile')
 end
 terminal.stop(tile_shell)
@@ -2523,6 +2539,21 @@ vim.wait(30, function() return false end)
 assert(not current_editor_tile(), 'closing the editor tile immediately recreated it')
 assert(not editor_sidebar_row(), 'closing the editor tile left its sidebar entry behind')
 agents.toggle()
+assert(api.nvim_get_current_win() == main_win and vim.fn.bufwinid(agent) == -1, 'hiding agents did not return to the editor')
+-- <leader>np from a code buffer while an agent is already running toggles agents up and tiles a terminal beside it.
+feed('<leader>np')
+assert(vim.wait(3000, function() return vim.b[api.nvim_get_current_buf()].luanphan_view_kind == 'terminal' end),
+  'leader-np from a code buffer did not launch a terminal pane beside the running agent')
+local from_code = api.nvim_get_current_buf()
+assert(from_code ~= agent and vim.fn.bufwinid(agent) ~= -1
+  and vim.b[from_code].luanphan_view_page == vim.b[agent].luanphan_view_page,
+  'leader-np from a code buffer did not toggle agents up and tile a terminal on the agent tab')
+vim.cmd.stopinsert()
+feed('<leader>a')
+assert(api.nvim_get_current_win() == main_win and vim.fn.bufwinid(from_code) == -1,
+  'leader-a did not return to the code buffer after leader-np')
+terminal.stop(from_code)
+assert(vim.wait(3000, function() return not api.nvim_buf_is_valid(from_code) end), 'terminal opened from code buffer did not close')
 local unnamed = api.nvim_create_buf(true, false)
 api.nvim_set_current_buf(unnamed)
 agents.toggle()

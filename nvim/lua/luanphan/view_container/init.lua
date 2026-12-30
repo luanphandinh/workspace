@@ -66,9 +66,24 @@ function M.panel_painted(panel)
 	if previous then previous.hide() end
 end
 
-function M.toggle_overlay(name)
+function M.show_overlay(name, show)
 	local front = front_overlay()
-	if front == name then
+	if front ~= name then
+		if not front then
+			covered = {}
+		else
+			-- A floating view hides the floating view it replaces itself, once it has painted.
+			if overlays[front].hide and not overlays[name].hide then overlays[front].hide() end
+			uncover(front)
+			covered[#covered + 1] = front
+		end
+		uncover(name)
+	end
+	return (show or overlays[name].show)()
+end
+
+function M.toggle_overlay(name)
+	if front_overlay() == name then
 		overlays[name].close()
 		uncover(name)
 		while #covered > 0 do
@@ -77,16 +92,7 @@ function M.toggle_overlay(name)
 		end
 		return
 	end
-	if not front then
-		covered = {}
-	else
-		-- A floating view hides the floating view it replaces itself, once it has painted.
-		if overlays[front].hide and not overlays[name].hide then overlays[front].hide() end
-		uncover(front)
-		covered[#covered + 1] = front
-	end
-	uncover(name)
-	return overlays[name].show()
+	return M.show_overlay(name)
 end
 
 -- The floating view last left for the editor: M.back_from_editor goes back to it.

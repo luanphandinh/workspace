@@ -33,9 +33,26 @@ function P.create(opts)
     return providers[name] ~= nil and not providers[name].shell
   end
 
+  local shell_kind = vim.iter(agent_order):find(function(name) return providers[name].shell end)
+
   function M.toggle()
     require("luanphan.recent_paths").touch(vim.fn.getcwd())
     return view_container.toggle_overlay(opts.name)
+  end
+
+  function M.open_terminal()
+    if not shell_kind then return false end
+    require("luanphan.recent_paths").touch(vim.fn.getcwd())
+    return view_container.show_overlay(opts.name, function()
+      M.restore_running()
+      local cwd = M.container:context()
+      local options
+      if not M.container:recent_pane(cwd) then
+        local saved = M.sessions.latest(cwd)
+        if saved and saved.page and saved.page ~= "" then options = { page = saved.page } end
+      end
+      return M.new(shell_kind, options)
+    end)
   end
 
   M.panel = require("luanphan.view_container.managed_panel").create(M, {
@@ -168,6 +185,9 @@ function P.create(opts)
     { agent_key, M.toggle, mode = "n", desc = "Toggle " .. opts.label .. "s" },
     { agent_key, function() M.send_selection() end, mode = { "x", "s" }, desc = "Send to active " .. opts.label },
   }
+  if shell_kind then
+    keys[#keys + 1] = { "<leader>np", M.open_terminal, mode = "n", desc = "New terminal pane" }
+  end
   for _, extra in ipairs(opts.extra_keys and opts.extra_keys(M) or {}) do keys[#keys + 1] = extra end
   M.spec = M.panel.plugin_specs(keys)
 

@@ -24,6 +24,8 @@ function M.create(profile)
   local function resume_terminal_view(win, buf, opts)
     profile.mark_used(buf)
     pcall(show, buf, win)
+    local shown = vim.fn.bufwinid(buf)
+    if shown ~= -1 then win = shown end
     terminal_pane.focus_input(win, buf, opts and opts.view_mode)
   end
 
