@@ -812,6 +812,17 @@ function Bar:close()
   end
 end
 
+local function same_frame(win, frame)
+  local now = api.nvim_win_get_config(win)
+  return now.relative == frame.relative
+    and now.row == frame.row
+    and now.col == frame.col
+    and now.width == frame.width
+    and now.height == frame.height
+    and now.zindex == frame.zindex
+    and (frame.title == nil or vim.deep_equal(now.title, frame.title == "" and nil or frame.title))
+end
+
 -- Opens a row of the panel, or puts it at its place: the row of tabs, or the sidebar's header. Only
 -- the mouse and the panel's keys use it: it never takes the focus.
 function Bar:layout_row(name, anchor, frame, filetype)
@@ -822,7 +833,10 @@ function Bar:layout_row(name, anchor, frame, filetype)
     return
   end
   frame = vim.tbl_extend("force", frame, { focusable = false, mouse = true })
-  if valid(win) then return api.nvim_win_set_config(win, frame) end
+  if valid(win) then
+    if not same_frame(win, frame) then api.nvim_win_set_config(win, frame) end
+    return
+  end
   local buf = scratch_buffer(filetype)
   win = require("luanphan.view_container.terminal").new_window(buf, false,
     vim.tbl_extend("force", frame, { style = "minimal" }))
@@ -868,8 +882,12 @@ end
 
 function Bar:layout_header(anchor, frame)
   local before = self.header_win
+  local old_width = valid(before) and api.nvim_win_get_width(before) or nil
   self:layout_row("header_win", anchor, frame, "window-bar-header")
-  self:render_header(self.header_win ~= before)
+  local appeared = self.header_win ~= before
+  if valid(self.header_win) and (appeared or api.nvim_win_get_width(self.header_win) ~= old_width) then
+    self:render_header(appeared)
+  end
 end
 
 function Bar:layout_pages(anchor, frame)
@@ -907,7 +925,7 @@ function Bar:layout(anchor, layout)
       { title = title and not layout.header and { { "─" .. title, sidebar.border } } or "" })
   end
   if valid(self.win) and self.anchor == anchor and self.style == style then
-    api.nvim_win_set_config(self.win, frame)
+    if not same_frame(self.win, frame) then api.nvim_win_set_config(self.win, frame) end
     self:layout_header(anchor, layout.header)
     return self:layout_pages(anchor, layout.tabs)
   end

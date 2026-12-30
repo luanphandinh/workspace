@@ -956,6 +956,11 @@ local function close_diffview_context()
   close_current_diffview()
 end
 
+local function checkout_root(path)
+  if type(path) ~= "string" or path == "" then return nil end
+  return vim.fs.root(vim.uv.fs_realpath(path) or path, ".git")
+end
+
 local function with_diff_repository(action, has_diff)
   return function()
     local cwd = vim.fn.getcwd()
@@ -966,7 +971,7 @@ local function with_diff_repository(action, has_diff)
       return
     end
 
-    local root = git.root(cwd)
+    local root = checkout_root(cwd)
     if root then
       action(root)
       count_changes(cwd, { { path = root } }, has_diff)
@@ -984,7 +989,7 @@ local function current_line_commit()
   end
 
   local dir = vim.fn.fnamemodify(file, ":h")
-  local root = git.root(dir)
+  local root = checkout_root(dir)
   if not root then
     vim.notify("Not inside a git repository", vim.log.levels.WARN)
     return nil
@@ -1026,7 +1031,9 @@ local function open_current_line_commit()
 end
 
 local function open_branch_diff(repo)
-  open_diffview(repo, base_branch(git.lines(repo, base_branch_refs)) .. "...HEAD")
+  git.start(repo, base_branch_refs, function(refs)
+    open_diffview(repo, base_branch(refs.lines) .. "...HEAD")
+  end)
 end
 
 local function with_diffview(fn)

@@ -329,6 +329,7 @@ function M.create(opts)
   -- The first panes are laid out by tab, so they wait for the layout, once.
   local function read_layout_first()
     if layout_read or not opts.app_layout then return end
+    layout_read = true
     local command, options = rpc_command("doc.get", { name = opts.app_layout })
     local ok, job = pcall(vim.system, command, options)
     local reply = ok and rpc_reply(job:wait(5000)) or {}
@@ -1064,9 +1065,11 @@ function M.create(opts)
     end
   end
 
+  local last_ls_check = 0
   local function watch_status(delay)
     if state.status_job or state.leaving then return end
     state.known_all = nil
+    last_ls_check = 0
     local partial, heard = "", false
     local ok, job = pcall(vim.fn.jobstart, { binary, "events", "--json" }, {
       clear_env = true, env = environment(),
@@ -1242,18 +1245,32 @@ function M.create(opts)
 
   -- Adopts this panel's live terminals that no buffer shows yet, including ones another Neovim
   -- started or one whose attach was detached.
-  -- Runs on every panel toggle. Only the first listing blocks; later ones run in the background
-  -- and, when they find a terminal this Neovim does not show, make the next call block again.
+  -- Runs on every panel toggle. Only the first listing blocks; later reconciliation runs at most
+  -- every 15s while `hc events` is live so toggles and pane switches never call `uv_spawn` (which
+  -- blocks the main thread under Endpoint Security) on hot paths.
   local listed, unknown_seen, checking
+  local LS_CHECK_INTERVAL_MS = 15000
+
+  local function adopt_async(address, callback)
+    pcall(vim.system, { binary, "get", address, "--json" },
+      { text = true, clear_env = true, env = environment(), timeout = 5000 }, function(result)
+      local info = decode(result.stdout)
+      vim.schedule(function()
+        if state.leaving or not info or info.state ~= "live" or pane_at(address) then return end
+        local record = record_of(info)
+        if record then callback(settle_page(record)) end
+      end)
+    end)
+  end
+
   function backend.restore(callback)
     read_layout_first()
     -- What the event stream already told needs no listing: asking hc takes a noticeable moment.
-    -- A listing is still made when the background check below finds a terminal the stream never
-    -- mentioned.
-    if not state.status_job and not listed and not unknown_seen then
+    -- A listing is still made periodically (or when the stream is down) to catch anything missed.
+    if not listed and not unknown_seen and not state.known_all then
       -- The stream's first message tells every terminal in one answer; a listing would then ask
       -- about each terminal in turn.
-      watch_status()
+      if not state.status_job then watch_status() end
       vim.wait(3000, function() return state.known_all or not state.status_job end, 10)
     end
     if state.known_all and state.status_job and not unknown_seen then
@@ -1271,20 +1288,26 @@ function M.create(opts)
     end
     unknown_seen = nil
     if listed then
-      -- One check at a time: showing a panel asks several times in a row.
+      -- One check at a time, and throttled while `hc events` is already live: even an async
+      -- `vim.system` calls `posix_spawn` on the main thread.
       if checking then return end
+      local now = uv.now()
+      if state.status_job and state.known_all and last_ls_check > 0 and (now - last_ls_check) < LS_CHECK_INTERVAL_MS then
+        return
+      end
+      last_ls_check = now
       checking = pcall(vim.system, { binary, "ls", "--json", "--label", panel_label },
         { text = true, clear_env = true, env = environment(), timeout = 5000 }, function(result)
         local list = decode(result.stdout)
         vim.schedule(function()
           checking = false
-          if not listed then return end
+          if state.leaving or not listed then return end
           local shown = {}
           for _, pane in pairs(state.buffers) do shown[pane.address] = true end
           for _, item in ipairs(list and list.terminals or {}) do
             if item.state == "live" and not shown[item.address] and not elsewhere(item.address)
               and not (known[item.address] and state.known_all) then
-              listed, unknown_seen = nil, true
+              adopt_async(item.address, callback)
             end
           end
         end)
@@ -1294,6 +1317,7 @@ function M.create(opts)
     local list = run({ "ls", "--json", "--label", panel_label })
     if not list then return end
     listed = true
+    last_ls_check = uv.now()
     local shown = {}
     for _, pane in pairs(state.buffers) do shown[pane.address] = true end
     for _, item in ipairs(list.terminals or {}) do
@@ -1354,7 +1378,14 @@ function M.create(opts)
   -- Not WinNew: a window being opened lists the current buffer for a moment, at the new window's
   -- size. Only a larger one resizes the terminal; the panel's own windows avoid that
   -- (terminal.new_window), and the line watch in `attach` notices any other.
-  api.nvim_create_autocmd({ "WinResized", "WinClosed", "VimResized", "BufWinEnter" }, { group = events, callback = check_sizes })
+  api.nvim_create_autocmd({ "WinResized", "WinClosed", "VimResized" }, { group = events, callback = check_sizes })
+  api.nvim_create_autocmd("BufWinEnter", {
+    group = events,
+    callback = function(args)
+      local pane = state.buffers[args.buf]
+      if pane then check_size(pane) end
+    end,
+  })
   local idle_timer, idle_interval = nil, nil
   local function stop_idle_timer()
     if idle_timer then
