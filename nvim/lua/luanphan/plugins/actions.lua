@@ -4,7 +4,7 @@ return {
     virtual = true,
     keys = {
       {
-        "<leader>-g",
+        "-g",
         function()
           require("luanphan.actions").toggle_gitignore()
         end,

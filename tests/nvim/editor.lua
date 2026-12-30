@@ -664,7 +664,7 @@ local function test_go_test_runs_from_nested_module()
     "assert_true(commands[1]:find('test -timeout 30s example.com/example-module -count=1 -v', 1, true), 'Go file test command is wrong')",
     "assert_true(commands[2]:find('test -timeout 60s example.com/example-module/... -count=1 -v', 1, true), 'Go package test command is wrong')",
     "assert_true(commands[3]:find(\"test -timeout 30s -run '^TestNestedModule$' example.com/example-module -count=1 -v\", 1, true), 'Go cursor test command is wrong: ' .. tostring(commands[3]))",
-    "vim.fn.maparg('<leader>-t', 'n', false, true).callback()",
+    "vim.fn.maparg('-t', 'n', false, true).callback()",
     "local shell_buf = vim.api.nvim_get_current_buf()",
     "vim.api.nvim_set_current_win(vim.fn.bufwinid(editor_buf))",
     "go.run_go_test_at_cursor()",
@@ -683,9 +683,9 @@ local function test_go_test_runs_from_nested_module()
     "vim.fn.maparg('<Tab>', 'n', false, true).callback()",
     "assert_true(vim.api.nvim_get_current_buf() == test_buf, 'completed Go test tab is inaccessible')",
     "vim.api.nvim_set_current_win(vim.fn.bufwinid(editor_buf))",
-    "vim.keymap.set('n', '<leader>-t', function() error('stale terminal mapping') end)",
+    "vim.keymap.set('n', '-t', function() error('stale terminal mapping') end)",
     "vim.fn.maparg('<leader>src', 'n', false, true).callback()",
-    "local toggle = vim.fn.maparg('<leader>-t', 'n', false, true).callback",
+    "local toggle = vim.fn.maparg('-t', 'n', false, true).callback",
     "go.run_go_test_at_cursor()",
     "local second_test = vim.api.nvim_get_current_buf()",
     "assert_true(second_test ~= test_buf and vim.b[second_test].luanphan_toggleterm, 'second Go test did not open its own tab')",
@@ -876,20 +876,20 @@ local function test_word_wrap_keymaps_respect_window_scope()
     vim.cmd("vsplit")
 
     set_all_windows_wrap(false)
-    invoke_map("<leader>-W")
+    invoke_map("-W")
     assert_all_windows_wrap(true)
 
     vim.cmd("split")
     assert_true(vim.wo.wrap == true, "new split should inherit enabled wrap")
 
-    invoke_map("<leader>-W")
+    invoke_map("-W")
     assert_all_windows_wrap(false)
 
     reset_window_layout()
     vim.cmd("edit " .. vim.fn.fnameescape(temp_root .. "/example-repo/main.go"))
     require("lazy").load({ plugins = { "gitsigns.nvim" } })
     wait_until("Gitsigns word diff mapping", function()
-      local map = vim.fn.maparg("<leader>-D", "n", false, true)
+      local map = vim.fn.maparg("-D", "n", false, true)
       return type(map) == "table" and type(map.callback) == "function"
     end, 3000)
 
@@ -899,11 +899,11 @@ local function test_word_wrap_keymaps_respect_window_scope()
     vim.wo[sibling].wrap = false
     vim.wo[focused].wrap = false
 
-    invoke_map("<leader>-w")
+    invoke_map("-w")
     assert_true(vim.wo[focused].wrap, "focused window wrap should be enabled")
     assert_true(not vim.wo[sibling].wrap, "sibling window wrap should remain disabled")
 
-    invoke_map("<leader>-w")
+    invoke_map("-w")
     assert_true(not vim.wo[focused].wrap, "focused window wrap should be disabled")
     assert_true(not vim.wo[sibling].wrap, "sibling window wrap should remain disabled")
   end, debug.traceback)
@@ -1493,7 +1493,7 @@ local function test_gitignore_toggle_updates_telescope()
     "    reload = function() tree_reloads = tree_reloads + 1 end,",
     "  },",
     "}",
-    "local map = vim.fn.maparg('<leader>-g', 'n', false, true)",
+    "local map = vim.fn.maparg('-g', 'n', false, true)",
     "assert_true(type(map) == 'table' and type(map.callback) == 'function', 'gitignore toggle mapping is missing')",
     "local config = require('telescope.config')",
     "local pick_window = config.pickers.find_files.get_selection_window",
@@ -1550,7 +1550,7 @@ local function test_nvim_tree_keeps_width_with_terminal(repo)
     vim.wo.winfixwidth = true
     vim.wo.winfixheight = true
 
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     wait_until("tree width beside narrow terminal", function()
       return visible_toggleterm_window_count() == 1
         and vim.api.nvim_win_is_valid(tree_win)

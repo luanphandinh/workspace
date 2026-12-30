@@ -14,7 +14,7 @@ vim.o.cursorline = true
 vim.o.scrolloff = 8
 vim.o.signcolumn = "yes" -- always show the signcolumn on the left side
 vim.o.synmaxcol = 300    -- avoid regex syntax stalls on long or minified lines
-vim.o.wrap = false       -- no soft-wrap by default; toggle with <leader>-w or <leader>-W
+vim.o.wrap = false       -- no soft-wrap by default; toggle with -w or -W
 vim.o.linebreak = true   -- when wrap is on, break at word boundaries, not mid-word
 require("luanphan.editor_window").remember_defaults()
 require("luanphan.editor_window").guard()
@@ -109,7 +109,7 @@ vim.keymap.set("v", "<leader>d", "\"_d")
 vim.keymap.set("x", "<leader>p", "\"_dP")
 
 -- Window / terminal navigation
-vim.keymap.set("n", "<leader>-t", function() require("luanphan.terminal").toggle() end, { desc = "Terminal" })
+vim.keymap.set("n", "-t", function() require("luanphan.terminal").toggle() end, { desc = "Terminal" })
 -- On a file tile of a panel: the file moves to the editor. Anywhere else on a panel: the editor.
 -- In the editor: back to the panel, with the file in its editor tile.
 vim.keymap.set("n", "<leader>o", function()
@@ -189,10 +189,10 @@ vim.keymap.set("t", "<C-]>", function()
 end, { desc = "Send Esc to terminal process" })
 
 -- Search
-vim.keymap.set("n", "<leader>-1", function()
+vim.keymap.set("n", "-1", function()
   require("luanphan.telescope_grep_opts").toggle_case_sensitive()
 end, { desc = "Live grep case sensitivity" })
-vim.keymap.set("n", "<leader>-2", function()
+vim.keymap.set("n", "-2", function()
   require("luanphan.telescope_grep_opts").toggle_regex()
 end, { desc = "Live grep regex" })
 vim.keymap.set("n", "<leader>sl", function()
@@ -293,7 +293,7 @@ local function toggle_file_diff()
   vim.cmd("windo diffthis")
 end
 
-vim.keymap.set("n", "<leader>-d", toggle_file_diff, { desc = "File diff" })
+vim.keymap.set("n", "-d", toggle_file_diff, { desc = "File diff" })
 
 local function open_csvlens_preview(file)
   if vim.fn.executable("csvlens") ~= 1 then
@@ -437,13 +437,13 @@ vim.keymap.set("n", "<leader>fS", "<cmd>wa<cr>", { desc = "Save all files" })
 vim.keymap.set("n", "<leader>fL", "<cmd>edit!<cr>", { desc = "Reload from disk" })
 
 -- UI
-vim.keymap.set("n", "<leader>-w", function()
+vim.keymap.set("n", "-w", function()
   local enabled = not vim.wo.wrap
   vim.wo.wrap = enabled
   vim.notify("wrap: " .. (enabled and "on" or "off") .. " (current window)", vim.log.levels.INFO)
 end, { desc = "Word wrap (current window)" })
 
-vim.keymap.set("n", "<leader>-W", function()
+vim.keymap.set("n", "-W", function()
   local enabled = not vim.wo.wrap
   vim.o.wrap = enabled
   require("luanphan.editor_window").set_default("wrap", enabled)

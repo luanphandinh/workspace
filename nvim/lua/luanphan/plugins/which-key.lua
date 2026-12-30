@@ -30,20 +30,20 @@ return {
         { "<leader>sa", group = "Agent" },
         { "<leader>sr", group = "Restart", icon = { icon = " ", color = "cyan" } },
         { "<leader>v", group = "Review notes" },
-        { "<leader>-", group = "Toggle" },
+        { "-", group = "Toggle" },
         { "<leader>w", group = "Workspace", icon = { icon = "󰍹 ", color = "cyan" } },
-        { "<leader>-1", desc = "Live grep case sensitivity", icon = toggle_icons.live_grep_case_sensitive },
-        { "<leader>-2", desc = "Live grep regex", icon = toggle_icons.live_grep_regex },
-        { "<leader>-b", desc = "Line blame", icon = toggle_icons.line_blame, cond = function()
-          return toggle_icons.mapping_exists("<leader>-b")
+        { "-1", desc = "Live grep case sensitivity", icon = toggle_icons.live_grep_case_sensitive },
+        { "-2", desc = "Live grep regex", icon = toggle_icons.live_grep_regex },
+        { "-b", desc = "Line blame", icon = toggle_icons.line_blame, cond = function()
+          return toggle_icons.mapping_exists("-b")
         end },
-        { "<leader>-d", desc = "File diff", icon = toggle_icons.file_diff },
-        { "<leader>-D", desc = "Word diff", icon = toggle_icons.word_diff, cond = function()
-          return toggle_icons.mapping_exists("<leader>-D")
+        { "-d", desc = "File diff", icon = toggle_icons.file_diff },
+        { "-D", desc = "Word diff", icon = toggle_icons.word_diff, cond = function()
+          return toggle_icons.mapping_exists("-D")
         end },
-        { "<leader>-t", desc = "Terminal", icon = toggle_icons.terminal },
-        { "<leader>-w", desc = "Word wrap (current window)", icon = toggle_icons.word_wrap },
-        { "<leader>-W", desc = "Word wrap (all windows)", icon = toggle_icons.word_wrap },
+        { "-t", desc = "Terminal", icon = toggle_icons.terminal },
+        { "-w", desc = "Word wrap (current window)", icon = toggle_icons.word_wrap },
+        { "-W", desc = "Word wrap (all windows)", icon = toggle_icons.word_wrap },
         { "<leader>sl", desc = "Terminal reference links", icon = toggle_icons.terminal_reference_links },
       })
 

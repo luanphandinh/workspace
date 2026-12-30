@@ -1851,7 +1851,7 @@ local function test_terminal_view_container(repo)
 
   local ok, err = xpcall(function()
     vim.cmd("cd " .. vim.fn.fnameescape(repo))
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     wait_until("first terminal tab", function()
       return visible_toggleterm_window_count() == 1
         and vim.b[vim.api.nvim_get_current_buf()].luanphan_toggleterm
@@ -1964,12 +1964,12 @@ local function test_terminal_view_container(repo)
     end)
     local second_view = vim.api.nvim_win_call(second_win, vim.fn.winsaveview)
 
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     assert_true(visible_toggleterm_window_count() == 0, "terminal toggle did not hide the container")
     assert_true(vim.fn.jobwait({ first_job, second_job }, 0)[1] == -1, "hiding the terminal container stopped the first shell")
     assert_true(vim.fn.jobwait({ first_job, second_job }, 0)[2] == -1, "hiding the terminal container stopped the second shell")
 
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     wait_until("last terminal tab restored", function()
       if vim.api.nvim_get_current_buf() ~= second_buf then
         return false
@@ -2030,10 +2030,10 @@ local function test_terminal_view_container(repo)
     assert_true(vim.api.nvim_get_current_buf() == second_buf, "inner tab navigation switched windows")
     invoke_map("<Tab>")
     assert_true(vim.api.nvim_get_current_buf() == fourth_buf, "outer window switch lost the active tab")
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     write(panel_settings, { "[terminal.split]", 'bar = "vertical"', 'style = "tabs"',
       "[navigation]", "jump_history = true" })
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     local bar = window_bar()
     assert_true(vim.api.nvim_win_get_config(bar).border ~= nil, "vertical window bar lacks its border")
     invoke_map("<leader>e")
@@ -2055,7 +2055,7 @@ local function test_terminal_view_container(repo)
     assert_true(not has_folded_window(), "window bar did not unfold")
     invoke_map("<leader>e")
     assert_true(vim.api.nvim_get_current_buf() == fourth_buf, "window bar did not return focus to its active tab")
-    invoke_map("<leader>-t")
+    invoke_map("-t")
     assert_true(not vim.api.nvim_win_is_valid(bar) and visible_toggleterm_window_count() == 0,
       "closing integrated terminal left part of its panel behind")
   end, debug.traceback)
@@ -2078,7 +2078,7 @@ local function test_worktree_switch_hides_toggleterm(repo, worktree)
   test_terminal_view_container(repo)
   vim.cmd("cd " .. vim.fn.fnameescape(repo))
 
-  invoke_map("<leader>-t")
+  invoke_map("-t")
   wait_until("toggleterm open", function()
     return visible_toggleterm_window_count() > 0
   end, 3000)

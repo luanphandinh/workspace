@@ -571,11 +571,11 @@ local function test_agent_terminal_lifecycle(repo)
     "refocused agent terminal did not advance its use order"
   )
 
-  invoke_map("<leader>-t")
+  invoke_map("-t")
   wait_until("toggleterm open after agent terminal", function()
     return visible_toggleterm_window_count() > 0
   end, 3000)
-  assert_true(visible_agent_window_count() == 0, "agent terminal remained visible after <leader>-t")
+  assert_true(visible_agent_window_count() == 0, "agent terminal remained visible after -t")
 
   open_agent_test_shell(agents, second_buf)
   wait_until("agent terminal open before ctrl-d", function()

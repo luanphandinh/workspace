@@ -3,7 +3,7 @@ return {
     "MeanderingProgrammer/render-markdown.nvim",
     ft = "markdown",
     keys = {
-      { "<leader>-p", "<cmd>RenderMarkdown buf_toggle<cr>", ft = "markdown", desc = "Toggle preview" },
+      { "-p", "<cmd>RenderMarkdown buf_toggle<cr>", ft = "markdown", desc = "Toggle preview" },
     },
     dependencies = { "nvim-tree/nvim-web-devicons" },
     opts = {
