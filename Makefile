@@ -14,6 +14,8 @@ workspace_codex_config_file := ./codex/config.toml
 claude_settings_file := $(HOME)/.claude/settings.json
 workspace_claude_settings_file := ./claude/settings.json
 cursor_config_dir := $(HOME)/.cursor
+grok_config_file := $(HOME)/.grok/config.toml
+workspace_grok_config_file := ./grok/config.toml
 ifeq ($(is_wsl),1)
 windows_appdata := $(shell cmd.exe /C echo %APPDATA% 2>/dev/null | tr -d '\r')
 alacritty_config_dir := $(shell wslpath -u '$(windows_appdata)')/alacritty
@@ -31,7 +33,7 @@ ifneq ($(IS_CI_WORKSPACE),1)
 	desktop_setup := ardia hammerspoon-config
 endif
 
-.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install nvim nvim-config nvim-lock nvim-test agent-clis verify-agent-clis herdr-core agents-config codex-config claude-config cursor-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup test mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test
+.PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install nvim nvim-config nvim-lock nvim-test agent-clis verify-agent-clis herdr-core agents-config codex-config claude-config cursor-config grok-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup test mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test grok-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test
 help:
 	@fgrep -h "##" $(MAKEFILE_LIST) | fgrep -v fgrep | sed -e 's/\\$$//' | sed -e 's/##/\n\t/'
 
@@ -212,7 +214,7 @@ verify-agent-clis: ## Verify terminal agent CLIs used by Neovim
 herdr-core: ## Install herdr-core (hc), which runs the Neovim agent terminals, if missing
 	sh ./scripts/install-herdr-core.sh install
 
-agents-config: claude-config codex-config cursor-config ## Install Claude Code, Codex, and Cursor settings and hooks used by the editor
+agents-config: claude-config codex-config cursor-config grok-config ## Install Claude Code, Codex, Cursor, and Grok settings and hooks used by the editor
 
 codex-config: workspace-bin ## Merge workspace Codex config into the real Codex config
 	merge_toml "$(codex_config_file)" "$(workspace_codex_config_file)"
@@ -224,6 +226,9 @@ claude-config: workspace-bin ## Merge workspace Claude Code settings into the re
 cursor-config: workspace-bin ## Merge workspace Cursor settings and prompt hook into the real Cursor config
 	merge_json "$(cursor_config_dir)/cli-config.json" ./cursor/cli-config.json
 	merge_json "$(cursor_config_dir)/hooks.json" ./cursor/hooks.json
+
+grok-config: workspace-bin ## Merge workspace Grok config into the real Grok config
+	merge_toml "$(grok_config_file)" "$(workspace_grok_config_file)"
 
 tmux: ## Install tmux + configurations + plugins
 tmux: setup-deps tmux-config cleanup
@@ -294,7 +299,7 @@ test: ## Run smoke tests in parallel (override with TEST_JOBS=N)
 	$(MAKE) --no-print-directory -j$(TEST_JOBS) test-all
 
 .PHONY: test-all
-test-all: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test
+test-all: mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test grok-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test nix-install-test
 
 .PHONY: nix-install-test
 nix-install-test: ## Verify Nix installation modes and privilege handling
@@ -326,6 +331,9 @@ codex-config-test: ## Run Codex config smoke tests
 
 cursor-config-test: ## Run Cursor config merge smoke tests
 	sh ./tests/cursor-config-smoke-test.sh
+
+grok-config-test: ## Run Grok config merge smoke tests
+	sh ./tests/grok-config-smoke-test.sh
 
 claude-config-test: ## Run Claude Code settings merge smoke tests
 	sh ./tests/claude-config-smoke-test.sh

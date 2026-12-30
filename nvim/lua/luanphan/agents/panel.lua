@@ -58,8 +58,14 @@ function P.create(opts)
     -- An agent that finishes a turn has used more of its plan.
     on_status = function(buf, kind, status)
       if status ~= "done" then return end
-      usage.refresh(kind, providers[kind], { thread_id = vim.b[buf].luanphan_view_thread_id },
-        window_bar ~= nil and window_bar.bar:header_shown())
+      local shown = window_bar ~= nil and window_bar.bar:header_shown()
+      local context = { thread_id = vim.b[buf].luanphan_view_thread_id }
+      usage.refresh(kind, providers[kind], context, shown)
+      if kind == "grok" and providers.grok and providers.grok.usage
+        and providers.grok.usage.shares_cursor_account and providers.grok.usage.shares_cursor_account()
+        and providers.cursor then
+        usage.refresh("cursor", providers.cursor, context, shown)
+      end
     end,
     workspace = function(cwd) return require("luanphan.plugins.worktree").agent_workspace(cwd) end,
     group = "LuanphanAgentPanel", startup_group = "LuanphanAgentStartup",

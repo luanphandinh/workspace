@@ -88,6 +88,13 @@ local SECTIONS = {
     { "show", "used", used_or_left, comment = USAGE_SHOW_COMMENT },
   },
   {
+    name = "agents.usage.grok",
+    { "enabled", false,
+      comment = "# Off by default when sharing Cursor's account; enable to show Grok's own usage (or disable [agents.usage.cursor])." },
+    { "detail", true, comment = "# The month's amounts in gray after the percentage: $120/$500, or 120/500 requests." },
+    { "show", "used", used_or_left, comment = USAGE_SHOW_COMMENT },
+  },
+  {
     name = "terminal.float",
     { "backend", "tmux", one_of("tmux", "shell") },
   },

@@ -42,9 +42,9 @@ end
 
 -- The login goes to curl on its input, where no other program can read it. curl takes no options
 -- from the person's own config file (--disable, which has to come first): the request has the login.
-local function get(path, cookie, done)
+local function get(base, path, cookie, done)
   local request = table.concat({
-    ('url = "%s%s"'):format(service(), path),
+    ('url = "%s%s"'):format(base, path),
     ('header = "Cookie: %s"'):format(cookie),
     'header = "Accept: application/json"',
   }, "\n")
@@ -77,19 +77,24 @@ local function usage(summary, requests)
   return percent and { monthly = { percent = percent } } or nil
 end
 
+-- Calls done({ quota = { used, limit, unit } }) or done({ monthly = { percent } }) using `token`
+-- against `base`; done(nil) when the token is invalid/expired or the service does not answer.
+function M.read_with_token(token, base, done)
+  if vim.fn.executable("curl") ~= 1 then return done(nil) end
+  local user = type(token) == "string" and user_of(token)
+  if not user then return done(nil) end
+  local cookie = ("WorkosCursorSessionToken=%s%%3A%%3A%s"):format(user, token)
+  get(base or service(), "/api/usage-summary", cookie, function(summary)
+    if not summary then return done(nil) end
+    get(base or service(), "/api/usage?user=" .. user, cookie, function(requests) done(usage(summary, requests)) end)
+  end)
+end
+
 -- Calls done({ quota = { used, limit, unit } }) or done({ monthly = { percent } }); done(nil) when
 -- there is no login or the service does not answer.
 function M.read(done)
   if vim.fn.executable("curl") ~= 1 then return done(nil) end
-  login(function(token)
-    local user = token and user_of(token)
-    if not user then return done(nil) end
-    local cookie = ("WorkosCursorSessionToken=%s%%3A%%3A%s"):format(user, token)
-    get("/api/usage-summary", cookie, function(summary)
-      if not summary then return done(nil) end
-      get("/api/usage?user=" .. user, cookie, function(requests) done(usage(summary, requests)) end)
-    end)
-  end)
+  login(function(token) M.read_with_token(token, service(), done) end)
 end
 
 return M

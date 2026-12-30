@@ -26,28 +26,7 @@ local title_status = {
 
 -- Cursor runs other makers' models: a pane shows the icon of its model's maker, led by Cursor's
 -- own. With one of Cursor's own models, its icon stands alone.
--- Each maker's icon has a color: a pane kind's name takes that kind's own icon color.
-local anthropic = { icon = "\u{ec82}", color = "claude" }
-local openai = { icon = "\u{ec81}", color = "codex" }
--- No font has Gemini's own mark: the four-point star is its shape.
-local google = { icon = "\u{f0ae2}", color = "#D96570" }
-local xai = { icon = "\u{e61b}" }
-local makers = {
-  { "claude", anthropic }, { "opus", anthropic }, { "sonnet", anthropic }, { "haiku", anthropic },
-  { "gemini", google }, { "grok", xai }, { "gpt", openai }, { "codex", openai },
-}
-
--- Between the two icons: a space. kitty draws an icon over the space after it, across both
--- cells, so Cursor's icon is centered there: about half a cell from the maker's icon.
-local gap = " "
-
-function M.item_icon(model)
-  model = type(model) == "string" and model:lower() or ""
-  for _, maker in ipairs(makers) do
-    if model:find(maker[1], 1, true) then return maker[2].icon, M.icon .. gap, maker[2].color end
-  end
-  return M.icon
-end
+M.item_icon = require("luanphan.agents.model_icons").for_host(M.icon)
 
 -- Prints the path of the file on the clipboard, or writes the clipboard's picture to argv 0 and
 -- prints that path. Fails when the clipboard holds neither. Not AppleScript: its `the clipboard`

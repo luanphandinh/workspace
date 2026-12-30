@@ -1151,9 +1151,14 @@ local function write_fake_agent(root, agent, ids)
       "#!/bin/sh",
       'id="$2"',
       'printf "%s|%s|%s\\n" "$1" "$(pwd -P)" "$2" >> "$TEST_AGENT_LOG"',
+      'model_dir="${GROK_HOME}/agent-host/sessions/$id"',
+      'if [ "$1" = "--session-id" ]; then mkdir -p "$model_dir" && printf "%s\\n" "gemini-example" > "$model_dir/grok-session-model"; fi',
       'printf "\\033]0;Example %s\\007" "${id##*-}"',
       "while IFS= read -r phase; do",
-      '  case "$phase" in working|done|blocked|idle) printf "\\033]7501;state=%s:app=grok\\007" "$phase" ;; esac',
+      '  case "$phase" in',
+      '    working|done|blocked|idle) printf "\\033]7501;state=%s:app=grok\\007" "$phase" ;;',
+      '    model\\ *) mkdir -p "$model_dir" && printf "%s\\n" "${phase#model }" > "$model_dir/grok-session-model" && printf "\\033]7501;state=done:app=grok\\007" ;;',
+      '  esac',
       "done",
     })
   else
@@ -1216,6 +1221,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
     "vim.env.CODEX_HOME = root .. '/codex'",
     "vim.env.CODEX_SQLITE_HOME = root .. '/codex'",
+    "vim.env.GROK_HOME = root .. '/grok'",
     "vim.env.TEST_AGENT_LOG = root .. '/invocations'",
     "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
     "vim.o.columns = 160",
@@ -1323,6 +1329,32 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'done' end), 'Grok has no done status')",
     "  send(buf, 'blocked\\n')",
     "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'blocked' end), 'Grok has no blocked status')",
+    "  local galaxy = require('luanphan.agents.plugins.grok.grok').icon",
+    "  assert(galaxy == '\u{e243}', 'Grok did not use the galaxy icon')",
+    "  local function grok_row_icons(pane)",
+    "    local bar_buf = vim.api.nvim_win_get_buf(sidebar)",
+    "    local width = vim.api.nvim_win_get_width(sidebar)",
+    "    local label = require('luanphan.view_container').tab_label(pane)",
+    "    local found = {}",
+    "    for index, line in ipairs(vim.api.nvim_buf_get_lines(bar_buf, 0, -1, false)) do",
+    "      if line:find(label, 1, true) then",
+    "        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(bar_buf, -1, { index - 1, 0 }, { index - 1, -1 }, { details = true })) do",
+    "          if mark[4].virt_text then found[#found + 1] = (width - mark[4].virt_text_win_col) .. ':' .. mark[4].virt_text[1][1] end",
+    "        end",
+    "      end",
+    "    end",
+    "    table.sort(found)",
+    "    return table.concat(found, ' ')",
+    "  end",
+    "  local function grok_shows(pane, expected, why)",
+    "    assert(vim.wait(3000, function() return grok_row_icons(pane) == expected end), why .. ': ' .. grok_row_icons(pane))",
+    "  end",
+    "  grok_shows(buf, '2:! 4:\u{f0ae2} 6:' .. galaxy .. ' ', 'Grok did not show the Gemini maker icon')",
+    "  send(buf, 'model claude-example\\n')",
+    "  grok_shows(buf, '2:✓ 4:\u{ec82} 6:' .. galaxy .. ' ', 'Grok model sub-icon did not switch to Claude')",
+    "  send(buf, 'model grok-example\\n')",
+    "  grok_shows(buf, '2:✓ 4:' .. galaxy, 'Grok own model did not show its galaxy icon alone')",
+    "  assert(grok_row_icons(second_buf):find('4:\u{f0ae2} 6:' .. galaxy .. ' ', 1, true), 'another Grok pane lost its model icon: ' .. grok_row_icons(second_buf))",
     "end",
     "if agent == 'cursor' then",
     "  local send = require('luanphan.view_container.terminal').send",
@@ -1435,7 +1467,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
   run({
     "local saved = require('luanphan.agents.main').sessions.list()",
     "assert(#saved == 1 and saved[1].thread_id == second, 'editor exit should preserve the remaining agent')",
-    "assert(agent ~= 'cursor' or saved[1].model == 'gemini-example', 'the saved Cursor session lost its model: ' .. tostring(saved[1].model))",
+    "assert((agent ~= 'cursor' and agent ~= 'grok') or saved[1].model == 'gemini-example', 'the saved session lost its model: ' .. tostring(saved[1].model))",
   })
   if backend == "herdr" then
     -- The core goes away while the editor is open: its panes end, but no agent exited.
@@ -1742,6 +1774,12 @@ local function test_agent_usage_row(repo)
   for _, command in ipairs({ "mcodex", "cursor-agent" }) do
     write_executable(root .. "/bin/" .. command, { "#!/bin/sh", "stty -icanon min 1 time 0", "exec cat" })
   end
+  write_executable(root .. "/bin/grok", {
+    "#!/bin/sh",
+    'if [ "$1" = "usage" ] && [ "$2" = "--json" ]; then cat "$TEST_GROK_USAGE_JSON"; exit 0; fi',
+    "stty -icanon min 1 time 0",
+    "exec cat",
+  })
   -- Stands in for Cursor's service: answers its two requests from files, and notes who asked.
   write(root .. "/server.py", vim.split([[
 import http.server, os, sys, threading
@@ -1785,7 +1823,7 @@ server.serve_forever()
 vim.env.PATH = root .. '/bin:' .. vim.env.PATH
 vim.g.luanphan_global_settings_path = root .. '/settings.toml'
 vim.g.luanphan_recent_paths_file = root .. '/recent.json'
-for _, kind in ipairs({ 'codex', 'cursor', 'claude', 'terminal' }) do
+for _, kind in ipairs({ 'codex', 'cursor', 'claude', 'grok', 'terminal' }) do
   vim.g['luanphan_' .. kind .. '_sessions_dir'] = root .. '/' .. kind .. '-sessions'
 end
 vim.o.columns, vim.o.lines = 160, 40
@@ -1793,7 +1831,7 @@ local api = vim.api
 local agents = require('luanphan.agents.main')
 local terminal = require('luanphan.view_container.terminal')
 local icon = {}
-for _, kind in ipairs({ 'codex', 'cursor', 'claude' }) do icon[kind] = require('luanphan.agents.plugins.' .. kind .. '.' .. kind).icon end
+for _, kind in ipairs({ 'codex', 'cursor', 'claude', 'grok' }) do icon[kind] = require('luanphan.agents.plugins.' .. kind .. '.' .. kind).icon end
 local later = os.time() + 3600
 
 -- What the agents save: Claude's status line keeps the limits it is given, Codex writes them into
@@ -1826,7 +1864,7 @@ local function row()
 end
 local function shows(usage, gap)
   local parts = {}
-  for _, kind in ipairs({ 'codex', 'cursor', 'claude' }) do
+  for _, kind in ipairs({ 'codex', 'cursor', 'claude', 'grok' }) do
     if usage[kind] then parts[#parts + 1] = icon[kind] .. ' ' .. usage[kind] end
   end
   local wanted = ' ' .. table.concat(parts, gap or '  ')
@@ -2001,11 +2039,43 @@ shows({ claude = '20%' })
 set('agents.usage.claude', 'enabled', 'false')
 reopen()
 assert(vim.wait(5000, function() return row() == ' Workspaces' end, 20), 'with every agent off the row is ' .. vim.inspect(row()))
+
+-- Grok usage: standalone `grok usage --json` first, then fallback to shared Cursor auth when team-managed.
+assert(written:find('\n[agents.usage.grok]\n', 1, true)
+  and require('luanphan.global_settings').section('agents.usage.grok').enabled == false,
+  'the settings file has no [agents.usage.grok] default disabled section: ' .. written)
+local grok_json = root .. '/grok-usage.json'
+vim.env.TEST_GROK_USAGE_JSON = grok_json
+vim.env.NVIM_GROK_USAGE_CMD = root .. '/bin/grok'
+vim.fn.writefile({ vim.json.encode({ status = 'ok', period = 'weekly', usedPercent = 42.5, resetsAt = '2099-01-01T00:00:00Z' }) }, grok_json)
+set('agents.usage.grok', 'enabled', 'true')
+reopen()
+shows({ grok = 'W43%' })
+vim.fn.writefile({ vim.json.encode({ status = 'managedByTeam' }) }, grok_json)
+vim.fn.writefile({ vim.json.encode({ ['cursor::session'] = { key = login } }) }, vim.env.NVIM_GROK_AUTH_FILE)
+vim.fn.writefile({ vim.json.encode({ individualUsage = { overall = { enabled = true, used = 12345, limit = 50000 } } }) }, root .. '/summary.json')
+local grok_buf = assert(agents.new('grok', { view_mode = true }))
+finishes(grok_buf, 'grok')
+shows({ grok = 'M25% $123/$500' })
+-- When sharing Cursor's account with only Cursor's usage slot shown, finishing a Grok turn refreshes Cursor's quota.
+set('agents.usage.grok', 'enabled', 'false')
+set('agents.usage.cursor', 'enabled', 'true')
+set('agents.usage.cursor', 'detail', 'true')
+set('agents.usage.cursor', 'show', '"used"')
+reopen()
+shows({ cursor = 'M25% $123/$500' })
+vim.fn.writefile({ vim.json.encode({ individualUsage = { overall = { enabled = true, used = 25000, limit = 50000 } } }) }, root .. '/summary.json')
+finishes(grok_buf, 'grok')
+shows({ cursor = 'M50% $250/$500' })
 ]], "\n", { plain = true })))
     local env = "export XDG_STATE_HOME=" .. vim.fn.shellescape(root .. "/state")
       .. " CODEX_HOME=" .. vim.fn.shellescape(root .. "/codex")
+      .. " GROK_HOME=" .. vim.fn.shellescape(root .. "/grok")
       .. " NVIM_CURSOR_LOGIN_FILE=" .. vim.fn.shellescape(root .. "/login.json")
-      .. " NVIM_CURSOR_API=http://127.0.0.1:" .. vim.trim(read_lines(root .. "/port")[1]) .. "; "
+      .. " NVIM_CURSOR_API=http://127.0.0.1:" .. vim.trim(read_lines(root .. "/port")[1])
+      .. " NVIM_GROK_AUTH_FILE=" .. vim.fn.shellescape(root .. "/grok-auth.json")
+      .. " NVIM_GROK_API=http://127.0.0.1:" .. vim.trim(read_lines(root .. "/port")[1])
+      .. " NVIM_GROK_USAGE_CMD=''; "
     local lines = vim.fn.systemlist(env .. child_nvim_luafile_command(repo, script))
     assert_true(vim.v.shell_error == 0, table.concat(lines, "\n"))
   end)
@@ -2126,6 +2196,7 @@ local function test_agent_workspaces_resume(repo, agent, backend)
     "vim.g.luanphan_global_settings_path = root .. '/settings.toml'",
     "vim.env.CODEX_HOME = root .. '/codex'",
     "vim.env.CODEX_SQLITE_HOME = root .. '/codex'",
+    "vim.env.GROK_HOME = root .. '/grok'",
     "vim.env.TEST_AGENT_LOG = root .. '/invocations'",
     "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
     "vim.o.columns = 160",

@@ -69,8 +69,9 @@ if [ "$jobs" -gt 1 ]; then
 		NVIM_RECENT_PATHS_FILE="$tmp/recent-seed.json" \
 		NVIM_GLOBAL_SETTINGS_FILE="$tmp/settings-seed.toml" \
 		NVIM_KEYBINDINGS_FILE="$tmp/keybindings-seed.toml" \
-		CODEX_HOME="$tmp/codex-seed" NVIM_CURSOR_LOGIN_FILE="$tmp/cursor-seed.json" \
-		NVIM_CURSOR_API="http://127.0.0.1:1" \
+		CODEX_HOME="$tmp/codex-seed" GROK_HOME="$tmp/grok-seed" \
+		NVIM_CURSOR_LOGIN_FILE="$tmp/cursor-seed.json" NVIM_CURSOR_API="http://127.0.0.1:1" \
+		NVIM_GROK_AUTH_FILE="$tmp/grok-seed.json" NVIM_GROK_API="http://127.0.0.1:1" NVIM_GROK_USAGE_CMD="" \
 		nvim --headless -i NONE +qa >/dev/null 2>&1 || true
 	[ -d "$tmp/cache-seed/nvim/luac" ] && cache_seed="$tmp/cache-seed/nvim/luac"
 fi

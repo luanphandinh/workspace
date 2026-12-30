@@ -16,8 +16,13 @@ vim.env.XDG_STATE_HOME = vim.uv.fs_realpath(assert(vim.uv.fs_mkdtemp((vim.env.SM
 -- logins, or goes on the network. A test of the row puts its own files and server there.
 vim.env.CODEX_HOME = vim.env.XDG_STATE_HOME .. "/codex"
 vim.fn.mkdir(vim.env.CODEX_HOME, "p")
+vim.env.GROK_HOME = vim.env.XDG_STATE_HOME .. "/grok"
+vim.fn.mkdir(vim.env.GROK_HOME, "p")
 vim.env.NVIM_CURSOR_LOGIN_FILE = vim.env.XDG_STATE_HOME .. "/cursor-login.json"
 vim.env.NVIM_CURSOR_API = "http://127.0.0.1:1"
+vim.env.NVIM_GROK_AUTH_FILE = vim.env.XDG_STATE_HOME .. "/grok-auth.json"
+vim.env.NVIM_GROK_API = "http://127.0.0.1:1"
+vim.env.NVIM_GROK_USAGE_CMD = ""
 -- A proxy named in the shell would get the requests that are for this machine.
 vim.env.NO_PROXY, vim.env.no_proxy = "127.0.0.1,localhost", "127.0.0.1,localhost"
 
@@ -34,7 +39,7 @@ local make_fixture = H.make_fixture
 local close_agent_terminals = H.close_agent_terminals
 -- Saved agent sessions go to the test's own folders: the default ones are the user's, which the
 -- editor restores agents from. A test that sets its own folders puts these back after it.
-for _, kind in ipairs({ "codex", "cursor", "claude", "terminal" }) do
+for _, kind in ipairs({ "codex", "cursor", "claude", "grok", "terminal" }) do
   vim.g["luanphan_" .. kind .. "_sessions_dir"] = temp_root .. "/default-" .. kind .. "-sessions"
 end
 local T = {}
