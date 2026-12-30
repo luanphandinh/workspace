@@ -67,11 +67,12 @@ tunnel exec -- <client-cli> run <<'EOF'
 console.log("hello from local client");
 EOF
 
-# Shell pipeline on the local client
-tunnel exec --sh 'ls -la | head -n 10'
+# Shell pipeline or chained commands on the local client (single-quote so the remote shell does not split `&&` or `|`)
+tunnel exec --sh 'cd ~/projects/example-repo && ls -la | head -n 10'
 ```
 
 Notes:
+- Without `--sh`, `tunnel exec` runs argv directly (no shell), and unquoted shell operators (`&&`, `||`, `;`, `|`, `>`, globs) are interpreted by the **remote host's** shell instead of the local client. Prefer `--cwd <dir> -- <cmd>` over `cd <dir> && <cmd>`, or pass `--sh '<command>'` in single quotes when shell syntax is needed.
 - `tunnel exec` streams `stdin`, `stdout`, `stderr`, and returns the client command's real exit code (`124` on `--timeout`, `127` if the command is not found).
 - Commands run on the **local client machine**, so paths passed to the command refer to client-side paths unless you stream file data via `stdin`/`stdout` (or use `tunnel paste`).
 - Avoid long-lived interactive TUIs through `tunnel exec`; prefer non-interactive subcommands or scripts.
