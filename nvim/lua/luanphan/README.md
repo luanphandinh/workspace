@@ -71,21 +71,33 @@ A new test:
 
 ## Measuring
 
-- In a Neovim of its own, never the running one. Give it what `tests/nvim-smoke-test.lua` gives
-  a test: the tmux backend or an hc session of its own, its own state folder, and the empty
-  places for the usage row.
-- Startup: `nvim --startuptime <log> <file>`. Compare runs that use the same cache folder, and
-  not the first one: it compiles the Lua.
-- One action: time it with `vim.uv.hrtime()` around the call, ten times or more, in that Neovim
-  (`nvim --server <socket> --remote-expr`).
-- `jit.profile` charges the time before a callback to the callback's first line. Time a
-  suspect directly before changing it.
-- What to compare with, on the machine these were measured on:
+- Always take performance into account when changing startup, panel rendering, workspace switching,
+  diff views, file watchers, or hot-path autocmds. Run the isolated benchmark before and after
+  perf-sensitive changes:
+  - Single run: `make nvim-bench`
+  - Interleaved A/B comparison against a baseline commit:
+    `make nvim-bench-compare BASE=<commit> [ROUNDS=2] [BENCH_CHECK=1]`
+- `tests/run-nvim-bench.sh` + `tests/nvim-bench.lua` isolate `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+  `XDG_CACHE_HOME`, `HC_SESSION`, and usage sources, and run both quiet and under an active
+  background FSEvents + `.git/` churn worker.
+- It tracks both wall-clock latency (`p50`/`p95`/`max`) and deterministic regression counters:
+  synchronous subprocess spawns (`sync_spawns`) and active `uv.fs_event` watcher handles.
+- CI (`.github/workflows/bench.yaml`) runs `make nvim-bench-compare` against the pinned
+  `BASELINE_COMMIT` on PRs touching `nvim/**` (and on manual `workflow_dispatch` with an optional
+  `base_commit` override) and publishes the comparison table to the job summary.
+- Ad-hoc profiling: never attach mutating probes to a live Neovim or live `herdr-core` session.
+  - Startup: `nvim --startuptime <log> <file>`. Compare warm runs that share an isolated cache.
+  - One action: time it with `vim.uv.hrtime()` around the call, ten times or more, in an isolated
+    Neovim (`nvim --server <socket> --remote-expr`).
+  - `jit.profile` charges the time before a callback to the callback's first line. Time a suspect
+    directly before changing it.
+- Reference numbers (Apple Silicon macOS, warm cache, isolated `herdr-core`):
 
 | What | Time |
 | --- | --- |
-| Start with a file | 50 ms |
-| Hide or show the agents panel, six panes | 12 to 15 ms |
-| Switch workspace | 10 ms |
-| `make nvim-config`, plugins at the lock file | 1 s |
+| Startup (warm, 2 eager plugins) | ~27 ms |
+| Show agents panel, 15 panes + redraw | ~4–7 ms (0 sync spawns) |
+| Switch workspace `Cmd+1`/`Cmd+2` (5 files + jumps) | ~5–7 ms (0 sync spawns) |
+| Open `<leader>gd` (25 dirty files, warm) | ~27 ms (0 sync git spawns) |
+| `make nvim-config`, plugins at the lock file | 1–2 s |
 | `make nvim-test JOBS=6` | 50 s |

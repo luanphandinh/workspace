@@ -203,6 +203,13 @@ nvim-test: verify-agent-clis ## Run headless Neovim smoke tests in JOBS parallel
 		ONLY="$(ONLY)" JOBS="$(JOBS)" sh ./tests/run-nvim-smoke-tests.sh; \
 	fi
 
+nvim-bench: ## Run isolated Neovim performance benchmark (agents, workspace switch, git diff, nav under FSEvents churn)
+	sh ./tests/run-nvim-bench.sh
+
+nvim-bench-compare: ## Compare Neovim performance against a git commit (BASE=<commit>, ROUNDS=2, BENCH_CHECK=1)
+	@test -n "$(BASE)" || { echo "Usage: make nvim-bench-compare BASE=<git-commit> [ROUNDS=2] [BENCH_CHECK=1]" >&2; exit 2; }
+	ROUNDS="$(if $(ROUNDS),$(ROUNDS),2)" BENCH_CHECK="$(if $(BENCH_CHECK),$(BENCH_CHECK),0)" sh ./tests/run-nvim-bench.sh --compare "$(BASE)"
+
 agent-clis: ## Install terminal agent CLIs used by Neovim
 	chmod +x ./scripts/install-agent-clis.sh
 	./scripts/install-agent-clis.sh install
