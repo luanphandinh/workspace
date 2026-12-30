@@ -8,6 +8,30 @@ local repositories = require("luanphan.repositories")
 local views = require("luanphan.view_container")
 
 local M = {}
+local uv = vim.uv or vim.loop
+
+-- When switching workspaces inside the floating agents panel (Cmd+1 / Cmd+2), show the target
+-- agent terminal immediately and debounce the background editor/LSP/tree sync so rapid flips
+-- coalesce and keypress latency stays ~2ms.
+local BG_SYNC_DEBOUNCE_MS = 60
+local synced_folder = nil
+local pending_timer = nil
+local pending_target = nil
+local flush_augroup = nil
+local in_switch_cd = false
+
+local function cancel_pending_sync()
+  pending_target = nil
+  if pending_timer then
+    pending_timer:stop()
+    pending_timer:close()
+    pending_timer = nil
+  end
+  if flush_augroup then
+    pcall(vim.api.nvim_del_augroup_by_id, flush_augroup)
+    flush_augroup = nil
+  end
+end
 
 local function tab_has_diffview(tab)
   return vim.iter(vim.api.nvim_tabpage_list_wins(tab)):any(function(win)
@@ -80,6 +104,68 @@ local function focus_after_switch(opened)
   if tree then pcall(vim.api.nvim_set_current_win, tree) end
 end
 
+local function sync_editor_to(from_folder, folder)
+  if from_folder and from_folder ~= "" and from_folder ~= folder then
+    buffers.snapshot(from_folder)
+  end
+  stop_language_servers()
+
+  buffers.drop_others(folder)
+  local restored, opened, loaded = buffers.restore(folder)
+  buffers.restore_jumps(folder, opened)
+  buffers.refire_filetype(loaded)
+
+  -- Keep a visible tree in place and switch its root directly (avoids closing/reopening splits
+  -- and resizing floats). When closed, skip scanning entirely until the user opens the tree.
+  local has_tree, tree_api = pcall(require, "nvim-tree.api")
+  if has_tree then
+    local ok, visible = pcall(tree_api.tree.is_visible)
+    if ok and visible then pcall(tree_api.tree.change_root, folder) end
+  end
+  synced_folder = folder
+  return restored, opened
+end
+
+local function flush_pending_sync()
+  local target = pending_target
+  cancel_pending_sync()
+  if not target or target == synced_folder then return end
+  if current_folder() ~= target then return end
+  sync_editor_to(synced_folder, target)
+end
+
+local function schedule_background_sync(folder)
+  if folder == synced_folder then
+    cancel_pending_sync()
+    return
+  end
+  pending_target = folder
+  if not flush_augroup then
+    flush_augroup = vim.api.nvim_create_augroup("LuanphanWorktreePendingSync", { clear = true })
+    vim.api.nvim_create_autocmd("WinEnter", {
+      group = flush_augroup,
+      callback = function()
+        local win = vim.api.nvim_get_current_win()
+        if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_config(win).relative == "" then
+          flush_pending_sync()
+        end
+      end,
+    })
+    -- Cancel stale pending sync if something runs `:cd` directly outside switch_to.
+    vim.api.nvim_create_autocmd("DirChanged", {
+      group = flush_augroup,
+      callback = function()
+        if not in_switch_cd and pending_target and current_folder() ~= pending_target then
+          cancel_pending_sync()
+        end
+      end,
+    })
+  end
+  if not pending_timer then pending_timer = uv.new_timer() end
+  pending_timer:stop()
+  pending_timer:start(BG_SYNC_DEBOUNCE_MS, 0, vim.schedule_wrap(flush_pending_sync))
+end
+
 -- `kind` names the folder in the message. `visit_path` is what the recent folders keep, `path` by
 -- default. With `agent_windows` those stay open and keep the focus.
 function M.switch_to(path, kind, visit_path, agent_windows)
@@ -89,9 +175,12 @@ function M.switch_to(path, kind, visit_path, agent_windows)
   end
 
   local previous = current_folder()
+  if not pending_target or pending_target ~= previous then synced_folder = previous end
+  local recent_batch = {}
   if previous ~= "" then
-    buffers.snapshot(previous)
-    recent_paths.touch(discovery.checkout_folder(previous) or discovery.workspace_root(previous) or previous)
+    recent_batch[#recent_batch + 1] = discovery.checkout_folder(previous)
+      or discovery.workspace_root(previous)
+      or previous
   end
 
   if not agent_windows then
@@ -102,24 +191,22 @@ function M.switch_to(path, kind, visit_path, agent_windows)
   pcall(vim.api.nvim_exec_autocmds, "User", { pattern = "LuanphanWorktreeSwitchPre" })
   close_terminal_splits()
 
-  views.with_preserved_windows(function() vim.cmd.cd({ args = { path } }) end)
-  recent_paths.touch(visit_path or path)
-  stop_language_servers()
+  in_switch_cd = true
+  local cd_ok, cd_err = pcall(views.with_preserved_windows, function() vim.cmd.cd({ args = { path } }) end)
+  in_switch_cd = false
+  if not cd_ok then error(cd_err) end
+  recent_batch[#recent_batch + 1] = visit_path or path
+  recent_paths.touch_many(recent_batch)
 
   local folder = current_folder()
-  buffers.drop_others(folder)
-  local restored, opened = buffers.restore(folder)
-  buffers.restore_jumps(folder, opened)
-  buffers.refire_filetype()
-
-  -- Keep a visible tree in place and switch its root directly (avoids closing/reopening splits
-  -- and resizing floats). When closed, skip scanning entirely until the user opens the tree.
-  local has_tree, tree_api = pcall(require, "nvim-tree.api")
-  if has_tree then
-    local ok, visible = pcall(tree_api.tree.is_visible)
-    if ok and visible then pcall(tree_api.tree.change_root, folder) end
+  if agent_windows then
+    schedule_background_sync(folder)
+    return true
   end
-  if agent_windows then return true end
+
+  local from_folder = synced_folder
+  cancel_pending_sync()
+  local restored, opened = sync_editor_to(from_folder, folder)
 
   focus_after_switch(opened)
   local message = "Switched to " .. (kind or "worktree") .. ": " .. vim.fs.basename(path)

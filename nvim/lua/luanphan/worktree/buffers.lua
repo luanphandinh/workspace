@@ -12,7 +12,7 @@ M.store_key = "luanphan_workspace_buffers"
 local PENDING_KEY = "luanphan_workspace_pending_positions"
 
 local function file_in(path, folder)
-  return vim.fn.filereadable(path) == 1 and is_within(path, folder)
+  return is_within(path, folder) and vim.fn.filereadable(path) == 1
 end
 
 local function set_cursor(win, position)
@@ -36,22 +36,37 @@ function M.setup()
     end,
   })
 
-  -- Files visited only to rebuild the jumps get their filetype when they are first entered.
+  -- Files visited only to rebuild the jumps get their read/filetype events when first entered.
   vim.api.nvim_create_autocmd("BufEnter", {
     group = vim.api.nvim_create_augroup("LuanphanWorktreeReplayFileType", { clear = true }),
     callback = function(args)
       if not vim.b[args.buf].luanphan_jumplist_replayed then return end
       vim.b[args.buf].luanphan_jumplist_replayed = nil
       pcall(vim.api.nvim_buf_call, args.buf, function()
-        vim.api.nvim_exec_autocmds("FileType", { buffer = args.buf, modeline = false })
+        local win = vim.api.nvim_get_current_win()
+        local pos = vim.api.nvim_win_get_buf(win) == args.buf and vim.api.nvim_win_get_cursor(win) or nil
+        local name = vim.api.nvim_buf_get_name(args.buf)
+        local pending = vim.g[PENDING_KEY]
+        if pending and pending[name] then
+          pending[name] = nil
+          vim.g[PENDING_KEY] = pending
+        end
+        vim.api.nvim_exec_autocmds("BufReadPost", { buffer = args.buf, modeline = false })
+        if vim.bo[args.buf].filetype == "" then
+          vim.cmd("filetype detect")
+        else
+          vim.api.nvim_exec_autocmds("FileType", { buffer = args.buf, modeline = false })
+        end
+        if pos and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == args.buf then
+          set_cursor(win, { line = pos[1], col = pos[2] })
+        end
       end)
     end,
   })
 end
 
 local function is_editor(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  return vim.bo[buf].buftype == "" and vim.bo[buf].filetype ~= "NvimTree"
+  return require("luanphan.editor_window").is_editor(win)
 end
 
 -- A window for files: the current one, else one of this tab, else any.
@@ -125,8 +140,9 @@ function M.snapshot(folder)
   vim.g[M.store_key] = store
 end
 
--- Lists the folder's files again and opens the active one. Returns how many files came back and
--- the path of the opened one.
+-- Lists the folder's files again and opens the active one. Returns how many files came back,
+-- the path of the opened one, and a set of buffers freshly loaded by `:edit` (so their FileType
+-- already ran once).
 function M.restore(folder)
   local entry = (vim.g[M.store_key] or {})[folder] or {}
   local positions = entry.positions or {}
@@ -143,21 +159,30 @@ function M.restore(folder)
 
   local target = entry.active and file_in(entry.active, folder) and entry.active or first
   local win = target and editor_window()
-  if not win then return restored, nil end
-  pcall(vim.api.nvim_set_current_win, win)
-  if not pcall(vim.cmd, "edit " .. vim.fn.fnameescape(target)) then return restored, nil end
-  -- A buffer that is still loaded is not read again, so its cursor is set here.
+  if not win then return restored, nil, nil end
+  local current_name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+  if file_in(current_name, folder) then
+    return restored, current_name, nil
+  end
+  local existing = vim.fn.bufnr(target)
+  local was_loaded = existing ~= -1 and vim.api.nvim_buf_is_loaded(existing)
+  local ok = pcall(vim.api.nvim_win_call, win, function()
+    vim.cmd("edit " .. vim.fn.fnameescape(target))
+    -- A buffer that is still loaded is not read again, so its cursor is set here.
+    if positions[target] then set_cursor(0, positions[target]) end
+  end)
+  if not ok then return restored, nil, nil end
   if positions[target] then
-    set_cursor(0, positions[target])
     pending = vim.g[PENDING_KEY]
     pending[target] = nil
     vim.g[PENDING_KEY] = pending
   end
-  return restored, target
+  local opened_buf = vim.api.nvim_win_get_buf(win)
+  return restored, target, (not was_loaded) and { [opened_buf] = true } or nil
 end
 
--- Neovim cannot set a jumplist, so every saved place is visited again. The files must not be
--- initialized by that: no filetype, no language server.
+-- Neovim cannot set a jumplist, so every saved place is visited again. All events are ignored
+-- while replaying so hidden jump targets do not run read hooks, filetype setup, or LSP startup.
 function M.restore_jumps(folder, active)
   -- Without going into the windows: entering the file tree's window makes it read its whole
   -- root again, the one being left.
@@ -170,12 +195,16 @@ function M.restore_jumps(folder, active)
   if #jumps == 0 or not active or not win then return end
 
   local previous_eventignore = vim.o.eventignore
-  vim.opt.eventignore:append({ "BufEnter", "BufWinEnter", "FileType" })
+  vim.o.eventignore = "all"
   pcall(vim.api.nvim_win_call, win, function()
-    local scratch, visited, loaded_before = {}, {}, {}
+    local visited, loaded_before = {}, {}
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
       loaded_before[buf] = vim.api.nvim_buf_is_loaded(buf)
     end
+
+    local scratch = vim.api.nvim_create_buf(false, true)
+    vim.bo[scratch].bufhidden = "hide"
+    vim.bo[scratch].swapfile = false
 
     for _, jump in ipairs(jumps) do
       if vim.fn.filereadable(jump.path) == 1
@@ -183,8 +212,8 @@ function M.restore_jumps(folder, active)
       then
         visited[vim.api.nvim_get_current_buf()] = true
         set_cursor(0, jump)
-        -- Leaving the file is what adds the jump.
-        if pcall(vim.cmd, "hide enew") then scratch[#scratch + 1] = vim.api.nvim_get_current_buf() end
+        -- Leaving the file is what adds the jump; reuse one scratch buffer across all jumps.
+        pcall(vim.cmd, "hide buffer " .. scratch)
       end
     end
 
@@ -192,8 +221,8 @@ function M.restore_jumps(folder, active)
     local position = (entry.positions or {})[active]
     if position then set_cursor(0, position) end
     local active_buf = vim.api.nvim_get_current_buf()
-    for _, buf in ipairs(scratch) do
-      if buf ~= active_buf then pcall(vim.api.nvim_buf_delete, buf, { force = true }) end
+    if scratch ~= active_buf and vim.api.nvim_buf_is_valid(scratch) then
+      pcall(vim.api.nvim_buf_delete, scratch, { force = true })
     end
     for buf in pairs(visited) do
       if buf ~= active_buf and not loaded_before[buf] then vim.b[buf].luanphan_jumplist_replayed = true end
@@ -233,10 +262,11 @@ function M.drop_others(folder)
 end
 
 -- Fires FileType again for the loaded files of the folder, so new language servers attach.
-function M.refire_filetype()
+-- Buffers in `skip` were just loaded by `:edit` and already ran FileType once.
+function M.refire_filetype(skip)
   local folder = current_folder()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == ""
+    if (not skip or not skip[buf]) and vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == ""
       and is_within(vim.api.nvim_buf_get_name(buf), folder) and not vim.b[buf].luanphan_jumplist_replayed
     then
       pcall(vim.api.nvim_buf_call, buf, function()

@@ -17,23 +17,34 @@ local function normalize(path)
   return require("luanphan.paths").real(vim.fn.expand(path))
 end
 
-local function read_entries()
-  local path = state_path()
-  if vim.fn.filereadable(path) ~= 1 then
-    return {}
-  end
+local function is_directory(path)
+  local stat = path and uv.fs_stat(path) or nil
+  return stat ~= nil and stat.type == "directory"
+end
 
-  local ok, decoded = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), "\n"))
-  if not ok or type(decoded) ~= "table" then
-    return {}
-  end
+local function read_stored()
+  local path = state_path()
+  local fd = uv.fs_open(path, "r", 438)
+  if not fd then return {} end
+  local stat = uv.fs_fstat(fd)
+  local content = stat and stat.size > 0 and uv.fs_read(fd, stat.size, 0) or ""
+  uv.fs_close(fd)
+  if not content or content == "" then return {} end
+  local ok, decoded = pcall(vim.json.decode, content)
+  if not ok or type(decoded) ~= "table" then return {} end
+  return decoded
+end
+
+local function read_entries()
+  local decoded = read_stored()
+  if #decoded == 0 then return {}, decoded end
 
   local entries = {}
   local seen = {}
   local max_entries = require("luanphan.global_settings").max_recent_folders()
   for _, value in ipairs(decoded) do
     local key = normalize(value)
-    if key and vim.fn.isdirectory(key) == 1 and not seen[key] then
+    if key and is_directory(key) and not seen[key] then
       seen[key] = true
       entries[#entries + 1] = key
       if #entries >= max_entries then
@@ -65,21 +76,33 @@ local function write_entries(entries)
   return true
 end
 
-function M.touch(path)
-  local key = normalize(path)
-  if not key or vim.fn.isdirectory(key) ~= 1 then
-    return false
-  end
-
-  local updated = { key }
+-- Paths are ordered oldest-to-newest so the last valid path ends up first.
+function M.touch_many(paths_list)
   local max_entries = require("luanphan.global_settings").max_recent_folders()
-  local entries, stored = read_entries()
-  for _, value in ipairs(entries) do
-    if value ~= key and #updated < max_entries then
+  local updated, seen = {}, {}
+  for i = #paths_list, 1, -1 do
+    local key = normalize(paths_list[i])
+    if key and is_directory(key) and not seen[key] then
+      seen[key] = true
+      updated[#updated + 1] = key
+      if #updated >= max_entries then break end
+    end
+  end
+  if #updated == 0 then return false end
+
+  local stored = read_stored()
+  for _, value in ipairs(stored) do
+    if #updated >= max_entries then break end
+    if type(value) == "string" and value ~= "" and not seen[value] then
+      seen[value] = true
       updated[#updated + 1] = value
     end
   end
   return vim.deep_equal(updated, stored) or write_entries(updated)
+end
+
+function M.touch(path)
+  return M.touch_many({ path })
 end
 
 function M.remove(path)
