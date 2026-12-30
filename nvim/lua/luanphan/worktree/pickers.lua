@@ -1,7 +1,6 @@
 -- The pickers of <leader>w: worktrees, folders, repositories and workspaces.
 local current_folder = require("luanphan.worktree.cwd")
 local discovery = require("luanphan.worktree.discovery")
-local git = require("luanphan.git")
 local mkws = require("luanphan.worktree.mkws")
 local paths = require("luanphan.paths")
 local recent_paths = require("luanphan.recent_paths")
@@ -26,7 +25,7 @@ function M.pick_worktree()
   if #trees == 0 then return warn("no worktrees found (not a git repo?)") end
 
   local current = current_folder()
-  local root = git.root(current) or current
+  local root = discovery.checkout_folder(current) or current
   -- The same folder inside the other worktree, when it has one.
   local inner = paths.is_within(current, root) and current:sub(#root + 1) or ""
   trees = recent_paths.switch_targets(trees, path_of, root)

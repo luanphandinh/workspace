@@ -420,6 +420,7 @@ function M.create(opts)
     local buf = pane.bufnr
     if state.buffers[buf] ~= pane then return end
     state.buffers[buf], state.pane_index = nil, nil
+    pane.flush_output = nil
     if pane.job then pcall(vim.fn.jobstop, pane.job) end
     if api.nvim_buf_is_valid(buf) and not state.leaving then
       vim.b[buf].luanphan_view_backend_lost = lost
@@ -565,6 +566,18 @@ function M.create(opts)
       held.timer:close()
       held = nil
     end
+    -- Coalesce streaming output after the initial screen: visible panes get leading-edge flush
+    -- (0 ms echo latency for typing) with 16 ms (~60fps) batching during bursts; hidden panes
+    -- batch at 200 ms so background agents do not storm libvterm and ui_flush while off-screen.
+    local stream = { chunks = {}, bytes = 0, timer = nil, scheduled = false, last_flush = 0 }
+    local function close_stream()
+      if stream.timer then
+        pcall(stream.timer.stop, stream.timer)
+        if not stream.timer:is_closing() then pcall(stream.timer.close, stream.timer) end
+        stream.timer = nil
+      end
+      stream.scheduled = false
+    end
     -- An attach that another one takes over from is the only one the program's output reaches
     -- until hc sends the new one its screen, and that screen has none of what the program
     -- reported meanwhile. So until the new screen is in, the reports in the output of the
@@ -578,6 +591,20 @@ function M.create(opts)
       found, cut = reports((cut or "") .. data)
       -- After a cancel: the terminal may be inside a sequence that was cut off.
       if found ~= "" then pcall(api.nvim_chan_send, pane.term, "\24" .. found) end
+    end
+    local function flush_stream()
+      if stream.timer then pcall(stream.timer.stop, stream.timer) end
+      stream.scheduled = false
+      if #stream.chunks == 0 then return end
+      local data = table.concat(stream.chunks)
+      stream.chunks, stream.bytes = {}, 0
+      stream.last_flush = uv.now()
+      if pane.job == job then
+        shown = data
+        show_output(pane, job, data)
+      else
+        keep_reports(data)
+      end
     end
     local function flush()
       if not held then return end
@@ -638,26 +665,46 @@ function M.create(opts)
             if held and held.seq == seq then flush() end
           end))
         elseif pane.job == job then
-          shown = chunk
-          show_output(pane, job, chunk)
+          if chunk == "" then return end
+          stream.chunks[#stream.chunks + 1] = chunk
+          stream.bytes = stream.bytes + #chunk
+          local visible = is_visible(pane)
+          local now = uv.now()
+          local needs_launch = pane.launch and not pane.launch.written
+          if needs_launch or stream.bytes >= 65536
+            or (visible and not stream.scheduled and now - stream.last_flush >= 16)
+          then
+            flush_stream()
+          elseif not stream.scheduled then
+            stream.scheduled = true
+            if not stream.timer then stream.timer = uv.new_timer() end
+            local delay = visible and math.max(1, 16 - (now - stream.last_flush)) or 200
+            stream.timer:start(delay, 0, vim.schedule_wrap(flush_stream))
+          end
         else
+          flush_stream()
           keep_reports(chunk)
         end
       end,
       on_exit = function()
         release()
+        flush_stream()
+        close_stream()
         stop_replaced()
+        if pane.flush_output == flush_stream then pane.flush_output = nil end
         attach_ended(pane, job)
       end,
     })
     if job <= 0 then
       release()
+      close_stream()
       stop_replaced()
       return false
     end
     -- The attach writes the whole screen and the cursor's place again.
     pane.drawn = drawn_cursor.new(pane.drawn)
     pane.job, pane.width, pane.height, pane.checked_win = job, width, height, nil
+    pane.flush_output = flush_stream
     return true
   end
 
@@ -782,6 +829,7 @@ function M.create(opts)
   function backend.show_view(win, buf, opened)
     local pane = state.buffers[buf]
     if not pane then return end
+    if pane.flush_output then pane.flush_output() end
     check_size(pane)
     sync_view(pane, win, opened)
   end
@@ -1368,7 +1416,7 @@ function M.create(opts)
           if now - pane.hidden_since >= limit then
             local job = pane.job
             pane.job, pane.painted, pane.whole, pane.checked_win = nil, nil, nil, nil
-            pane.dirty, pane.hidden_since, pane.pending_attach = nil, nil, true
+            pane.dirty, pane.hidden_since, pane.pending_attach, pane.flush_output = nil, nil, true, nil
             if pane.settle then vim.fn.timer_stop(pane.settle); pane.settle = nil end
             pcall(vim.fn.jobstop, job)
             if pane.term then pcall(api.nvim_chan_send, pane.term, "\27c\27[3J") end

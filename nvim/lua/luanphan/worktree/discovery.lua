@@ -14,7 +14,37 @@ local function find_repositories(parent)
   return recent_paths.sort(repositories.find(parent, true), path_of, by_name)
 end
 
+local function read_first_line(file_path)
+  local file = io.open(file_path, "r")
+  if not file then return nil end
+  local line = file:read("*l")
+  file:close()
+  return line and vim.trim(line) or nil
+end
+
+local function git_dir_of(path)
+  local dot_git = path .. "/.git"
+  local stat = vim.uv.fs_stat(dot_git)
+  if not stat then return nil end
+  if stat.type == "directory" then return dot_git end
+  if stat.type == "file" then
+    local line = read_first_line(dot_git)
+    local target = line and line:match("^gitdir:%s*(.+)$")
+    if not target or target == "" then return nil end
+    if target:sub(1, 1) == "/" then return target end
+    return vim.fs.normalize(path .. "/" .. target)
+  end
+end
+
+-- Reads HEAD from disk to avoid spawning one `git` process per repository when opening pickers.
 local function branch_of(path)
+  local git_dir = git_dir_of(path)
+  local head = git_dir and read_first_line(git_dir .. "/HEAD")
+  if head then
+    local branch = head:match("^ref:%s*refs/heads/(.+)$")
+    if branch then return branch end
+    if head:match("^[0-9a-f]+$") then return "HEAD" end
+  end
   return git.first(path, { "rev-parse", "--abbrev-ref", "HEAD" }) or "HEAD"
 end
 
@@ -37,7 +67,7 @@ local function station_root()
   if station then return station end
   if paths.is_directory(current .. "/" .. repositories.workspaces_folder) then return current end
 
-  local root = git.root(current)
+  local root = M.checkout_folder(current)
   return root and repositories.workspace_of(root)
     or vim.fs.root(root or current, repositories.workspaces_folder)
     or root and vim.fs.dirname(root)
@@ -63,7 +93,7 @@ end
 -- the current repository or workspace is at.
 function M.list_all_project_repos()
   local current = current_folder()
-  local root = git.root(current)
+  local root = M.checkout_folder(current)
   local station, workspace = repositories.workspace_of(root or current)
   station = station or station_root()
 
@@ -107,7 +137,7 @@ end
 
 local function current_workspace()
   local current = current_folder()
-  return M.workspace_root(git.root(current) or current)
+  return M.workspace_root(M.checkout_folder(current) or current)
 end
 
 -- The station's repositories that the current workspace does not have yet.

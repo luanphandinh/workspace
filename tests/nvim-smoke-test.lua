@@ -207,7 +207,7 @@ local setup_ok, setup_err = xpcall(function()
     T.test_file_window_gets_editor_looks_back()
   end)
 
-  test("file tree stops a left root's folder watches after the switch", function()
+  test("file tree runs without folder watches and reloads on demand", function()
     T.test_tree_stops_old_watches_after_the_switch()
   end)
 

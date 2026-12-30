@@ -1604,23 +1604,17 @@ local function test_tree_stops_old_watches_after_the_switch()
     vim.cmd("cd " .. vim.fn.fnameescape(old_root))
     tree_api.tree.open({ path = old_root, focus = false })
     tree_api.tree.change_root(old_root)
-    wait_until("the old root's folders being watched", function() return watched(old_root) >= 30 end, 3000)
+    wait_until("the old root in the tree", function() return shown("folder1") end, 3000)
+    assert_true(watched(old_root) == 0, "nvim-tree should not attach fs_event watchers to old root")
 
-    -- Counted as nvim-tree finishes letting go of the old root, before the event loop turns.
-    local old_tree, left = require("nvim-tree.core").get_explorer(), nil
-    local destroy = old_tree.destroy
-    old_tree.destroy = function(self)
-      destroy(self)
-      left = watched(old_root)
-    end
     vim.cmd("cd " .. vim.fn.fnameescape(new_root))
     tree_api.tree.change_root(new_root)
-    assert_true(left ~= nil and left >= 30, "leaving the old root stopped its watches at once: " .. tostring(left) .. " left of 30 or more")
-    wait_until("the old root's watches stopping", function() return watched(old_root) == 0 end, 3000)
-
     wait_until("the new root in the tree", function() return shown("kept") end, 3000)
+    assert_true(watched(old_root) == 0 and watched(new_root) == 0, "nvim-tree should not attach fs_event watchers after switch")
+
     vim.fn.mkdir(new_root .. "/added")
-    wait_until("a folder made in the new root showing in the tree", function() return shown("added") end, 3000)
+    tree_api.tree.reload()
+    wait_until("a folder made in the new root showing after reload", function() return shown("added") end, 3000)
   end, debug.traceback)
 
   if test_tab and vim.api.nvim_tabpage_is_valid(test_tab) then
