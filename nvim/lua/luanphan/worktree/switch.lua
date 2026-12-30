@@ -80,22 +80,6 @@ local function focus_after_switch(opened)
   if tree then pcall(vim.api.nvim_set_current_win, tree) end
 end
 
--- nvim-tree opens its split with :vsp before switching to its own buffer. Running that from a
--- terminal window puts the terminal in the taller split for a moment, which makes Neovim resize
--- and rewrap it and forces a backend re-attach on every switch.
-local function open_tree(tree_api, folder)
-  if vim.bo.buftype == "terminal" then
-    local from = vim.iter(vim.api.nvim_tabpage_list_wins(0)):find(function(win)
-      return vim.api.nvim_win_get_config(win).relative == ""
-        and vim.bo[vim.api.nvim_win_get_buf(win)].buftype ~= "terminal"
-    end)
-    if from then
-      return vim.api.nvim_win_call(from, function() tree_api.tree.open({ path = folder, focus = false }) end)
-    end
-  end
-  tree_api.tree.open({ path = folder, focus = false })
-end
-
 -- `kind` names the folder in the message. `visit_path` is what the recent folders keep, `path` by
 -- default. With `agent_windows` those stay open and keep the focus.
 function M.switch_to(path, kind, visit_path, agent_windows)
@@ -114,16 +98,6 @@ function M.switch_to(path, kind, visit_path, agent_windows)
     for _, panel in ipairs(require("luanphan.agents.panel").all()) do panel.hide() end
   end
 
-  -- The file tree is closed for the switch: it follows the folder and the windows on its own,
-  -- which gets in the way of the steps below.
-  local has_tree, tree_api = pcall(require, "nvim-tree.api")
-  local function tree_visible()
-    local ok, visible = pcall(tree_api.tree.is_visible)
-    return ok and visible
-  end
-  local tree_was_open = has_tree and tree_visible()
-  if tree_was_open then pcall(tree_api.tree.close) end
-
   close_diffview_tabs(agent_windows)
   pcall(vim.api.nvim_exec_autocmds, "User", { pattern = "LuanphanWorktreeSwitchPre" })
   close_terminal_splits()
@@ -138,14 +112,12 @@ function M.switch_to(path, kind, visit_path, agent_windows)
   buffers.restore_jumps(folder, opened)
   buffers.refire_filetype()
 
+  -- Keep a visible tree in place and switch its root directly (avoids closing/reopening splits
+  -- and resizing floats). When closed, skip scanning entirely until the user opens the tree.
+  local has_tree, tree_api = pcall(require, "nvim-tree.api")
   if has_tree then
-    -- The tree remembers its last root, so it gets the new one both ways. A tree that is still up
-    -- (it cannot close as the last window) is not opened again: going into it before it has the
-    -- new root makes it read its whole old root once more.
-    if tree_was_open and not tree_visible() then
-      pcall(open_tree, tree_api, folder)
-    end
-    pcall(tree_api.tree.change_root, folder)
+    local ok, visible = pcall(tree_api.tree.is_visible)
+    if ok and visible then pcall(tree_api.tree.change_root, folder) end
   end
   if agent_windows then return true end
 

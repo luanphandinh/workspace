@@ -164,6 +164,16 @@ local function focus_workspace_file(tree_api, file, buf, workspace)
   end
 end
 
+local function open_tree_at_cwd(tree_api, focus)
+  local cwd = vim.fn.getcwd()
+  tree_api.tree.open({ path = cwd, focus = focus })
+  local ok, core = pcall(require, "nvim-tree.core")
+  local root = ok and core.get_cwd()
+  if root and paths.real(root) ~= paths.real(cwd) then
+    tree_api.tree.change_root(cwd)
+  end
+end
+
 function M.focus(tree_api)
   local current_win = vim.api.nvim_get_current_win()
   local current_buf = vim.api.nvim_get_current_buf()
@@ -191,7 +201,7 @@ function M.focus(tree_api)
   if file then
     focus_workspace_file(tree_api, file, editor_buf, workspace)
   else
-    tree_api.tree.open()
+    open_tree_at_cwd(tree_api, true)
   end
 end
 
@@ -205,7 +215,11 @@ function M.toggle(tree_api)
     return
   end
 
-  tree_api.tree.toggle(false, true)
+  if tree_api.tree.is_visible() then
+    tree_api.tree.close()
+  else
+    open_tree_at_cwd(tree_api, true)
+  end
 end
 
 return M
