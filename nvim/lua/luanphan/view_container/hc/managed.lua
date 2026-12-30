@@ -566,10 +566,10 @@ function M.create(opts)
       held.timer:close()
       held = nil
     end
-    -- Coalesce streaming output after the initial screen: visible panes get leading-edge flush
-    -- (0 ms echo latency for typing) with 16 ms (~60fps) batching during bursts; hidden panes
-    -- batch at 200 ms so background agents do not storm libvterm and ui_flush while off-screen.
-    local stream = { chunks = {}, bytes = 0, timer = nil, scheduled = false, last_flush = 0 }
+    -- Coalesce streaming output after the initial screen: visible panes flush immediately unless
+    -- mid-synchronized-update (CSI ? 2026 h..l, capped at 16 ms so frames never tear or blink);
+    -- hidden panes batch at 200 ms so background agents do not storm libvterm and ui_flush.
+    local stream = { chunks = {}, bytes = 0, timer = nil, scheduled = false, sync = false }
     local function close_stream()
       if stream.timer then
         pcall(stream.timer.stop, stream.timer)
@@ -594,11 +594,10 @@ function M.create(opts)
     end
     local function flush_stream()
       if stream.timer then pcall(stream.timer.stop, stream.timer) end
-      stream.scheduled = false
+      stream.scheduled, stream.sync = false, false
       if #stream.chunks == 0 then return end
       local data = table.concat(stream.chunks)
       stream.chunks, stream.bytes = {}, 0
-      stream.last_flush = uv.now()
       if pane.job == job then
         shown = data
         show_output(pane, job, data)
@@ -668,18 +667,16 @@ function M.create(opts)
           if chunk == "" then return end
           stream.chunks[#stream.chunks + 1] = chunk
           stream.bytes = stream.bytes + #chunk
+          local sync = drawn_cursor.last_switch(chunk, "\27[?2026")
+          if sync ~= nil then stream.sync = sync end
           local visible = is_visible(pane)
-          local now = uv.now()
           local needs_launch = pane.launch and not pane.launch.written
-          if needs_launch or stream.bytes >= 65536
-            or (visible and not stream.scheduled and now - stream.last_flush >= 16)
-          then
+          if needs_launch or stream.bytes >= 65536 or (visible and not stream.sync) then
             flush_stream()
           elseif not stream.scheduled then
             stream.scheduled = true
             if not stream.timer then stream.timer = uv.new_timer() end
-            local delay = visible and math.max(1, 16 - (now - stream.last_flush)) or 200
-            stream.timer:start(delay, 0, vim.schedule_wrap(flush_stream))
+            stream.timer:start(visible and 16 or 200, 0, vim.schedule_wrap(flush_stream))
           end
         else
           flush_stream()
