@@ -1772,6 +1772,7 @@ local function test_agent_icon_colors()
       "vim.g.luanphan_claude_sessions_dir = root .. '/sessions'",
       "vim.g.luanphan_codex_sessions_dir = root .. '/codex-sessions'",
       "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-sessions'",
+      "vim.g.luanphan_grok_sessions_dir = root .. '/grok-sessions'",
       "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-sessions'",
     }, vim.split([=[
 local api = vim.api

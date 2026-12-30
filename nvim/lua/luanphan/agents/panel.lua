@@ -7,7 +7,7 @@ local view_container = require("luanphan.view_container")
 local selection = require("luanphan.agents.selection")
 local usage = require("luanphan.agents.usage")
 
-local agent_order = { "codex", "cursor", "claude", "terminal" }
+local agent_order = { "codex", "cursor", "claude", "grok", "terminal" }
 local panels = {}
 
 -- Every agents panel, in creation order. A workspace switch hides all of them.

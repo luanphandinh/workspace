@@ -102,6 +102,7 @@ local function test_agent_view_container(repo)
   local old_codex_sessions = vim.g.luanphan_codex_sessions_dir
   local old_cursor_sessions = vim.g.luanphan_cursor_sessions_dir
   local old_claude_sessions = vim.g.luanphan_claude_sessions_dir
+  local old_grok_sessions = vim.g.luanphan_grok_sessions_dir
   local old_terminal_sessions = vim.g.luanphan_terminal_sessions_dir
   local settings_path = temp_root .. "/agent-view-settings.toml"
   local agents = require("luanphan.agents.main")
@@ -113,6 +114,7 @@ local function test_agent_view_container(repo)
   vim.g.luanphan_codex_sessions_dir = temp_root .. "/agent-view-codex-sessions"
   vim.g.luanphan_cursor_sessions_dir = temp_root .. "/agent-view-cursor-sessions"
   vim.g.luanphan_claude_sessions_dir = temp_root .. "/agent-view-claude-sessions"
+  vim.g.luanphan_grok_sessions_dir = temp_root .. "/agent-view-grok-sessions"
   vim.g.luanphan_terminal_sessions_dir = temp_root .. "/agent-view-terminal-sessions"
   write(settings_path, { "[navigation]", "max_recent_folders = 3" })
   close_agent_terminals()
@@ -234,7 +236,7 @@ local function test_agent_view_container(repo)
     local action_state = require("telescope.actions.state")
     local picker = action_state.get_current_picker(prompt_buf)
     wait_until("registered agent choices", function()
-      return picker.manager and picker.manager:num_results() == 3
+      return picker.manager and picker.manager:num_results() == 4
     end, 3000)
     local prompt_win = vim.fn.bufwinid(prompt_buf)
     local results_win = -1
@@ -1254,6 +1256,7 @@ local function test_agent_view_container(repo)
   vim.g.luanphan_codex_sessions_dir = old_codex_sessions
   vim.g.luanphan_cursor_sessions_dir = old_cursor_sessions
   vim.g.luanphan_claude_sessions_dir = old_claude_sessions
+  vim.g.luanphan_grok_sessions_dir = old_grok_sessions
   vim.g.luanphan_terminal_sessions_dir = old_terminal_sessions
   local source_buf = vim.fn.bufnr(source)
   if source_buf >= 0 and vim.api.nvim_buf_is_valid(source_buf) then
@@ -1280,6 +1283,7 @@ local function test_tiled_agent_workspace_picker(repo, worktree)
     "vim.g.luanphan_codex_sessions_dir = " .. string.format("%q", fixture .. "/codex-sessions"),
     "vim.g.luanphan_cursor_sessions_dir = " .. string.format("%q", fixture .. "/cursor-sessions"),
     "vim.g.luanphan_claude_sessions_dir = " .. string.format("%q", fixture .. "/claude-sessions"),
+    "vim.g.luanphan_grok_sessions_dir = " .. string.format("%q", fixture .. "/grok-sessions"),
     "vim.g.luanphan_terminal_sessions_dir = " .. string.format("%q", fixture .. "/terminal-sessions"),
     "local destination = " .. string.format("%q", worktree),
   }

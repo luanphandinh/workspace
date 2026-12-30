@@ -53,6 +53,16 @@ install_cursor_cli() {
   curl https://cursor.com/install -fsS | bash
 }
 
+install_grok_cli() {
+  if has_cmd grok; then
+    return
+  fi
+
+  need_cmd curl
+  mkdir -p "$bin_dir"
+  curl -fsSL https://x.ai/cli/unified/install.sh | bash
+}
+
 install_codex_cli() {
   if has_cmd codex && [ -x "$codex_standalone" ]; then
     return
@@ -112,6 +122,7 @@ install_all() {
   install_npm_cli claude @anthropic-ai/claude-code
   install_codex_cli
   install_cursor_cli
+  install_grok_cli
 }
 
 verify_all() {
@@ -121,10 +132,13 @@ verify_all() {
   pid_codex=$!
   verify_cli cursor-agent &
   pid_cursor=$!
+  verify_cli grok &
+  pid_grok=$!
   status=0
   wait "$pid_claude" || status=1
   wait "$pid_codex" || status=1
   wait "$pid_cursor" || status=1
+  wait "$pid_grok" || status=1
   return "$status"
 }
 

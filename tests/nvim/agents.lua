@@ -236,10 +236,11 @@ local function test_default_agent_setting()
     local selected = false
     container.select = function(title, choices, on_select)
       assert_true(title == "Default Agent", "default-agent picker has the wrong title")
-      assert_true(#choices == 3, "default-agent picker did not list every agent")
+      assert_true(#choices == 4, "default-agent picker did not list every agent")
       assert_true(choices[1].id == "codex", "default-agent picker did not list Codex first")
       assert_true(choices[2].id == "cursor", "default-agent picker omitted Cursor")
       assert_true(choices[3].id == "claude", "default-agent picker omitted Claude")
+      assert_true(choices[4].id == "grok", "default-agent picker omitted Grok")
       assert_true(choices[1].display == "codex (current)", "default-agent picker did not mark the current agent")
       selected = true
       on_select(choices[2])
@@ -944,10 +945,12 @@ local function test_agent_keys_invoke_cli_commands()
   local old_log = vim.env.NVIM_AGENT_SMOKE_LOG
   local agents = require("luanphan.agents.main")
   local original_default_file = vim.g.luanphan_default_agent_file
+  local original_grok_sessions = vim.g.luanphan_grok_sessions_dir
   local default_file = temp_root .. "/agent-cli-default"
   vim.env.PATH = shim_dir .. ":" .. old_path
   vim.env.NVIM_AGENT_SMOKE_LOG = log
   vim.g.luanphan_default_agent_file = default_file
+  vim.g.luanphan_grok_sessions_dir = temp_root .. "/agent-cli-grok-sessions"
   vim.fn.delete(vim.g.luanphan_recent_paths_file)
   vim.fn.delete(default_file)
   local expected_recent_folder = vim.fn.getcwd()
@@ -979,6 +982,9 @@ local function test_agent_keys_invoke_cli_commands()
       end, 3000)
       assert_agent_float(vim.api.nvim_get_current_win(), item.command .. " terminal")
       close_agent_terminals()
+      for _, saved in ipairs(agents.sessions.list()) do
+        agents.sessions.forget(saved.kind, saved.thread_id)
+      end
     end
     assert_true(plugin_loaded("luanphan-codex-agent"), "shared agent mapping did not lazy-load")
     local recent = require("luanphan.recent_paths").entries()
@@ -1000,6 +1006,7 @@ local function test_agent_keys_invoke_cli_commands()
   vim.env.PATH = old_path
   vim.env.NVIM_AGENT_SMOKE_LOG = old_log
   vim.g.luanphan_default_agent_file = original_default_file
+  vim.g.luanphan_grok_sessions_dir = original_grok_sessions
   vim.fn.delete(default_file)
   close_agent_terminals()
   assert_true(ok, tostring(err))
@@ -1139,6 +1146,16 @@ local function write_fake_agent(root, agent, ids)
       'printf "\\033]0;✳ Example %s\\007" "${id##*-}"',
       "exec cat",
     })
+  elseif agent == "grok" then
+    write_executable(root .. "/bin/grok", {
+      "#!/bin/sh",
+      'id="$2"',
+      'printf "%s|%s|%s\\n" "$1" "$(pwd -P)" "$2" >> "$TEST_AGENT_LOG"',
+      'printf "\\033]0;Example %s\\007" "${id##*-}"',
+      "while IFS= read -r phase; do",
+      '  case "$phase" in working|done|blocked|idle) printf "\\033]7501;state=%s:app=grok\\007" "$phase" ;; esac',
+      "done",
+    })
   else
     write_executable(root .. "/bin/cursor-agent", {
       "#!/bin/sh",
@@ -1188,9 +1205,11 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "local agent = " .. string.format("%q", agent),
     "local resume = " .. string.format("%q", agent == "codex" and "resume" or "--resume"),
     "local first, second = " .. string.format("%q, %q", first, second),
+    "if vim.fn.filereadable(root .. '/ids') == 1 then local ids = vim.fn.readfile(root .. '/ids'); first, second = ids[1], ids[2] end",
     "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
     "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
     "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_grok_sessions_dir = root .. '/grok-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.g.luanphan_default_agent_file = root .. '/default'",
     "vim.g.luanphan_recent_paths_file = root .. '/recent'",
@@ -1233,10 +1252,24 @@ local function test_agent_sidebar_restore(repo, agent, backend)
   }
   run(vim.list_extend({
     "local sessions = require('luanphan.agents.main').sessions",
+    "local uuid = require('luanphan.view_container.uuid')",
+    "local created = {}",
     "for _, id in ipairs({ first, second }) do",
     "  vim.env.TEST_AGENT_THREAD = id",
     "  local buf = assert(agents.new(agent))",
-    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_thread_id == id end), 'missing exact thread ID')",
+    "  if agent == 'grok' then",
+    "    assert(vim.wait(3000, function()",
+    "      return uuid.is_valid(vim.b[buf].luanphan_view_thread_id) and (vim.b[buf].term_title or ''):find('Example', 1, true)",
+    "    end), 'missing generated grok session ID or title')",
+    "    created[#created + 1] = vim.b[buf].luanphan_view_thread_id",
+    "  else",
+    "    assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_thread_id == id end), 'missing exact thread ID')",
+    "  end",
+    "end",
+    "if agent == 'grok' then",
+    "  first, second = created[1], created[2]",
+    "  assert(first ~= second, 'two new grok panes reused the same session ID')",
+    "  vim.fn.writefile({ first, second }, root .. '/ids')",
     "end",
     "assert(#sessions.list() == 2, 'both same-directory threads should be saved')",
   }, vim.list_extend(stored, { "os.exit(0)" })))
@@ -1263,8 +1296,9 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "assert(vim.b.luanphan_view_thread_id == second, 'did not resume the most recent thread')",
     "local rows = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(sidebar), 0, -1, false)",
     "local selected",
+    "local expected_first_title = 'Example ' .. first:match('[^-]+$')",
     "for i, line in ipairs(rows) do",
-    "  if vim.trim(line) == 'Example 000000000001' then selected = i end",
+    "  if vim.trim(line) == expected_first_title then selected = i end",
     "end",
     "assert(selected, 'saved thread was missing from the sidebar')",
     "vim.cmd.stopinsert()",
@@ -1279,7 +1313,17 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "assert(vim.wait(3000, function()",
     "  return (vim.b.term_title or ''):find('Example', 1, true)",
     "end), 'missing agent title')",
-    "assert(require('luanphan.view_container').tab_label(vim.api.nvim_get_current_buf()) == 'Example 000000000001', 'unexpected agent tab label')",
+    "assert(require('luanphan.view_container').tab_label(vim.api.nvim_get_current_buf()) == expected_first_title, 'unexpected agent tab label')",
+    "if agent == 'grok' then",
+    "  local send = require('luanphan.view_container.terminal').send",
+    "  local buf = vim.api.nvim_get_current_buf()",
+    "  send(buf, 'working\\n')",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'working' end), 'Grok has no working status')",
+    "  send(buf, 'done\\n')",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'done' end), 'Grok has no done status')",
+    "  send(buf, 'blocked\\n')",
+    "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'blocked' end), 'Grok has no blocked status')",
+    "end",
     "if agent == 'cursor' then",
     "  local send = require('luanphan.view_container.terminal').send",
     "  local buf = vim.api.nvim_get_current_buf()",
@@ -2010,6 +2054,7 @@ local function test_reports_kept_while_reattaching(repo)
   write(script, {
     "local root = " .. string.format("%q", root),
     "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_grok_sessions_dir = root .. '/grok-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.g.luanphan_default_agent_file = root .. '/default'",
     "vim.g.luanphan_recent_paths_file = root .. '/recent'",
@@ -2074,6 +2119,7 @@ local function test_agent_workspaces_resume(repo, agent, backend)
     "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
     "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
     "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_grok_sessions_dir = root .. '/grok-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.g.luanphan_default_agent_file = root .. '/default'",
     "vim.g.luanphan_recent_paths_file = root .. '/recent'",
@@ -2210,6 +2256,7 @@ local function test_panel_shell_sessions(repo)
     "vim.g.luanphan_codex_sessions_dir = root .. '/codex-state'",
     "vim.g.luanphan_cursor_sessions_dir = root .. '/cursor-state'",
     "vim.g.luanphan_claude_sessions_dir = root .. '/claude-state'",
+    "vim.g.luanphan_grok_sessions_dir = root .. '/grok-state'",
     "vim.g.luanphan_terminal_sessions_dir = root .. '/terminal-state'",
     "vim.env.PATH = root .. '/bin:' .. vim.env.PATH",
     "vim.env.ENV = nil",

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Starts Grok in an editor pane. A saved session resumes by id; a new pane gets a fresh UUID
+# passed via --session-id and reported to the pane's terminal so the pane can resume it after
+# a restart.
+if [ "$#" -gt 0 ]; then
+  exec grok "$@"
+fi
+
+if [ -r /proc/sys/kernel/random/uuid ]; then
+  id=$(cat /proc/sys/kernel/random/uuid)
+else
+  id=$(uuidgen | tr 'A-F' 'a-f')
+fi
+
+printf '\033]39001;grok-session=%s\007' "$id"
+exec grok --session-id "$id"

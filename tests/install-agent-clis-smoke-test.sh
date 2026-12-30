@@ -10,7 +10,7 @@ home_dir="$tmp_dir/home"
 install_dir="$tmp_dir/install-bin"
 mkdir -p "$fake_bin" "$home_dir" "$install_dir"
 
-for cmd in claude cursor-agent; do
+for cmd in claude cursor-agent grok; do
   printf '%s\n' '#!/usr/bin/env sh' 'exit 0' > "$fake_bin/$cmd"
   chmod +x "$fake_bin/$cmd"
 done
