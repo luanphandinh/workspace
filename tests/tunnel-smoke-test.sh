@@ -20,6 +20,10 @@ cleanup() {
 		kill "$bridge_pid" 2>/dev/null || true
 		wait "$bridge_pid" 2>/dev/null || true
 	fi
+	if [ -n "${disabled_pid:-}" ]; then
+		kill "$disabled_pid" 2>/dev/null || true
+		wait "$disabled_pid" 2>/dev/null || true
+	fi
 	if [ "$cleanup_status" -ne 0 ]; then
 		for diagnostic in bridge.log linux-bridge.log connect.log; do
 			if [ -f "$test_tmp_dir/$diagnostic" ]; then
@@ -145,6 +149,170 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1]))) as connection:
     response = connection.makefile("rb").readline()
 assert response.startswith(b"ERROR authentication failed")
 PY
+
+exec_out=$(HOME="$fakehome" "$fakehome/bin/tunnel" exec --env TUNNEL_TEST_VAR=hello --cwd "$test_tmp_dir" -- python3 -c 'import os, sys; print(os.environ["TUNNEL_TEST_VAR"] + ":" + os.path.realpath(os.getcwd())); print("err:ok", file=sys.stderr)' 2>"$test_tmp_dir/exec.err")
+expected_cwd=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$test_tmp_dir")
+test "$exec_out" = "hello:$expected_cwd"
+grep -Fx 'err:ok' "$test_tmp_dir/exec.err" >/dev/null
+
+stdin_out=$(printf 'alpha\nbeta\n' | HOME="$fakehome" "$fakehome/bin/tunnel" exec -- python3 -c 'import sys; sys.stdout.write(sys.stdin.read().upper())')
+test "$stdin_out" = "$(printf 'ALPHA\nBETA')"
+
+sh_out=$(HOME="$fakehome" "$fakehome/bin/tunnel" exec --sh 'printf "one\ntwo\n" | wc -l | tr -d " "')
+test "$sh_out" = "2"
+
+set +e
+HOME="$fakehome" "$fakehome/bin/tunnel" exec -- python3 -c 'import sys; sys.exit(42)'
+exec_rc=$?
+HOME="$fakehome" "$fakehome/bin/tunnel" exec -- definitely-missing-tunnel-command-xyz 2>/dev/null
+missing_rc=$?
+HOME="$fakehome" "$fakehome/bin/tunnel" exec --timeout 0.2 -- python3 -c 'import time; time.sleep(5)' 2>/dev/null
+timeout_rc=$?
+set -e
+test "$exec_rc" -eq 42
+test "$missing_rc" -eq 127
+test "$timeout_rc" -eq 124
+
+proxy_url_out=$(HOME="$fakehome" "$fakehome/bin/tunnel" proxy-url)
+test "$proxy_url_out" = "http://tunnel:$token@127.0.0.1:$port"
+
+HOME="$fakehome" "$fakehome/bin/tunnel" proxy-env > "$test_tmp_dir/proxy-env.sh"
+(
+	. "$test_tmp_dir/proxy-env.sh"
+	test "$http_proxy" = "$proxy_url_out"
+	test "$HTTPS_PROXY" = "$proxy_url_out"
+	case ",$NO_PROXY," in
+		*",127.0.0.1,"*) ;;
+		*) exit 1 ;;
+	esac
+	eval "$(HOME="$fakehome" "$fakehome/bin/tunnel" proxy-env --unset)"
+	test -z "${http_proxy:-}"
+	test -z "${HTTPS_PROXY:-}"
+)
+
+python3 - "$fakehome" "$port" "$token" <<'PY'
+import base64
+import http.server
+import socket
+import subprocess
+import sys
+import threading
+
+fakehome, proxy_port, token = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+
+class TargetHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = f"GET:{self.path}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        payload = self.rfile.read(length)
+        body = b"POST:" + payload
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+target_port = server.server_address[1]
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+
+try:
+    # 1. Plain HTTP GET & POST via `tunnel with-proxy` (bypassing NO_PROXY for 127.0.0.1 using explicit proxy URL)
+    get_res = subprocess.check_output(
+        [
+            f"{fakehome}/bin/tunnel",
+            "with-proxy",
+            "python3",
+            "-c",
+            (
+                "import os, urllib.request; "
+                "opener = urllib.request.build_opener(urllib.request.ProxyHandler({'http': os.environ['http_proxy']})); "
+                f"print(opener.open('http://127.0.0.1:{target_port}/hello?x=1').read().decode()); "
+                f"req = urllib.request.Request('http://127.0.0.1:{target_port}/submit', data=b'payload-123'); "
+                "print(opener.open(req).read().decode())"
+            ),
+        ],
+        env={"HOME": fakehome, "PATH": "/usr/bin:/bin"},
+        text=True,
+    )
+    assert get_res.splitlines() == ["GET:/hello?x=1", "POST:payload-123"], get_res
+
+    # 2. CONNECT tunnel with valid Basic Proxy-Authorization
+    auth = base64.b64encode(f"tunnel:{token}".encode()).decode()
+    with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as sock:
+        sock.sendall(
+            f"CONNECT 127.0.0.1:{target_port} HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{target_port}\r\n"
+            f"Proxy-Authorization: Basic {auth}\r\n\r\n".encode()
+        )
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += sock.recv(1024)
+        assert head.startswith(b"HTTP/1.1 200 "), head
+        sock.sendall(f"GET /via-connect HTTP/1.1\r\nHost: 127.0.0.1:{target_port}\r\nConnection: close\r\n\r\n".encode())
+        resp = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            resp += chunk
+        assert resp.endswith(b"GET:/via-connect"), resp
+
+    # 3. Unauthenticated and wrong-token CONNECT rejected with 407
+    for hdr in ("", "Proxy-Authorization: Basic " + base64.b64encode(b"tunnel:wrong").decode() + "\r\n"):
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as sock:
+            sock.sendall(
+                f"CONNECT 127.0.0.1:{target_port} HTTP/1.1\r\nHost: 127.0.0.1:{target_port}\r\n{hdr}\r\n".encode()
+            )
+            line = sock.makefile("rb").readline()
+            assert line.startswith(b"HTTP/1.1 407 "), line
+finally:
+    server.shutdown()
+    server.server_close()
+PY
+
+disabled_port=$($repo_root/bin/.tunnel-bridge allocate --count 1)
+disabled_token=$($repo_root/bin/.tunnel-bridge token)
+"$repo_root/bin/.tunnel-bridge" serve \
+	--listen-port "$disabled_port" \
+	--token "$disabled_token" \
+	--opener /usr/bin/true \
+	--control-socket "$test_tmp_dir/control" \
+	--ssh-host example-host \
+	--clipboard-backend none \
+	--no-exec \
+	--no-proxy \
+	2> "$test_tmp_dir/disabled-bridge.log" &
+disabled_pid=$!
+"$repo_root/bin/.tunnel-bridge" wait --port "$disabled_port" --timeout 10
+if "$repo_root/bin/.tunnel-bridge" request-exec --port "$disabled_port" --token "$disabled_token" -- /usr/bin/true 2>/dev/null; then
+	kill "$disabled_pid" 2>/dev/null || true
+	exit 1
+fi
+python3 - "$disabled_port" "$disabled_token" <<'PY'
+import base64
+import socket
+import sys
+
+port, token = int(sys.argv[1]), sys.argv[2]
+auth = base64.b64encode(f"tunnel:{token}".encode()).decode()
+with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    sock.sendall(f"CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost: 127.0.0.1:80\r\nProxy-Authorization: Basic {auth}\r\n\r\n".encode())
+    line = sock.makefile("rb").readline()
+assert line.startswith(b"HTTP/1.1 403 "), line
+PY
+kill "$disabled_pid"
+wait "$disabled_pid" 2>/dev/null || true
+disabled_pid=
 
 mkdir -p "$fakehome/.cache/workspace-tunnel/outgoing"
 printf '%s\n%s\n%s\n%s\n%s\n' \

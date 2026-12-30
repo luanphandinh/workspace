@@ -44,6 +44,17 @@ set -eu
 #   Tmux and Neovim adapters paste the remote path into Codex, using
 #   `[Image: <remote-path>]` for raw images.
 #
+# Exec flow:
+#   tunnel exec [options] [--] <command> [args...] -> reverse SSH forward ->
+#   local bridge -> local subprocess with stdin/stdout/stderr and exit code
+#   streamed back over the authenticated tunnel.
+#
+# HTTP/HTTPS proxy flow:
+#   The same local bridge port also serves an HTTP/HTTPS CONNECT proxy
+#   authenticated with Basic Proxy-Authorization (`tunnel:<token>`). Remote
+#   commands can route through the client's network without hardcoded ports via
+#   `tunnel with-proxy <cmd...>` or `eval "$(tunnel proxy-env)"`.
+#
 # `tunnel status` inspects both directions. Outgoing entries are validated
 # against their process and SSH control socket. An incoming entry is validated
 # by an authenticated ping through its registered reverse port. The internal
@@ -60,11 +71,23 @@ usage() {
 		'  status                        Show outgoing and incoming connections' \
 		'  open URL [URL...]             Open URLs on the connected client' \
 		'  paste                         Save a copied file, directory, or image remotely' \
+		'  exec [options] [--] CMD...    Run a command on the connected client' \
+		'  proxy-url                     Print the authenticated HTTP/HTTPS proxy URL' \
+		'  proxy-env [--unset]           Print shell exports for routing through the client proxy' \
+		'  with-proxy [--] CMD...        Run a local command with client proxy env vars set' \
 		'  help                          Show this help' \
 		'' \
 		'Connect options:' \
+		'      --no-exec                 Disable remote command execution through this tunnel' \
+		'      --no-proxy                Disable HTTP/HTTPS proxy requests through this tunnel' \
 		'      --trace                   Print every shell command as it executes' \
-		'      --ssh-verbose             Stream verbose SSH diagnostics'
+		'      --ssh-verbose             Stream verbose SSH diagnostics' \
+		'' \
+		'Exec options:' \
+		'      --cwd <dir>               Working directory on the connected client' \
+		'      --env KEY=VALUE           Extra environment variable (repeatable)' \
+		'      --sh                      Run through /bin/sh -c on the connected client' \
+		'      --timeout <seconds>       Fail if the client command exceeds this duration'
 }
 
 if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -235,12 +258,110 @@ paste_clipboard() {
 		--output-dir "$state_dir/clipboard-items"
 }
 
+exec_client() {
+	[ "$#" -gt 0 ] || {
+		printf '%s\n' 'Usage: tunnel exec [options] [--] CMD [ARGS...]' >&2
+		exit 2
+	}
+	load_incoming || {
+		printf '%s\n' 'tunnel: no client is connected' >&2
+		exit 1
+	}
+	exec "$bridge" request-exec \
+		--port "$tunnel_port" \
+		--token "$tunnel_token" \
+		"$@"
+}
+
+shell_quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+merged_no_proxy() {
+	existing=${NO_PROXY:-${no_proxy:-}}
+	result=$existing
+	for item in localhost 127.0.0.1 ::1; do
+		case ",$result," in
+			*",$item,"*) ;;
+			*) result=${result:+$result,}$item ;;
+		esac
+	done
+	printf '%s' "$result"
+}
+
+proxy_url() {
+	[ "$#" -eq 0 ] || {
+		printf '%s\n' 'Usage: tunnel proxy-url' >&2
+		exit 2
+	}
+	load_incoming || {
+		printf '%s\n' 'tunnel: no client is connected' >&2
+		exit 1
+	}
+	printf 'http://tunnel:%s@127.0.0.1:%s\n' "$tunnel_token" "$tunnel_port"
+}
+
+proxy_env() {
+	if [ "$#" -eq 1 ] && [ "$1" = "--unset" ]; then
+		printf '%s\n' 'unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY'
+		return 0
+	fi
+	[ "$#" -eq 0 ] || {
+		printf '%s\n' 'Usage: tunnel proxy-env [--unset]' >&2
+		exit 2
+	}
+	load_incoming || {
+		printf '%s\n' 'tunnel: no client is connected' >&2
+		exit 1
+	}
+	url="http://tunnel:$tunnel_token@127.0.0.1:$tunnel_port"
+	quoted_url=$(shell_quote "$url")
+	quoted_no_proxy=$(shell_quote "$(merged_no_proxy)")
+	printf 'export http_proxy=%s\n' "$quoted_url"
+	printf 'export https_proxy=%s\n' "$quoted_url"
+	printf 'export all_proxy=%s\n' "$quoted_url"
+	printf 'export HTTP_PROXY=%s\n' "$quoted_url"
+	printf 'export HTTPS_PROXY=%s\n' "$quoted_url"
+	printf 'export ALL_PROXY=%s\n' "$quoted_url"
+	printf 'export no_proxy=%s\n' "$quoted_no_proxy"
+	printf 'export NO_PROXY=%s\n' "$quoted_no_proxy"
+}
+
+with_proxy() {
+	if [ "${1:-}" = "--" ]; then
+		shift
+	fi
+	[ "$#" -gt 0 ] || {
+		printf '%s\n' 'Usage: tunnel with-proxy [--] CMD [ARGS...]' >&2
+		exit 2
+	}
+	load_incoming || {
+		printf '%s\n' 'tunnel: no client is connected' >&2
+		exit 1
+	}
+	url="http://tunnel:$tunnel_token@127.0.0.1:$tunnel_port"
+	no_proxy_val=$(merged_no_proxy)
+	http_proxy=$url \
+	https_proxy=$url \
+	all_proxy=$url \
+	HTTP_PROXY=$url \
+	HTTPS_PROXY=$url \
+	ALL_PROXY=$url \
+	no_proxy=$no_proxy_val \
+	NO_PROXY=$no_proxy_val \
+		exec "$@"
+}
+
 connect_host() {
 	trace=0
 	ssh_verbose=
+	no_exec_flag=
+	no_proxy_flag=
 	ssh_host=
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
+			--no-exec) no_exec_flag=--no-exec; shift ;;
+			--no-proxy) no_proxy_flag=--no-proxy; shift ;;
 			--trace) trace=1; shift ;;
 			--ssh-verbose) ssh_verbose=-v; shift ;;
 			-h|--help) usage; exit 0 ;;
@@ -337,7 +458,9 @@ connect_host() {
 		--opener "$opener" \
 		--control-socket "$control_socket" \
 		--ssh-host "$ssh_host" \
-		--clipboard-backend "$clipboard_backend" &
+		--clipboard-backend "$clipboard_backend" \
+		${no_exec_flag:+"$no_exec_flag"} \
+		${no_proxy_flag:+"$no_proxy_flag"} &
 	bridge_pid=$!
 	"$bridge" wait --port "$local_port" --timeout 3
 
@@ -394,6 +517,10 @@ case "$command" in
 		[ "$#" -eq 0 ] || { printf '%s\n' 'Usage: tunnel paste' >&2; exit 2; }
 		paste_clipboard
 		;;
+	exec) exec_client "$@" ;;
+	proxy-url) proxy_url "$@" ;;
+	proxy-env) proxy_env "$@" ;;
+	with-proxy) with_proxy "$@" ;;
 	help|-h|--help) usage ;;
 	_register) register_incoming ;;
 	_unregister) unregister_incoming ;;

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import json
 import os
 import posixpath
 import secrets
+import select
 import shutil
+import signal
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import tarfile
@@ -16,9 +20,30 @@ import time
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 
-MAX_REQUEST_BYTES = 16 * 1024
+MAX_REQUEST_BYTES = 256 * 1024
+MAX_PROXY_HEADER_BYTES = 64 * 1024
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+HTTP_PROXY_METHODS = {
+    "CONNECT",
+    "GET",
+    "POST",
+    "PUT",
+    "DELETE",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "TRACE",
+}
+HOP_BY_HOP_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+}
+FRAME_HEADER = struct.Struct("!cI")
+EXIT_CODE_STRUCT = struct.Struct("!i")
 
 MACOS_CLIPBOARD_IMAGE = r"""
 import AppKit
@@ -293,6 +318,434 @@ def allocate_port():
         return current.getsockname()[1]
 
 
+class SocketReader:
+    def __init__(self, connection, initial=b""):
+        self.connection = connection
+        self.buffer = bytearray(initial)
+
+    def read_exact(self, size):
+        while len(self.buffer) < size:
+            chunk = self.connection.recv(max(4096, size - len(self.buffer)))
+            if not chunk:
+                return None
+            self.buffer.extend(chunk)
+        result = bytes(self.buffer[:size])
+        del self.buffer[:size]
+        return result
+
+
+def send_frame(connection, kind, payload=b"", lock=None):
+    packet = FRAME_HEADER.pack(kind, len(payload)) + payload
+    if lock is not None:
+        with lock:
+            connection.sendall(packet)
+    else:
+        connection.sendall(packet)
+
+
+def read_frame(reader):
+    header = reader.read_exact(FRAME_HEADER.size)
+    if header is None:
+        return None, None
+    kind, length = FRAME_HEADER.unpack(header)
+    if length > 16 * 1024 * 1024:
+        raise ValueError("exec frame exceeds maximum size")
+    payload = b"" if length == 0 else reader.read_exact(length)
+    if payload is None:
+        return None, None
+    return kind, payload
+
+
+def terminate_process_group(process):
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        try:
+            process.terminate()
+        except OSError:
+            return
+    deadline = time.monotonic() + 2.0
+    while process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+
+def handle_exec(connection, initial_bytes, encoded_payload, args):
+    send_lock = threading.Lock()
+    try:
+        if args.no_exec:
+            raise ValueError("remote exec is disabled on this tunnel")
+        raw = base64.urlsafe_b64decode(encoded_payload.encode("ascii"))
+        spec = json.loads(raw.decode("utf-8"))
+        if not isinstance(spec, dict):
+            raise ValueError("invalid exec payload")
+        argv = spec.get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(item, str) for item in argv):
+            raise ValueError("exec requires a non-empty command")
+        use_shell = bool(spec.get("shell", False))
+        cwd = spec.get("cwd")
+        if cwd is None:
+            resolved_cwd = os.path.expanduser("~")
+        elif isinstance(cwd, str) and cwd:
+            resolved_cwd = os.path.abspath(os.path.expanduser(cwd))
+        else:
+            raise ValueError("invalid cwd")
+        if not os.path.isdir(resolved_cwd):
+            raise ValueError(f"cwd does not exist: {resolved_cwd}")
+
+        extra_env = spec.get("env") or {}
+        if not isinstance(extra_env, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in extra_env.items()
+        ):
+            raise ValueError("invalid env map")
+        env = os.environ.copy()
+        env.update(extra_env)
+
+        timeout = spec.get("timeout")
+        if timeout is not None:
+            if not isinstance(timeout, (int, float)) or timeout <= 0:
+                raise ValueError("timeout must be a positive number")
+
+        command = ["/bin/sh", "-c", " ".join(argv)] if use_shell else argv
+        log("Command", f"exec {' '.join(command)}")
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=resolved_cwd,
+            env=env,
+            start_new_session=True,
+        )
+    except FileNotFoundError as error:
+        send_frame(connection, b"F", f"command not found: {error.filename or argv[0]}".encode("utf-8"), send_lock)
+        return
+    except (OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError) as error:
+        send_frame(connection, b"F", str(error).encode("utf-8", errors="replace"), send_lock)
+        return
+
+    timed_out = threading.Event()
+    timer = None
+    if timeout is not None:
+        def on_timeout():
+            timed_out.set()
+            terminate_process_group(process)
+
+        timer = threading.Timer(timeout, on_timeout)
+        timer.daemon = True
+        timer.start()
+
+    def forward_stream(stream, frame_type):
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                send_frame(connection, frame_type, chunk, send_lock)
+        except OSError:
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def forward_stdin():
+        reader = SocketReader(connection, initial_bytes)
+        try:
+            while True:
+                kind, data = read_frame(reader)
+                if kind is None:
+                    if process.poll() is None:
+                        terminate_process_group(process)
+                    break
+                if kind == b"I":
+                    if process.stdin is not None:
+                        try:
+                            process.stdin.write(data)
+                            process.stdin.flush()
+                        except OSError:
+                            pass
+                elif kind == b"E":
+                    break
+        except (OSError, ValueError):
+            if process.poll() is None:
+                terminate_process_group(process)
+        finally:
+            if process.stdin is not None:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+
+    stdout_thread = threading.Thread(target=forward_stream, args=(process.stdout, b"O"), daemon=True)
+    stderr_thread = threading.Thread(target=forward_stream, args=(process.stderr, b"R"), daemon=True)
+    stdin_thread = threading.Thread(target=forward_stdin, daemon=True)
+    stdout_thread.start()
+    stderr_thread.start()
+    stdin_thread.start()
+
+    try:
+        returncode = process.wait()
+        stdout_thread.join()
+        stderr_thread.join()
+        if timer is not None:
+            timer.cancel()
+        if timed_out.is_set():
+            send_frame(connection, b"R", b"tunnel exec: command timed out\n", send_lock)
+            send_frame(connection, b"X", EXIT_CODE_STRUCT.pack(124), send_lock)
+        else:
+            send_frame(connection, b"X", EXIT_CODE_STRUCT.pack(returncode), send_lock)
+    except OSError:
+        terminate_process_group(process)
+    finally:
+        if timer is not None:
+            timer.cancel()
+
+
+def send_http_error(connection, status_line, body="", extra_headers=()):
+    encoded_body = body.encode("utf-8") if isinstance(body, str) else body
+    headers = [f"HTTP/1.1 {status_line}"]
+    headers.extend(extra_headers)
+    headers.append(f"Content-Length: {len(encoded_body)}")
+    headers.append("Connection: close")
+    payload = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + encoded_body
+    try:
+        connection.sendall(payload)
+    except OSError:
+        pass
+
+
+def verify_proxy_auth(headers, expected_token):
+    raw_auth = None
+    for name, value in headers:
+        if name.lower() == "proxy-authorization":
+            raw_auth = value.strip()
+            break
+    if not raw_auth:
+        return False
+    scheme, _, credential = raw_auth.partition(" ")
+    if scheme.lower() != "basic" or not credential:
+        return False
+    try:
+        decoded = base64.b64decode(credential.strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeError):
+        return False
+    username, separator, password = decoded.partition(":")
+    if not separator or username != "tunnel":
+        return False
+    return secrets.compare_digest(password, expected_token)
+
+
+def parse_connect_target(target):
+    if target.startswith("["):
+        closing = target.find("]")
+        if closing == -1:
+            raise ValueError("invalid IPv6 CONNECT target")
+        host = target[1:closing]
+        remainder = target[closing + 1 :]
+        if not remainder.startswith(":"):
+            raise ValueError("CONNECT target requires a port")
+        port_text = remainder[1:]
+    else:
+        host, separator, port_text = target.rpartition(":")
+        if not separator:
+            host, port_text = target, "443"
+    if not host or not port_text.isdigit():
+        raise ValueError("invalid CONNECT host or port")
+    port = int(port_text)
+    if port < 1 or port > 65535:
+        raise ValueError("CONNECT port out of range")
+    return host, port
+
+
+def relay_sockets(client_sock, upstream_sock, close_on_upstream_eof=False):
+    client_open = True
+    upstream_open = True
+    try:
+        while client_open or upstream_open:
+            watched = []
+            if client_open:
+                watched.append(client_sock)
+            if upstream_open:
+                watched.append(upstream_sock)
+            if not watched:
+                break
+            readable, _, _ = select.select(watched, [], [], 60.0)
+            if not readable:
+                continue
+            for current in readable:
+                target = upstream_sock if current is client_sock else client_sock
+                try:
+                    chunk = current.recv(65536)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    if current is client_sock:
+                        client_open = False
+                        try:
+                            upstream_sock.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                    else:
+                        upstream_open = False
+                        try:
+                            client_sock.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                        if close_on_upstream_eof:
+                            return
+                else:
+                    try:
+                        target.sendall(chunk)
+                    except OSError:
+                        return
+    finally:
+        try:
+            upstream_sock.close()
+        except OSError:
+            pass
+
+
+def handle_http_proxy(connection, initial_bytes, args):
+    if args.no_proxy:
+        send_http_error(connection, "403 Forbidden", "HTTP proxy is disabled on this tunnel\n")
+        return
+
+    buffer = bytearray(initial_bytes)
+    delimiter = b"\r\n\r\n"
+    while delimiter not in buffer and b"\n\n" not in buffer:
+        if len(buffer) >= MAX_PROXY_HEADER_BYTES:
+            send_http_error(connection, "431 Request Header Fields Too Large")
+            return
+        chunk = connection.recv(min(4096, MAX_PROXY_HEADER_BYTES - len(buffer)))
+        if not chunk:
+            return
+        buffer.extend(chunk)
+
+    if delimiter in buffer:
+        head_bytes, rest = bytes(buffer).split(delimiter, 1)
+    else:
+        head_bytes, rest = bytes(buffer).split(b"\n\n", 1)
+
+    try:
+        head_text = head_bytes.decode("iso-8859-1")
+    except UnicodeError:
+        send_http_error(connection, "400 Bad Request")
+        return
+
+    lines = head_text.splitlines()
+    if not lines:
+        send_http_error(connection, "400 Bad Request")
+        return
+    parts = lines[0].split()
+    if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+        send_http_error(connection, "400 Bad Request")
+        return
+    method, target, version = parts
+    method_upper = method.upper()
+
+    headers = []
+    for raw_line in lines[1:]:
+        if ":" not in raw_line:
+            continue
+        name, value = raw_line.split(":", 1)
+        headers.append((name.strip(), value.strip()))
+
+    if not verify_proxy_auth(headers, args.token):
+        send_http_error(
+            connection,
+            "407 Proxy Authentication Required",
+            "Proxy authentication required\n",
+            extra_headers=('Proxy-Authenticate: Basic realm="workspace-tunnel"',),
+        )
+        return
+
+    if method_upper == "CONNECT":
+        try:
+            host, port = parse_connect_target(target)
+        except ValueError as error:
+            send_http_error(connection, "400 Bad Request", f"{error}\n")
+            return
+        try:
+            upstream = socket.create_connection((host, port), timeout=30)
+            upstream.settimeout(None)
+        except OSError as error:
+            log("Error", f"proxy CONNECT {host}:{port} failed: {error}")
+            send_http_error(connection, "502 Bad Gateway", f"CONNECT failed: {error}\n")
+            return
+        log("Info", f"proxy CONNECT {host}:{port}")
+        try:
+            connection.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if rest:
+                upstream.sendall(rest)
+        except OSError:
+            upstream.close()
+            return
+        relay_sockets(connection, upstream, close_on_upstream_eof=False)
+        return
+
+    parsed = urlsplit(target)
+    if parsed.scheme.lower() != "http" or not parsed.hostname:
+        send_http_error(connection, "400 Bad Request", "proxy requires an absolute http:// URL\n")
+        return
+    try:
+        port = parsed.port or 80
+    except ValueError:
+        send_http_error(connection, "400 Bad Request", "invalid port in URL\n")
+        return
+    host = parsed.hostname
+    origin_path = parsed.path or "/"
+    if parsed.query:
+        origin_path = f"{origin_path}?{parsed.query}"
+
+    forwarded_headers = []
+    has_host = False
+    for name, value in headers:
+        lower = name.lower()
+        if lower in HOP_BY_HOP_HEADERS:
+            continue
+        if lower == "host":
+            has_host = True
+        forwarded_headers.append(f"{name}: {value}")
+    if not has_host:
+        host_header = f"[{host}]" if ":" in host else host
+        if port != 80:
+            host_header = f"{host_header}:{port}"
+        forwarded_headers.insert(0, f"Host: {host_header}")
+    forwarded_headers.append("Connection: close")
+
+    try:
+        upstream = socket.create_connection((host, port), timeout=30)
+        upstream.settimeout(None)
+    except OSError as error:
+        log("Error", f"proxy {method_upper} {host}:{port} failed: {error}")
+        send_http_error(connection, "502 Bad Gateway", f"Upstream connection failed: {error}\n")
+        return
+
+    log("Info", f"proxy {method_upper} {host}:{port}{origin_path}")
+    request_head = (
+        f"{method_upper} {origin_path} {version}\r\n" + "\r\n".join(forwarded_headers) + "\r\n\r\n"
+    ).encode("iso-8859-1")
+    try:
+        upstream.sendall(request_head)
+        if rest:
+            upstream.sendall(rest)
+    except OSError:
+        upstream.close()
+        return
+    relay_sockets(connection, upstream, close_on_upstream_eof=True)
+
+
 def serve(args):
     forwards = {}
     forwards_lock = threading.Lock()
@@ -339,15 +792,24 @@ def serve(args):
         def handle(self):
             payload = bytearray()
             while len(payload) < MAX_REQUEST_BYTES:
-                chunk = self.request.recv(min(1024, MAX_REQUEST_BYTES - len(payload)))
+                chunk = self.request.recv(min(4096, MAX_REQUEST_BYTES - len(payload)))
                 if not chunk:
                     break
                 payload.extend(chunk)
                 if b"\n" in chunk:
                     break
 
+            if not payload:
+                return
+
+            first_line_bytes, has_newline, remainder = bytes(payload).partition(b"\n")
+            first_word = first_line_bytes.split(b" ", 1)[0].decode("ascii", errors="ignore").upper()
+            if first_word in HTTP_PROXY_METHODS and b"HTTP/1." in first_line_bytes:
+                handle_http_proxy(self.request, bytes(payload), args)
+                return
+
             try:
-                line = bytes(payload).split(b"\n", 1)[0].decode("utf-8", errors="strict")
+                line = first_line_bytes.rstrip(b"\r").decode("utf-8", errors="strict")
                 if not line:
                     return
                 prefix, separator, request = line.partition(" ")
@@ -360,6 +822,9 @@ def serve(args):
 
                 if kind == "ping" and not separator:
                     self.request.sendall(b"OK\n")
+                    return
+                if kind == "exec" and separator:
+                    handle_exec(self.request, remainder if has_newline else b"", value, args)
                     return
                 if kind == "clipboard-entry" and not separator:
                     log("Info", "received clipboard entry request")
@@ -546,6 +1011,181 @@ def allocate_ports(args):
             current.close()
 
 
+def parse_exec_argv(argv):
+    port = None
+    token = None
+    cwd = None
+    env_map = {}
+    use_shell = False
+    timeout = None
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        if item == "--":
+            index += 1
+            break
+        if item == "--port":
+            if index + 1 >= len(argv):
+                raise ValueError("--port requires a value")
+            port = int(argv[index + 1])
+            index += 2
+        elif item == "--token":
+            if index + 1 >= len(argv):
+                raise ValueError("--token requires a value")
+            token = argv[index + 1]
+            index += 2
+        elif item == "--cwd":
+            if index + 1 >= len(argv):
+                raise ValueError("--cwd requires a value")
+            cwd = argv[index + 1]
+            index += 2
+        elif item == "--env":
+            if index + 1 >= len(argv) or "=" not in argv[index + 1]:
+                raise ValueError("--env requires KEY=VALUE")
+            key, value = argv[index + 1].split("=", 1)
+            if not key:
+                raise ValueError("--env key cannot be empty")
+            env_map[key] = value
+            index += 2
+        elif item == "--sh":
+            use_shell = True
+            index += 1
+        elif item == "--timeout":
+            if index + 1 >= len(argv):
+                raise ValueError("--timeout requires a positive number of seconds")
+            timeout = float(argv[index + 1])
+            if timeout <= 0:
+                raise ValueError("--timeout must be positive")
+            index += 2
+        elif item.startswith("-"):
+            raise ValueError(f"unknown exec option: {item}")
+        else:
+            break
+
+    command = argv[index:]
+    if port is None or not token:
+        raise ValueError("missing --port or --token")
+    if not command:
+        raise ValueError("missing command to execute")
+    return {
+        "port": port,
+        "token": token,
+        "cwd": cwd,
+        "env": env_map,
+        "shell": use_shell,
+        "timeout": timeout,
+        "argv": command,
+    }
+
+
+def request_exec(raw_argv):
+    try:
+        options = parse_exec_argv(raw_argv)
+    except ValueError as error:
+        log("Error", str(error))
+        raise SystemExit(2)
+
+    spec = {
+        "argv": options["argv"],
+        "shell": options["shell"],
+        "cwd": options["cwd"],
+        "env": options["env"],
+        "timeout": options["timeout"],
+    }
+    encoded = base64.urlsafe_b64encode(json.dumps(spec).encode("utf-8")).decode("ascii")
+    request_line = f"AUTH {options['token']} exec {encoded}\n".encode("ascii")
+    if len(request_line) > MAX_REQUEST_BYTES:
+        log("Error", "exec request exceeds maximum size")
+        raise SystemExit(2)
+
+    try:
+        connection = socket.create_connection(("127.0.0.1", options["port"]), timeout=10)
+    except OSError as error:
+        log("Error", str(error))
+        raise SystemExit(1)
+
+    stop_stdin = threading.Event()
+    try:
+        connection.settimeout(None)
+        connection.sendall(request_line)
+
+        def pump_stdin():
+            try:
+                stdin_fd = sys.stdin.fileno()
+            except (OSError, ValueError):
+                try:
+                    send_frame(connection, b"E")
+                except OSError:
+                    pass
+                return
+            try:
+                while not stop_stdin.is_set():
+                    chunk = os.read(stdin_fd, 65536)
+                    if not chunk:
+                        send_frame(connection, b"E")
+                        return
+                    send_frame(connection, b"I", chunk)
+            except OSError:
+                pass
+
+        stdin_thread = threading.Thread(target=pump_stdin, daemon=True)
+        stdin_thread.start()
+
+        reader = SocketReader(connection)
+        while True:
+            header = reader.read_exact(FRAME_HEADER.size)
+            if header is None:
+                log("Error", "tunnel exec connection closed before command exited")
+                raise SystemExit(1)
+            kind, length = FRAME_HEADER.unpack(header)
+            if kind not in {b"O", b"R", b"X", b"F"}:
+                rest = header + bytes(reader.buffer)
+                try:
+                    connection.settimeout(0.2)
+                    rest += connection.recv(1024)
+                except OSError:
+                    pass
+                message = rest.decode("utf-8", errors="replace").strip().removeprefix("ERROR ")
+                log("Error", message or "invalid tunnel exec response")
+                raise SystemExit(1)
+            if length > 16 * 1024 * 1024:
+                log("Error", "invalid tunnel exec frame length")
+                raise SystemExit(1)
+            payload = b"" if length == 0 else reader.read_exact(length)
+            if payload is None:
+                log("Error", "tunnel exec stream ended early")
+                raise SystemExit(1)
+            if kind == b"O":
+                sys.stdout.buffer.write(payload)
+                sys.stdout.buffer.flush()
+            elif kind == b"R":
+                sys.stderr.buffer.write(payload)
+                sys.stderr.buffer.flush()
+            elif kind == b"F":
+                message = payload.decode("utf-8", errors="replace").strip()
+                log("Error", message or "remote command failed to start")
+                raise SystemExit(127 if message.startswith("command not found:") else 1)
+            elif kind == b"X":
+                if len(payload) != EXIT_CODE_STRUCT.size:
+                    log("Error", "invalid exit code frame")
+                    raise SystemExit(1)
+                (returncode,) = EXIT_CODE_STRUCT.unpack(payload)
+                if returncode < 0:
+                    raise SystemExit(128 + (-returncode))
+                raise SystemExit(returncode & 0xFF)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except OSError as error:
+        log("Error", str(error))
+        raise SystemExit(1)
+    finally:
+        stop_stdin.set()
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+
 def add_request_arguments(parser):
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--token", required=True)
@@ -567,6 +1207,8 @@ def parse_args():
         choices=("macos", "wayland", "x11", "none"),
         default="none",
     )
+    serve_parser.add_argument("--no-exec", action="store_true")
+    serve_parser.add_argument("--no-proxy", action="store_true")
 
     wait_parser = commands.add_parser("wait")
     wait_parser.add_argument("--port", type=int, required=True)
@@ -592,6 +1234,10 @@ def parse_args():
 
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "request-exec":
+        request_exec(sys.argv[2:])
+        return
+
     args = parse_args()
     if args.command == "serve":
         serve(args)
