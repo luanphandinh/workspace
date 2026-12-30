@@ -116,9 +116,9 @@ local function sync_editor_to(from_folder, folder)
   buffers.refire_filetype(loaded)
 
   -- Keep a visible tree in place and switch its root directly (avoids closing/reopening splits
-  -- and resizing floats). When closed, skip scanning entirely until the user opens the tree.
-  local has_tree, tree_api = pcall(require, "nvim-tree.api")
-  if has_tree then
+  -- and resizing floats). When unloaded or closed, skip scanning entirely until opened.
+  local tree_api = package.loaded["nvim-tree.api"]
+  if tree_api then
     local ok, visible = pcall(tree_api.tree.is_visible)
     if ok and visible then pcall(tree_api.tree.change_root, folder) end
   end

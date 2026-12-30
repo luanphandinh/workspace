@@ -13,6 +13,7 @@ vim.o.undofile = true
 vim.o.cursorline = true
 vim.o.scrolloff = 8
 vim.o.signcolumn = "yes" -- always show the signcolumn on the left side
+vim.o.synmaxcol = 300    -- avoid regex syntax stalls on long or minified lines
 vim.o.wrap = false       -- no soft-wrap by default; toggle with <leader>-w or <leader>-W
 vim.o.linebreak = true   -- when wrap is on, break at word boundaries, not mid-word
 require("luanphan.editor_window").remember_defaults()

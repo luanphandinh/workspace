@@ -287,6 +287,7 @@ return {
                 vim.lsp.buf.format({
                   bufnr = bufnr,
                   async = false,
+                  timeout_ms = 500,
                   filter = function(format_client)
                     return format_client.name == client.name
                   end,

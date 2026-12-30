@@ -1,3 +1,5 @@
+if vim.loader then vim.loader.enable() end
+
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
@@ -54,6 +56,20 @@ require("lazy").setup(specs, {
   },
   install = {
     colorscheme = { "gruvbox", "habamax" },
+  },
+  performance = {
+    rtp = {
+      -- Keep netrwPlugin enabled: dependency_tree.lua uses netrw for external files.
+      disabled_plugins = {
+        "gzip",
+        "matchit",
+        "rplugin",
+        "tarPlugin",
+        "tohtml",
+        "tutor",
+        "zipPlugin",
+      },
+    },
   },
 })
 

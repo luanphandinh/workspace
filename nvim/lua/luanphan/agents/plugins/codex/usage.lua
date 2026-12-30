@@ -29,33 +29,61 @@ local function file_stamp(stat)
   return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
 end
 
--- Calls visit(log) for the logs under `dir`, that of the session started last first, until it
--- returns true: sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl, all named by their date.
-local function each_log(dir, depth, visit)
-  local pattern, names = depth > 0 and "^%d+$" or "^rollout%-.*%.jsonl$", {}
-  for name in vim.fs.dir(dir) do
-    if name:match(pattern) then names[#names + 1] = name end
-  end
-  table.sort(names, function(a, b) return a > b end)
-  for _, name in ipairs(names) do
-    local path = dir .. "/" .. name
-    local stop
-    if depth > 0 then stop = each_log(path, depth - 1, visit) else stop = visit(path) end
-    if stop then return true end
-  end
+-- Calls cb(names) with matching entries sorted newest-first without blocking the main thread.
+local function list_dir_async(dir, pattern, cb)
+  uv.fs_scandir(dir, function(err, req)
+    if err or not req then return cb({}) end
+    local names = {}
+    while true do
+      local name = uv.fs_scandir_next(req)
+      if not name then break end
+      if name:match(pattern) then names[#names + 1] = name end
+    end
+    table.sort(names, function(a, b) return a > b end)
+    cb(names)
+  end)
 end
 
-local function log_of(dir, id)
+-- Walks sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl newest-first until `visit(path)`
+-- returns true (or all matching logs are visited), then calls `finish()`.
+local function walk_logs_async(dir, depth, leaf_pattern, visit, finish)
+  local pattern = depth > 0 and "^%d+$" or leaf_pattern
+  list_dir_async(dir, pattern, function(names)
+    local index = 0
+    local function next_entry()
+      index = index + 1
+      local name = names[index]
+      if not name then return finish(false) end
+      local path = dir .. "/" .. name
+      if depth > 0 then
+        walk_logs_async(path, depth - 1, leaf_pattern, visit, function(stopped)
+          if stopped then return finish(true) end
+          next_entry()
+        end)
+      else
+        if visit(path) then return finish(true) end
+        next_entry()
+      end
+    end
+    next_entry()
+  end)
+end
+
+local function find_log_by_id_async(dir, id, cb)
   local known = dir_logs(dir)
-  if known[id] == nil then
-    known[id] = vim.fn.glob(dir .. "/*/*/*/rollout-*-" .. id .. ".jsonl", true, true)[1] or false
-  end
-  return known[id] or nil
+  if known[id] ~= nil then return cb(known[id] or nil) end
+  local leaf = "^rollout%-.*%-" .. id:gsub("%-", "%%-") .. "%.jsonl$"
+  local found
+  walk_logs_async(dir, 3, leaf, function(path)
+    found = path
+    return true
+  end, function()
+    known[id] = found or false
+    cb(found)
+  end)
 end
 
-local function find_limits(fd, size, window)
-  local start = math.max(0, size - window)
-  local text = uv.fs_read(fd, size - start, start) or ""
+local function parse_limits(text, start)
   local lines = vim.split(text, "\n", { plain = true })
   -- When the read starts mid-file, the first line is cut.
   for index = #lines, start > 0 and 2 or 1, -1 do
@@ -67,26 +95,49 @@ local function find_limits(fd, size, window)
   end
 end
 
--- The last limits in a log, and when they were written.
-local function limits_of(path)
-  local stat = uv.fs_stat(path)
-  if not stat then
-    parsed[path] = nil
-    return
-  end
-  local hit = parsed[path]
-  if hit and hit.stamp == file_stamp(stat) then return hit.limits, hit.written end
-  local fd = uv.fs_open(path, "r", 292)
-  if not fd then return end
-  local fstat = uv.fs_fstat(fd) or stat
-  local size = fstat.size or 0
-  local limits, written = find_limits(fd, size, QUICK_TAIL)
-  if not limits and size > QUICK_TAIL then
-    limits, written = find_limits(fd, size, TAIL)
-  end
-  uv.fs_close(fd)
-  parsed[path] = { stamp = file_stamp(fstat), limits = limits, written = written }
-  return limits, written
+-- Reads the tail of a log asynchronously and parses its last rate_limits event.
+local function limits_of_async(path, cb)
+  uv.fs_stat(path, function(stat_err, stat)
+    if stat_err or not stat then
+      parsed[path] = nil
+      return cb(nil, nil)
+    end
+    local stamp = file_stamp(stat)
+    local hit = parsed[path]
+    if hit and hit.stamp == stamp then return cb(hit.limits, hit.written) end
+
+    uv.fs_open(path, "r", 292, function(open_err, fd)
+      if open_err or not fd then return cb(nil, nil) end
+      uv.fs_fstat(fd, function(fstat_err, fstat)
+        local final_stat = (not fstat_err and fstat) or stat
+        local size = final_stat.size or 0
+        local final_stamp = file_stamp(final_stat)
+
+        local function read_window(window, on_parsed)
+          local start = math.max(0, size - window)
+          local length = size - start
+          if length <= 0 then return on_parsed(nil, nil) end
+          uv.fs_read(fd, length, start, function(read_err, text)
+            if read_err or not text then return on_parsed(nil, nil) end
+            vim.schedule(function()
+              on_parsed(parse_limits(text, start))
+            end)
+          end)
+        end
+
+        local function finish(limits, written)
+          uv.fs_close(fd, function() end)
+          parsed[path] = { stamp = final_stamp, limits = limits, written = written }
+          cb(limits, written)
+        end
+
+        read_window(QUICK_TAIL, function(limits, written)
+          if limits or size <= QUICK_TAIL then return finish(limits, written) end
+          read_window(TAIL, finish)
+        end)
+      end)
+    end)
+  end)
 end
 
 local function windows(limits)
@@ -109,26 +160,45 @@ end
 function M.read(done, context)
   local dir = sessions()
   local known = dir_logs(dir)
-  local found
-  local function consider(path, prefer_tie)
-    local limits, written = limits_of(path)
-    if limits and (not found or written > found.written or (prefer_tie and written == found.written)) then
-      found = { limits = limits, written = written }
-    end
-  end
-  local tried = 0
-  each_log(dir, 3, function(path)
+  local id = context and context.thread_id
+  local valid_id = type(id) == "string" and id:match(uuid) and id or nil
+  local candidates = {}
+
+  walk_logs_async(dir, 3, "^rollout%-.*%.jsonl$", function(path)
     local lid = path:match(uuid_in_name)
     if lid then known[lid] = path end
-    tried = tried + 1
-    consider(path)
-    return tried >= LOOK
+    candidates[#candidates + 1] = { path = path, prefer_tie = false }
+    return #candidates >= LOOK
+  end, function()
+    local function scan_candidates()
+      local found
+      local index = 0
+      local function next_candidate()
+        index = index + 1
+        local item = candidates[index]
+        if not item then
+          vim.schedule(function()
+            if found and (not latest or found.written >= latest.written) then latest = found end
+            done(latest and windows(latest.limits) or nil)
+          end)
+          return
+        end
+        limits_of_async(item.path, function(limits, written)
+          if limits and (not found or written > found.written or (item.prefer_tie and written == found.written)) then
+            found = { limits = limits, written = written }
+          end
+          next_candidate()
+        end)
+      end
+      next_candidate()
+    end
+
+    if not valid_id then return scan_candidates() end
+    find_log_by_id_async(dir, valid_id, function(log)
+      if log then candidates[#candidates + 1] = { path = log, prefer_tie = true } end
+      scan_candidates()
+    end)
   end)
-  local id = context.thread_id
-  local log = type(id) == "string" and id:match(uuid) and log_of(dir, id)
-  if log then consider(log, true) end
-  if found and (not latest or found.written >= latest.written) then latest = found end
-  done(latest and windows(latest.limits) or nil)
 end
 
 return M

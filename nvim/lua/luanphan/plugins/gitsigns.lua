@@ -78,6 +78,7 @@ return {
         },
         current_line_blame_formatter = '<author>, <author_time:%R> - <summary>',
         update_debounce              = 500,
+        watch_gitdir                 = { enable = false },
       })
     end
   },

@@ -1,14 +1,33 @@
 return {
   {
     "nvim-tree/nvim-tree.lua",
+    lazy = true,
     dependencies = { "nvim-tree/nvim-web-devicons" },
-    config = function()
-      local tree_api = require("nvim-tree.api")
-      local dependency_tree = require("luanphan.dependency_tree")
-      local tree_width = 40
+    cmd = { "NvimTreeToggle", "NvimTreeOpen", "NvimTreeFocus", "NvimTreeFindFile" },
+    keys = {
+      {
+        "<leader>b",
+        function()
+          require("luanphan.dependency_tree").toggle(require("nvim-tree.api"))
+        end,
+        desc = "Toggle file tree",
+      },
+      {
+        "<leader>e",
+        function()
+          require("luanphan.dependency_tree").focus(require("nvim-tree.api"))
+        end,
+        desc = "Focus file tree",
+      },
+    },
+    init = function()
       vim.g.luanphan_show_dotfiles = 0
       vim.g.netrw_banner = 0
       vim.g.netrw_liststyle = 3
+    end,
+    config = function()
+      local tree_api = require("nvim-tree.api")
+      local tree_width = 40
 
       local function on_attach(bufnr)
         tree_api.map.on_attach.default(bufnr)
@@ -76,14 +95,6 @@ return {
         end,
       })
       vim.schedule(restore_tree_width)
-
-      vim.keymap.set("n", "<leader>b", function()
-        dependency_tree.toggle(tree_api)
-      end, { desc = "Toggle file tree" })
-
-      vim.keymap.set("n", "<leader>e", function()
-        dependency_tree.focus(tree_api)
-      end, { silent = true, desc = "Focus file tree" })
     end,
   },
 }
