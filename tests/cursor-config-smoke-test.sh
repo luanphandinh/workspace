@@ -35,7 +35,7 @@ merge() {
 	python3 "$ROOT/bin/merge_json" "$cursor/hooks.json" "$ROOT/cursor/hooks.json"
 }
 merge
-assert_json "$cursor/cli-config.json" 'config["display"] == {"showLineNumbers": True, "showStatusIndicators": True}'
+assert_json "$cursor/cli-config.json" 'config["display"] == {"showLineNumbers": True, "showStatusIndicators": True, "showThinkingBlocks": True, "showStatusLineRunningTime": True}'
 assert_json "$cursor/cli-config.json" 'config["model"] == "example-model"'
 assert_json "$cursor/hooks.json" 'config["hooks"]["sessionStart"] == [{"command": "example-session-hook"}]'
 assert_json "$cursor/hooks.json" 'len(config["hooks"]["beforeSubmitPrompt"]) == 1'
