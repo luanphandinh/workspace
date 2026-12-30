@@ -179,7 +179,7 @@ local function test_agent_view_container(repo)
     assert_nonrecursive_map("<S-Tab>", "n", cursor_buf)
     assert_nonrecursive_map("<leader>na", "n", cursor_buf)
     assert_nonrecursive_map("<leader>nA", "n", cursor_buf)
-    for _, key in ipairs({ "<leader>np", "<leader>nta", "<leader>ntp", "<leader>nr", "<leader>n<lt>", "<leader>n>", "gt", "gT" }) do
+    for _, key in ipairs({ "<leader>np", "<leader>nta", "<leader>ntA", "<leader>ntp", "<leader>nr", "<leader>n<lt>", "<leader>n>", "gt", "gT" }) do
       assert_nonrecursive_map(key, "n", cursor_buf)
     end
     assert_true(vim.fn.maparg("<leader>nt", "n") == "", "<leader>nt is a key of its own, not a group")
@@ -262,6 +262,38 @@ local function test_agent_view_container(repo)
       "the picked agent did not open in the current tab: " .. tab_row())
     terminal_io.stop(vim.api.nvim_get_current_buf())
     wait_until("the picked agent's tile closed", function() return #registered_agent_bufnrs("codex", repo) == 1 end, 3000)
+
+    -- <leader>ntA picks an agent and opens it in a new tab of its own.
+    wait_until("return to cursor tab", function() return vim.api.nvim_get_current_buf() == cursor_buf end, 3000)
+    local new_tab_select_map = vim.fn.maparg("<leader>ntA", "n", false, true)
+    assert_true(type(new_tab_select_map) == "table" and type(new_tab_select_map.callback) == "function"
+      and new_tab_select_map.desc == "New tab with selected terminal agent",
+      "agent view mode is missing <leader>ntA")
+    new_tab_select_map.callback()
+    local tab_prompt_buf = nil
+    wait_until("new-tab agent picker", function()
+      for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].filetype == "TelescopePrompt" then
+          tab_prompt_buf = bufnr
+          return true
+        end
+      end
+      return false
+    end, 3000)
+    local tab_picker = action_state.get_current_picker(tab_prompt_buf)
+    wait_until("new-tab agent choices", function()
+      return tab_picker.manager and tab_picker.manager:num_results() == 4
+    end, 3000)
+    require("telescope.actions").select_default(tab_prompt_buf)
+    wait_until("picked agent in new tab", function()
+      return visible_agent_window_count() == 1 and vim.api.nvim_get_current_buf() ~= cursor_buf
+        and #registered_agent_bufnrs("codex", repo) == 2
+    end, 3000)
+    assert_true(vim.b[vim.api.nvim_get_current_buf()].luanphan_view_page ~= vim.b[cursor_buf].luanphan_view_page
+      and tab_row():find("[3 codex", 1, true),
+      "<leader>ntA did not open the picked agent in a new tab: " .. tab_row())
+    terminal_io.stop(vim.api.nvim_get_current_buf())
+    wait_until("the new-tab picked agent closed", function() return #registered_agent_bufnrs("codex", repo) == 1 end, 3000)
     new_tab("codex")
     wait_until("second codex tab", function()
       return visible_agent_window_count() == 1

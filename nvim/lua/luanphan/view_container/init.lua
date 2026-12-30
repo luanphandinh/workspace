@@ -712,7 +712,7 @@ function Container:navigate_tabs(direction, count, only_unsplit)
 	return true
 end
 
-function Container:pick(context)
+function Container:pick(context, on_select)
 	context = context or self:context()
 	local choices = self.opts.choices and self.opts.choices(context) or {}
 	if #choices == 0 then
@@ -720,7 +720,7 @@ function Container:pick(context)
 		return
 	end
 	picker.select(self.opts.picker_title or "Views", choices, function(choice)
-		(self.opts.create or self.opts.activate)(choice)
+		(on_select or self.opts.create or self.opts.activate)(choice)
 	end, self.opts.picker_opts)
 end
 

@@ -2440,7 +2440,7 @@ press('<leader>np')
 local tile_shell = api.nvim_get_current_buf()
 assert(tile_shell ~= agent and vim.bo[tile_shell].buftype == 'terminal' and current_editor_tile() == reopened,
   'leader-np on the editor tile did not open a terminal tile beside it')
-for _, key in ipairs({ '<leader>np', '<leader>ntp', '<leader>nta', '<leader>na', '<leader>nA', '<leader>nr' }) do
+for _, key in ipairs({ '<leader>np', '<leader>ntp', '<leader>nta', '<leader>ntA', '<leader>na', '<leader>nA', '<leader>nr' }) do
   assert(vim.tbl_isempty(api.nvim_buf_call(main_buf, function() return vim.fn.maparg(key, 'n', false, true) end)),
     'the file kept the panel key ' .. key .. ' off the editor tile')
 end

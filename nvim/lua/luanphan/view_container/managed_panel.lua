@@ -128,6 +128,9 @@ function M.create(owner, opts)
     }
     keys[#keys + 1] = { "<leader>nta", function() owner.new(opts.default_kind(), { page = new_page() }) end,
       "New tab with the default " .. opts.noun }
+    keys[#keys + 1] = { "<leader>ntA", function()
+      owner.container:pick(nil, function(choice) return owner.new(choice.id, { page = new_page() }) end)
+    end, "New tab with selected " .. opts.noun }
     local shell = vim.iter(opts.kinds):find(function(kind) return providers[kind].shell end)
     if shell then
       table.insert(keys, 1, { "<leader>np", function() owner.new(shell) end, "New terminal pane" })
