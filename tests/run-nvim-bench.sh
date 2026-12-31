@@ -71,7 +71,7 @@ cleanup() {
   if [ -n "$BASE_WORKTREE" ] && [ -d "$BASE_WORKTREE" ]; then
     git -C "$REPO_ROOT" worktree remove --force "$BASE_WORKTREE" >/dev/null 2>&1 || true
   fi
-  rm -rf "$TMP_ROOT"
+  rm -rf "$TMP_ROOT" >/dev/null 2>&1 || { sleep 0.1; rm -rf "$TMP_ROOT" >/dev/null 2>&1 || true; }
 }
 trap cleanup EXIT INT TERM
 

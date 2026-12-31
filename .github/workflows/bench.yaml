@@ -22,7 +22,7 @@ on:
       rounds:
         description: "Interleaved A/B rounds"
         required: false
-        default: "2"
+        default: "10"
 
 env:
   # Pinned fast baseline commit. Update intentionally when establishing a new baseline.
@@ -62,5 +62,5 @@ jobs:
           INPUT_ROUNDS: ${{ github.event.inputs.rounds }}
         run: |
           base="${INPUT_BASE:-$BASELINE_COMMIT}"
-          rounds="${INPUT_ROUNDS:-2}"
+          rounds="${INPUT_ROUNDS:-10}"
           make nvim-bench-compare BASE="$base" ROUNDS="$rounds" BENCH_CHECK=1
