@@ -30,7 +30,7 @@ A new test:
 | Keys | `keymap/keymap.lua`, `keybindings.lua` (`<leader>sk`); the names of their menus in `plugins/which-key.lua` |
 | A setting in the settings file | `global_settings.lua`: one row in `SECTIONS` |
 | What all panels share | `view_container/`: `init.lua` (which view is in front), `managed_panel.lua` (panes, sessions, status, keys), `window_bar.lua` and `sidebar.lua`, `tile_render.lua` and `tab_render.lua`, `geometry.lua`, `terminal.lua` |
-| Where panes run | `view_container/hc/managed.lua` (herdr-core), `view_container/tmux/` (tmux); shared parts in `backend_panes.lua` |
+| Where panes run | `view_container/hc/` (`managed.lua`, `layout.lua`, `screen.lua`, `events.lua` for herdr-core), `view_container/tmux/` (tmux); shared parts in `backend_panes.lua` |
 | Agents panel `<leader>a` | `agents/panel.lua`; one agent in `agents/plugins/<agent>/` |
 | Terminal panel `<leader>t` | `view_container/shell_panel.lua`, `view_container/tmux/panel.lua` |
 | Folders and worktrees `<leader>w` | `worktree/` |
