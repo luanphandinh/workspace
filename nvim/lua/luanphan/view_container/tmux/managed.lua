@@ -289,8 +289,10 @@ function M.create(opts)
     local found = records()
     if not found then return end
     state.restored = endpoint
+    local known = {}
+    for _, pane in pairs(state.buffers) do known[pane.id] = true end
     for _, record in ipairs(found) do
-      callback(record)
+      if not known[record.id] then callback(record) end
     end
   end
 
