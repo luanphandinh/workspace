@@ -2157,6 +2157,11 @@ api.nvim_buf_call(kb_buf, function() vim.cmd('silent write') end)
 kb.ensure_config()
 local reread = kb.read().view_container_navigation
 assert(reread.cycle_tab == nil and reread.cycle_pane == '<Tab>', 'commented cycle_tab was re-added or cycle_pane not read')
+-- Commenting out optional cycle_tab must not drop independent next_tab / next_tab_insert editor-tile maps.
+local global_gt = vim.fn.maparg('gt', 'n', false, true)
+assert(type(global_gt) == 'table' and type(global_gt.callback) == 'function', 'global gt mapping was dropped when cycle_tab was nil')
+local global_insert_next = vim.fn.maparg('<D-S-l>', 'n', false, true)
+assert(type(global_insert_next) == 'table' and type(global_insert_next.callback) == 'function', 'global <D-S-l> mapping was dropped when cycle_tab was nil')
 
 -- Already-open panes rebind live: <Tab> cycles panes inside tab 1, <M-h>/<M-l> focus tiles & sidebar.
 key('<Tab>')
@@ -2177,9 +2182,197 @@ assert(api.nvim_get_current_buf() == pane_c, 'gt did not still switch tabs after
   assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
 end
 
+local function test_delayed_paste_never_redirects_to_another_terminal()
+  local terminal_session = require("luanphan.view_container.terminal_session")
+  local terminal_pane = require("luanphan.view_container.terminal")
+  local orig_running, orig_send = terminal_pane.running, terminal_pane.send
+
+  local buf_target = vim.api.nvim_create_buf(false, true)
+  local buf_other = vim.api.nvim_create_buf(false, true)
+  local sent = {}
+  terminal_pane.running = function(buf) return buf == buf_other end
+  terminal_pane.send = function(buf, data)
+    sent[#sent + 1] = { buf = buf, data = data }
+    return true
+  end
+
+  local ok, err = xpcall(function()
+    local api = terminal_session.create({
+      backend = { running = function() return false end },
+      notify = function() end,
+      defaults = { cmd = "sh" },
+      augroup = "TestDelayedPaste",
+      panel = "test",
+      name = "test",
+      hint_open = "<leader>a",
+      container = {},
+      cwd = function() return temp_root end,
+      current = function() return buf_other end,
+      on_show = function() end,
+      mark_used = function() end,
+      on_close = function() end,
+      metadata = function() return {} end,
+      on_adopt = function() end,
+    })
+
+    local done_result
+    api.paste("do-not-redirect", buf_target, nil, function(res) done_result = res end)
+    assert_true(vim.wait(1500, function() return done_result ~= nil end, 20), "delayed paste never finished")
+    assert_true(done_result == false, "delayed paste reported success for dead target")
+    assert_true(#sent == 0, "delayed paste redirected payload to another terminal: " .. vim.inspect(sent))
+  end, debug.traceback)
+
+  terminal_pane.running, terminal_pane.send = orig_running, orig_send
+  pcall(vim.api.nvim_buf_delete, buf_target, { force = true })
+  pcall(vim.api.nvim_buf_delete, buf_other, { force = true })
+  assert_true(ok, tostring(err))
+end
+
+local function test_pane_state_forget_during_pending_write_survives_shutdown()
+  local pane_state = require("luanphan.view_container.pane_state")
+  local uv = vim.uv
+  local dir = temp_root .. "/pane-state-forget-shutdown"
+  vim.fn.mkdir(dir, "p")
+  local path = dir .. "/session-1.json"
+  local orig_open = uv.fs_open
+  local held_open
+  uv.fs_open = function(p, flags, mode, cb)
+    if type(cb) == "function" and p:sub(1, #path) == path then
+      held_open = function() orig_open(p, flags, mode, cb) end
+      return
+    end
+    return orig_open(p, flags, mode, cb)
+  end
+
+  local ok, err = xpcall(function()
+    local snapshot = function()
+      return path, { thread_id = "session-1", path = dir, agent_label = "example", last_used = 10 }
+    end
+    -- Start an async write via defer + timer flush.
+    pane_state.defer({}, snapshot)
+    assert_true(vim.wait(1000, function() return held_open ~= nil end, 10), "async write did not start")
+    -- Dismiss the session while the async write is in flight (before renaming).
+    pane_state.forget(path)
+    -- Release the held fs_open just before VimLeavePre, and also test VimLeavePre while still held.
+    held_open()
+    held_open = nil
+    vim.api.nvim_exec_autocmds("VimLeavePre", { group = "LuanphanViewPaneState" })
+    vim.wait(50)
+    assert_true(uv.fs_stat(path) == nil, "dismissed session was resurrected on VimLeavePre")
+  end, debug.traceback)
+
+  uv.fs_open = orig_open
+  if held_open then pcall(held_open) end
+  vim.fn.delete(dir, "rf")
+  assert_true(ok, tostring(err))
+end
+
+local function test_tmux_backend_restore_retries_after_transient_failure()
+  local tmux_managed = require("luanphan.view_container.tmux.managed")
+  local dir = temp_root .. "/tmux-restore-retry"
+  vim.fn.mkdir(dir, "p")
+  local counter_file = dir .. "/calls"
+  local fake_tmux = dir .. "/fake-tmux"
+  local meta = vim.json.encode({ cwd = dir, workspace = dir, agent = "claude", label = "claude" })
+  write(fake_tmux, {
+    "#!/bin/sh",
+    'n=0; [ -f "' .. counter_file .. '" ] && n=$(cat "' .. counter_file .. '")',
+    'n=$((n + 1)); printf "%s" "$n" > "' .. counter_file .. '"',
+    'if [ "$n" -eq 1 ]; then exit 1; fi',
+    "printf '$1\\tws\\t@1\\t%%1\\t120\\t40\\t%s\\t1\\n' " .. vim.fn.shellescape(meta),
+  })
+  vim.fn.setfperm(fake_tmux, "rwxr-xr-x")
+
+  local orig_tmux = vim.env.LUANPHAN_TMUX_BIN
+  local orig_path = vim.env.PATH
+  vim.env.PATH = dir .. ":" .. (orig_path or "")
+  -- Point tmux client to our fake binary via PATH (`tmux` symlink).
+  local tmux_link = dir .. "/tmux"
+  vim.uv.fs_symlink(fake_tmux, tmux_link)
+  local ok, err = xpcall(function()
+    local backend = tmux_managed.create({
+      augroup = "TestTmuxRestoreRetry",
+      panel = "test",
+      metadata = "@luanphan-test",
+      server = function() return { socket = dir .. "/sock" } end,
+    })
+    local adopted = {}
+    backend.restore(function(record) adopted[#adopted + 1] = record end)
+    assert_true(#adopted == 0, "transient failure should not adopt panes")
+    backend.restore(function(record) adopted[#adopted + 1] = record end)
+    assert_true(#adopted == 1 and adopted[1].id == "%1",
+      "backend.restore did not retry after transient failure: " .. vim.inspect(adopted))
+  end, debug.traceback)
+  vim.env.PATH = orig_path
+  vim.env.LUANPHAN_TMUX_BIN = orig_tmux
+  vim.fn.delete(dir, "rf")
+  assert_true(ok, tostring(err))
+end
+
+local function test_sidebar_performance_with_1000_saved_sessions()
+  local pane_state = require("luanphan.view_container.pane_state")
+  local window_bar = require("luanphan.view_container.window_bar")
+  local dir = temp_root .. "/saved-1000"
+  vim.fn.mkdir(dir, "p")
+  for i = 1, 1000 do
+    local fd = assert(vim.uv.fs_open(("%s/s%04d.json"):format(dir, i), "w", 420))
+    vim.uv.fs_write(fd, ('{"thread_id":"s%04d","path":"/tmp/ws-%d","agent_label":"agent","last_used":%d}\n'):format(i, i % 20, i), -1)
+    vim.uv.fs_close(fd)
+  end
+  vim.wait(30, function() return false end)
+
+  -- Prime cache.
+  local initial = pane_state.list(dir, function() return true end)
+  assert_true(vim.tbl_count(initial) == 1000, "expected 1000 saved sessions")
+
+  -- Warm reads must stay O(1) stat calls and sub-5ms median.
+  local orig_stat, stat_calls = vim.uv.fs_stat, 0
+  vim.uv.fs_stat = function(...) stat_calls = stat_calls + 1; return orig_stat(...) end
+  local samples = {}
+  local ok, err = xpcall(function()
+    for _ = 1, 20 do
+      local t0 = vim.uv.hrtime()
+      local listed = pane_state.list(dir, function() return true end)
+      samples[#samples + 1] = (vim.uv.hrtime() - t0) / 1e6
+      assert_true(listed.s1000 ~= nil, "missing s1000")
+    end
+  end, debug.traceback)
+  vim.uv.fs_stat = orig_stat
+  assert_true(ok, tostring(err))
+  table.sort(samples)
+  local median_ms = samples[math.ceil(#samples / 2)]
+  assert_true(stat_calls == 20, "expected 1 stat per warm list (20 total), got " .. tostring(stat_calls))
+  assert_true(median_ms < 5, ("warm pane_state.list(1000) too slow: %.2f ms"):format(median_ms))
+
+  -- Hidden window_bar:raise() with 1,000 groups must do zero group rebuilds.
+  local buf = vim.api.nvim_create_buf(false, true)
+  local groups_calls = 0
+  local bar = window_bar.create({
+    filetype = "test-bar-1000",
+    group_id = function(b) return b == buf and "g0500" or nil end,
+    groups = function() groups_calls = groups_calls + 1; return {} end,
+    active = function() return buf end,
+    activate = function() end,
+  })
+  bar.order = {}
+  for i = 1, 1000 do bar.order[i] = ("g%04d"):format(i) end
+  local t0 = vim.uv.hrtime()
+  for _ = 1, 50 do bar:raise(buf) end
+  local raise_ms = (vim.uv.hrtime() - t0) / 1e6
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  vim.fn.delete(dir, "rf")
+  assert_true(groups_calls == 0, "hidden raise rebuilt groups: " .. tostring(groups_calls))
+  assert_true(bar.order[1] == "g0500", "raise did not move group to front")
+  assert_true(raise_ms < 20, ("50 hidden raises over 1000 groups too slow: %.2f ms"):format(raise_ms))
+end
+
 return {
   test_agent_view_container = test_agent_view_container,
   test_tiled_agent_workspace_picker = test_tiled_agent_workspace_picker,
   test_floating_terminal_windows = test_floating_terminal_windows,
   test_agent_keybindings_config = test_agent_keybindings_config,
+  test_delayed_paste_never_redirects_to_another_terminal = test_delayed_paste_never_redirects_to_another_terminal,
+  test_pane_state_forget_during_pending_write_survives_shutdown = test_pane_state_forget_during_pending_write_survives_shutdown,
+  test_tmux_backend_restore_retries_after_transient_failure = test_tmux_backend_restore_retries_after_transient_failure,
+  test_sidebar_performance_with_1000_saved_sessions = test_sidebar_performance_with_1000_saved_sessions,
 }

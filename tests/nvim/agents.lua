@@ -4045,6 +4045,45 @@ app_has("the layout after a restart", { { page(bufs[d]), "row(" .. d .. ")", "lo
   assert_true(again, reopened)
 end
 
+local function test_usage_overlapping_refreshes_display_newest()
+  package.loaded["luanphan.agents.usage"] = nil
+  local usage = require("luanphan.agents.usage")
+  local pending = {}
+  local provider = {
+    icon = "E",
+    usage = {
+      keep = 60,
+      read = function(done, ctx)
+        pending[#pending + 1] = { done = done, ctx = ctx }
+      end,
+    },
+  }
+  local changes = 0
+  usage.on_change(function() changes = changes + 1 end)
+
+  -- Start refresh #1 while shown; while it is in flight, turn #2 ends and triggers refresh #2.
+  usage.refresh("codex", provider, { thread_id = "turn-1" }, true)
+  assert_true(#pending == 1, "first usage read did not start")
+  usage.refresh("codex", provider, { thread_id = "turn-2" }, true)
+  assert_true(#pending == 1, "second refresh should coalesce while first read is busy")
+
+  -- First read finishes with old percentage: must automatically trigger follow-up read for turn #2.
+  pending[1].done({ session = { percent = 10 } })
+  assert_true(vim.wait(1000, function() return #pending == 2 end, 10),
+    "follow-up usage read did not start after overlapping refresh")
+  assert_true(pending[2].ctx.thread_id == "turn-2", "follow-up read lost newest context")
+
+  -- Second read finishes with newest percentage; a late stale callback must not overwrite it.
+  pending[2].done({ session = { percent = 42 } })
+  pending[1].done({ session = { percent = 5 } })
+
+  local chunks = usage.chunks({ "codex" }, { codex = provider }, function() return "Normal" end, 80, false)
+  local rendered = table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
+  assert_true(rendered:find("42%%") ~= nil, "usage row did not display newest percentage: " .. rendered)
+  assert_true(changes >= 2, "expected usage change notifications, got " .. tostring(changes))
+  package.loaded["luanphan.agents.usage"] = nil
+end
+
 return {
   test_active_agent_discovery = test_active_agent_discovery,
   test_agent_switch_replaces_visible_repo_buffer = test_agent_switch_replaces_visible_repo_buffer,
@@ -4070,4 +4109,5 @@ return {
   test_herdr_resize_links_and_adoption = test_herdr_resize_links_and_adoption,
   test_herdr_reattach_coalesces_delayed_split_screen = test_herdr_reattach_coalesces_delayed_split_screen,
   test_herdr_tabs = test_herdr_tabs,
+  test_usage_overlapping_refreshes_display_newest = test_usage_overlapping_refreshes_display_newest,
 }

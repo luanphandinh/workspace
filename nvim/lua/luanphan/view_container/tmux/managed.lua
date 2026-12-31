@@ -286,8 +286,10 @@ function M.create(opts)
     local endpoint = opts.server()
     endpoint = endpoint.socket or endpoint.name
     if state.restored == endpoint then return end
+    local found = records()
+    if not found then return end
     state.restored = endpoint
-    for _, record in ipairs(records() or {}) do
+    for _, record in ipairs(found) do
       callback(record)
     end
   end

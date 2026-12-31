@@ -38,20 +38,30 @@ local function read(kind, source, drawing)
   local entry, now = entry_of(kind), os.time()
   if entry.busy and now - entry.busy < PATIENCE then return end
   if drawing and not entry.stale and entry.at and now - entry.at < (source.keep or 0) then return end
+  entry.seq = (entry.seq or 0) + 1
+  local seq = entry.seq
   entry.busy, entry.stale = now, nil
   local ok, err = pcall(source.read, function(usage)
+    if entry.seq ~= seq then return end
     entry.busy, entry.at = nil, os.time()
     -- A read that fails keeps the value before it.
-    if not usage or vim.deep_equal(usage, entry.usage) then return end
-    entry.usage = usage
-    if not drawing then
-      for _, listener in ipairs(listeners) do listener() end
+    if usage and not vim.deep_equal(usage, entry.usage) then
+      entry.usage = usage
+      if not drawing then
+        for _, listener in ipairs(listeners) do listener() end
+      end
+    end
+    -- Another turn ended while this read was running: read once more so the newest value shows.
+    if entry.stale then
+      vim.schedule(function()
+        if entry.stale then read(kind, source, false) end
+      end)
     end
   end, entry.context or {})
   drawing = false
   -- Other programs write what is read here: a form this code does not know must not break the panel.
   if not ok then
-    entry.busy, entry.at = nil, os.time()
+    if entry.seq == seq then entry.busy, entry.at = nil, os.time() end
     vim.notify_once(("Could not read the %s usage: %s"):format(kind, err), vim.log.levels.WARN)
   end
 end

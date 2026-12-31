@@ -1840,6 +1840,67 @@ local function test_tree_reopen_during_switch_does_not_resize_terminal_float()
   assert_true(ok, tostring(err))
 end
 
+local function test_workspace_switch_preserves_running_terminal_jobs()
+  local buffers = require("luanphan.worktree.buffers")
+  local ws_a = temp_root .. "/ws-term-a"
+  local ws_b = temp_root .. "/ws-term-b"
+  vim.fn.mkdir(ws_a, "p")
+  vim.fn.mkdir(ws_b, "p")
+  local orig_cwd = vim.fn.getcwd()
+  local running_buf, running_job, exited_buf
+  local ok, err = xpcall(function()
+    reset_window_layout()
+    vim.cmd("cd " .. vim.fn.fnameescape(ws_a))
+
+    vim.cmd("botright new")
+    running_buf = vim.api.nvim_get_current_buf()
+    running_job = vim.fn.termopen({ "sh", "-c", "sleep 30" })
+    vim.cmd("stopinsert")
+
+    vim.cmd("botright new")
+    exited_buf = vim.api.nvim_get_current_buf()
+    local exited_job = vim.fn.termopen({ "sh", "-c", "true" })
+    vim.cmd("stopinsert")
+    assert_true(vim.wait(3000, function() return vim.fn.jobwait({ exited_job }, 0)[1] ~= -1 end, 20),
+      "exited terminal did not finish")
+
+    vim.cmd("wincmd t")
+    buffers.drop_others(ws_b)
+
+    assert_true(vim.api.nvim_buf_is_valid(running_buf), "workspace switch deleted a running ordinary terminal")
+    assert_true(vim.fn.jobwait({ running_job }, 0)[1] == -1, "workspace switch stopped a running ordinary terminal job")
+    assert_true(not vim.api.nvim_buf_is_valid(exited_buf), "workspace switch did not clean up an exited terminal")
+  end, debug.traceback)
+  if running_job then pcall(vim.fn.jobstop, running_job) end
+  if running_buf and vim.api.nvim_buf_is_valid(running_buf) then pcall(vim.api.nvim_buf_delete, running_buf, { force = true }) end
+  if exited_buf and vim.api.nvim_buf_is_valid(exited_buf) then pcall(vim.api.nvim_buf_delete, exited_buf, { force = true }) end
+  vim.cmd("cd " .. vim.fn.fnameescape(orig_cwd))
+  reset_window_layout()
+  assert_true(ok, tostring(err))
+end
+
+local function test_config_reload_does_not_leak_autocmds()
+  local root = temp_root .. "/reload-autocmds"
+  vim.fn.mkdir(root, "p")
+  local script = root .. "/run.lua"
+  write(script, {
+    "local reload = vim.fn.maparg('<leader>src', 'n', false, true).callback",
+    "assert(type(reload) == 'function', 'missing <leader>src mapping')",
+    "reload()",
+    "vim.wait(50)",
+    "local baseline = #vim.api.nvim_get_autocmds({})",
+    "reload()",
+    "vim.wait(50)",
+    "local after_second = #vim.api.nvim_get_autocmds({})",
+    "reload()",
+    "vim.wait(50)",
+    "local after_third = #vim.api.nvim_get_autocmds({})",
+    "assert(after_second <= baseline and after_third <= baseline, string.format('autocmd count grew on reload: %d -> %d -> %d', baseline, after_second, after_third))",
+  })
+  local output = vim.fn.systemlist(child_nvim_luafile_command(root, script))
+  assert_true(vim.v.shell_error == 0, table.concat(output, "\n"))
+end
+
 return {
   test_picked_file_opens_beside_lone_tree = test_picked_file_opens_beside_lone_tree,
   test_tree_reopen_during_switch_does_not_resize_terminal_float = test_tree_reopen_during_switch_does_not_resize_terminal_float,
@@ -1883,4 +1944,6 @@ return {
   test_gitignore_toggle_updates_telescope = test_gitignore_toggle_updates_telescope,
   test_nvim_tree_hides_dotfiles = test_nvim_tree_hides_dotfiles,
   test_nvim_tree_keeps_width_with_terminal = test_nvim_tree_keeps_width_with_terminal,
+  test_workspace_switch_preserves_running_terminal_jobs = test_workspace_switch_preserves_running_terminal_jobs,
+  test_config_reload_does_not_leak_autocmds = test_config_reload_does_not_leak_autocmds,
 }

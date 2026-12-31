@@ -137,11 +137,16 @@ local function test_image_files_show_in_their_window()
       wait_until("image hidden under a float", function() return shown() == nil end, 2000)
       api.nvim_win_close(float, true)
       wait_until("image back after the float", function() return shown() ~= nil end, 2000)
-      -- A file buffer for buffer tools (closing others, folder switches); :w leaves the file alone.
+      -- A file buffer for buffer tools (closing others, folder switches); :w and <leader>fs leave the file alone.
       assert_true(vim.bo[buf].buftype == "" and vim.bo[buf].buflisted, "image buffer is not a file buffer")
+      local original_bytes = vim.fn.readblob(path)
       local size = vim.uv.fs_stat(path).size
       vim.cmd("silent write")
       assert_true(vim.uv.fs_stat(path).size == size and not vim.bo[buf].modified, ":w changed the image file")
+      local save_map = vim.fn.maparg("<leader>fs", "n", false, true)
+      assert_true(type(save_map.callback) == "function", "missing <leader>fs mapping")
+      save_map.callback()
+      assert_true(vim.fn.readblob(path) == original_bytes, "<leader>fs overwrote the image bytes")
       -- Another buffer in its window takes it down.
       vim.cmd("enew")
       wait_until("image removed with its buffer", function() return shown() == nil end, 2000)
@@ -401,9 +406,61 @@ local function test_workspace_changes_count_only_when_a_diff_opens()
   assert_true(ok, tostring(err))
 end
 
+local function test_review_notes_preserved_on_failed_delivery()
+  local notes = require("luanphan.review_notes")
+  notes.clear()
+  local path = temp_root .. "/example-failed-send.go"
+  write(path, { "package main", "", "func target() {}" })
+  local real_main = package.loaded["luanphan.agents.main"]
+  local ok, err = xpcall(function()
+    in_tab(function()
+      vim.cmd("edit " .. vim.fn.fnameescape(path))
+      api.nvim_win_set_cursor(0, { 3, 0 })
+      notes.add(3, 3, "check edge case")
+      assert_true(notes.count() == 1, "note was not added")
+
+      -- Synchronous failure from sender preserves notes.
+      assert_true(notes.send(function() return false end) == false, "failing custom sender returned success")
+      assert_true(notes.count() == 1 and notes.message() ~= nil, "notes were cleared on sync sender failure")
+
+      -- Default path: agents.main.send_text returning false preserves notes.
+      package.loaded["luanphan.agents.main"] = {
+        send_text = function(_, _, on_done)
+          if on_done then on_done(false) end
+          return false
+        end,
+      }
+      assert_true(notes.send() == false, "failing agents.main.send_text returned success")
+      assert_true(notes.count() == 1, "notes were cleared when agents.main.send_text returned false")
+
+      -- Async delivery failure via on_done(false) preserves notes.
+      local pending_cb
+      package.loaded["luanphan.agents.main"] = {
+        send_text = function(_, _, on_done)
+          pending_cb = on_done
+          return nil
+        end,
+      }
+      notes.send()
+      assert_true(notes.count() == 1, "notes were cleared before async delivery completed")
+      pending_cb(false)
+      assert_true(notes.count() == 1, "notes were cleared after async delivery failed")
+
+      -- Async delivery success via on_done(true) clears notes.
+      notes.send()
+      pending_cb(true)
+      assert_true(notes.count() == 0, "notes were not cleared after async delivery succeeded")
+    end)
+  end, debug.traceback)
+  package.loaded["luanphan.agents.main"] = real_main
+  notes.clear()
+  assert_true(ok, tostring(err))
+end
+
 return {
   test_builtin_multicursor_keys = test_builtin_multicursor_keys,
   test_image_files_show_in_their_window = test_image_files_show_in_their_window,
   test_review_notes_follow_edits_and_become_a_message = test_review_notes_follow_edits_and_become_a_message,
+  test_review_notes_preserved_on_failed_delivery = test_review_notes_preserved_on_failed_delivery,
   test_workspace_changes_count_only_when_a_diff_opens = test_workspace_changes_count_only_when_a_diff_opens,
 }

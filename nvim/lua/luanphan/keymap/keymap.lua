@@ -153,11 +153,11 @@ local function apply_view_container_navigation_keys()
     end
     map_editor_tile_key(nav["move_pane_" .. name], "move", direction, nil, true)
   end
-  for _, key in ipairs({ nav.cycle_tab, nav.next_tab, nav.next_tab_insert }) do
-    map_editor_tile_key(key, "cycle", 1, nil, true)
+  for _, field in ipairs({ "cycle_tab", "next_tab", "next_tab_insert" }) do
+    map_editor_tile_key(nav[field], "cycle", 1, nil, true)
   end
-  for _, key in ipairs({ nav.cycle_tab_prev, nav.prev_tab, nav.prev_tab_insert }) do
-    map_editor_tile_key(key, "cycle", -1, nil, true)
+  for _, field in ipairs({ "cycle_tab_prev", "prev_tab", "prev_tab_insert" }) do
+    map_editor_tile_key(nav[field], "cycle", -1, nil, true)
   end
   map_editor_tile_key(nav.cycle_pane, "tile", 1, nil, true)
   map_editor_tile_key(nav.cycle_pane_prev, "tile", -1, nil, true)
@@ -424,6 +424,10 @@ end
 vim.keymap.set("n", "<leader>fp", preview_file, { desc = "Preview file" })
 
 vim.keymap.set("n", "<leader>fs", function()
+  if vim.bo.filetype == "image" then
+    vim.notify("An image is not written from Neovim", vim.log.levels.WARN)
+    return
+  end
   if vim.fn.bufname() == "" then
     -- New buffer without name - prompt for filename
     local filename = vim.fn.input("Save as: ")

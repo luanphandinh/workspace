@@ -159,6 +159,9 @@ run_one() {
     out="$(
       XDG_CONFIG_HOME="$cfg_dir" XDG_DATA_HOME="$data_dir" \
       XDG_STATE_HOME="$state_dir" XDG_CACHE_HOME="$cache_dir" \
+      NVIM_GLOBAL_SETTINGS_FILE="$run_dir/global-settings.toml" \
+      NVIM_KEYBINDINGS_FILE="$run_dir/keybindings.toml" \
+      NVIM_RECENT_PATHS_FILE="$run_dir/recent-paths.json" \
       CODEX_HOME="$run_dir/codex" GROK_HOME="$run_dir/grok" \
       NVIM_CURSOR_LOGIN_FILE="$run_dir/c.json" NVIM_CURSOR_API="http://127.0.0.1:1" \
       NVIM_GROK_AUTH_FILE="$run_dir/g.json" NVIM_GROK_API="http://127.0.0.1:1" NVIM_GROK_USAGE_CMD="" \
@@ -182,6 +185,9 @@ run_one() {
   if ! NVIM_BENCH_ISOLATED=1 BENCH_ROOT="$run_dir" HC_BIN="$HC_BIN" NVIM_BENCH_OUT="$bench_raw" \
     XDG_CONFIG_HOME="$cfg_dir" XDG_DATA_HOME="$data_dir" \
     XDG_STATE_HOME="$state_dir" XDG_CACHE_HOME="$cache_dir" \
+    NVIM_GLOBAL_SETTINGS_FILE="$run_dir/global-settings.toml" \
+    NVIM_KEYBINDINGS_FILE="$run_dir/keybindings.toml" \
+    NVIM_RECENT_PATHS_FILE="$run_dir/recent-paths.json" \
     LUANPHAN_AGENT_BACKEND=herdr LUANPHAN_AGENT_HC_SESSION="$session" HC_SESSION="$session" \
     CODEX_HOME="$run_dir/codex" GROK_HOME="$run_dir/grok" \
     NVIM_CURSOR_LOGIN_FILE="$run_dir/c.json" NVIM_CURSOR_API="http://127.0.0.1:1" \

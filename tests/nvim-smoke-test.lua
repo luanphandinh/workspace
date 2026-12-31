@@ -299,6 +299,10 @@ local setup_ok, setup_err = xpcall(function()
     T.test_review_notes_follow_edits_and_become_a_message()
   end)
 
+  test("failed review-note delivery preserves notes", function()
+    T.test_review_notes_preserved_on_failed_delivery()
+  end)
+
   test("statusline shows percent signs of language server progress", function()
     T.test_lsp_progress_keeps_percent_signs()
   end)
@@ -476,6 +480,10 @@ local setup_ok, setup_err = xpcall(function()
   test("the row above the agents sidebar shows how much of each agent's plan is used", function()
     agent_tests.usage_row(repo)
   end, 3.3)
+
+  test("overlapping usage refreshes display the newest result", function()
+    T.test_usage_overlapping_refreshes_display_newest()
+  end)
   test("a command still running in a terminal pane shows working after Neovim reopens on herdr-core", function()
     agent_tests.running_command_reopen(repo)
   end, 6)
@@ -566,6 +574,30 @@ local setup_ok, setup_err = xpcall(function()
     vim.fn.delete(path)
     assert(list().pane == nil)
     vim.fn.delete(dir, "rf")
+  end)
+
+  test("workspace switching preserves ordinary running terminal jobs", function()
+    T.test_workspace_switch_preserves_running_terminal_jobs()
+  end)
+
+  test("delayed paste never redirects to another terminal", function()
+    T.test_delayed_paste_never_redirects_to_another_terminal()
+  end)
+
+  test("dismissing a session during a pending write survives shutdown", function()
+    T.test_pane_state_forget_during_pending_write_survives_shutdown()
+  end)
+
+  test("tmux backend restore retries after transient failure", function()
+    T.test_tmux_backend_restore_retries_after_transient_failure()
+  end)
+
+  test("configuration reload does not leak autocmds", function()
+    T.test_config_reload_does_not_leak_autocmds()
+  end)
+
+  test("sidebar performance remains acceptable with 1000 saved sessions", function()
+    T.test_sidebar_performance_with_1000_saved_sessions()
   end)
 
   test("window bar raise reorders without rebuilding groups", function()

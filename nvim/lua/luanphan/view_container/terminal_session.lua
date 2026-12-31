@@ -176,29 +176,48 @@ function M.create(profile)
     return true
   end
 
-  function API.paste(payload, target, opts)
-    local function destination()
-      return terminal_pane.running(target) and target or profile.current()
+  function API.paste(payload, target, opts, on_done)
+    local pinned = target
+    local function finish(ok)
+      if on_done then on_done(ok) end
+      return ok
     end
     local function deliver(attempt)
-      local buf = destination()
+      local buf = pinned
       if not terminal_pane.running(buf) then
-        if attempt == 3 then return nx("terminal not ready", vim.log.levels.ERROR) end
-        return vim.defer_fn(function() deliver(attempt + 1) end, 200)
+        if attempt == 3 then
+          nx("terminal not ready", vim.log.levels.ERROR)
+          return finish(false)
+        end
+        vim.defer_fn(function() deliver(attempt + 1) end, 200)
+        return nil
       end
       if not win_for_buf(buf) then API.focus(buf, opts) end
       if not terminal_pane.send(buf, "\27[200~" .. payload .. "\27[201~") then
-        return nx("could not send to the terminal", vim.log.levels.ERROR)
+        nx("could not send to the terminal", vim.log.levels.ERROR)
+        return finish(false)
       end
       local win = win_for_buf(buf)
       if win then
         vim.api.nvim_set_current_win(win)
         vim.cmd.startinsert()
       end
+      return finish(true)
     end
-    if terminal_pane.running(destination()) then return deliver(1) end
-    target = open_terminal(opts)
+    if not pinned then
+      local cur = profile.current()
+      if terminal_pane.running(cur) then pinned = cur end
+    end
+    if pinned and terminal_pane.running(pinned) then return deliver(1) end
+    if pinned then
+      -- Explicit target was provided: never redirect to a different terminal.
+      vim.defer_fn(function() deliver(1) end, 200)
+      return nil
+    end
+    pinned = open_terminal(opts)
+    if not pinned then return finish(false) end
     vim.defer_fn(function() deliver(1) end, 200)
+    return nil
   end
 
   function API.setup()

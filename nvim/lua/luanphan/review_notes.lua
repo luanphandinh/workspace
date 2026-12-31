@@ -237,10 +237,29 @@ end
 function M.send(sender)
   local message = M.message()
   if not message then return vim.notify("No review notes to send", vim.log.levels.INFO) end
-  sender = sender or function(text) return require("luanphan.agents.main").send_text(text) end
-  if sender(message) == false then return vim.notify("No agent to send the notes to", vim.log.levels.WARN) end
-  M.clear()
-  return true
+  if sender then
+    if sender(message) == false then
+      vim.notify("No agent to send the notes to", vim.log.levels.WARN)
+      return false
+    end
+    M.clear()
+    return true
+  end
+  local cleared = false
+  local result = require("luanphan.agents.main").send_text(message, nil, function(ok)
+    if ok and not cleared then
+      cleared = true
+      M.clear()
+    elseif not ok then
+      vim.notify("No agent to send the notes to", vim.log.levels.WARN)
+    end
+  end)
+  if result == false then return false end
+  if result == true and not cleared then
+    cleared = true
+    M.clear()
+  end
+  return result ~= false
 end
 
 function M.count()

@@ -149,6 +149,7 @@ local function atomic_write_async(path, record, payload)
   local existing = in_flight[path]
   if existing then
     next_gen(path)
+    existing.forgotten = nil
     existing.after = { kind = "write", record = record, payload = payload }
     return
   end
@@ -228,6 +229,7 @@ function M.save(item, snapshot)
   next_gen(path)
   local payload = write(path, record, false, false)
   local active = in_flight[path]
+  if active then active.forgotten = nil end
   if active and active.renaming and payload then
     active.after = { kind = "save", record = record, payload = payload }
   elseif active then
@@ -241,10 +243,9 @@ function M.forget(path)
   uv.fs_unlink(path)
   cache_entry_mutated(path, nil)
   local active = in_flight[path]
-  if active and active.renaming then
+  if active then
+    active.forgotten = true
     active.after = { kind = "forget" }
-  elseif active then
-    active.after = nil
   end
 end
 
@@ -254,10 +255,14 @@ local function flush(sync)
   local writes = pending
   pending = {}
   if sync then
+    local forgotten = {}
     for path, entry in pairs(in_flight) do
-      local fallback = entry.after and entry.after.record or entry.record
-      if not writes[path] and fallback and not (entry.after and entry.after.kind == "forget") then
-        writes[path] = fallback
+      local was_forgotten = entry.forgotten or (entry.after and entry.after.kind == "forget")
+      if was_forgotten then
+        forgotten[path] = true
+      else
+        local fallback = entry.after and entry.after.record or entry.record
+        if not writes[path] and fallback then writes[path] = fallback end
       end
       entry.after = nil
       next_gen(path)
@@ -266,6 +271,12 @@ local function flush(sync)
       vim.wait(500, function() return active_count == 0 end, 5)
     end
     in_flight = {}
+    for path in pairs(forgotten) do
+      if not writes[path] then
+        uv.fs_unlink(path)
+        cache_entry_mutated(path, nil)
+      end
+    end
   end
   for path, record in pairs(writes) do write(path, record, true, not sync) end
 end

@@ -149,11 +149,13 @@ function P.create(opts)
   end
 
   -- Pastes `text` into the agent's prompt without pressing Enter, so it can be read first.
-  function M.send_text(text, name)
+  function M.send_text(text, name, on_done)
     local provider, target = send_target(name)
-    if not provider then return false end
-    provider.paste(text, target)
-    return true
+    if not provider then
+      if on_done then on_done(false) end
+      return false
+    end
+    return provider.paste(text, target, nil, on_done)
   end
 
   -- Workspaces sidebar: the panel supplies the rows; selecting one goes through the workspace switcher.

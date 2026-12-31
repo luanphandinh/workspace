@@ -252,8 +252,11 @@ function M.drop_others(folder)
     if (vim.bo[buf].buflisted or vim.api.nvim_buf_is_loaded(buf)) and not vim.b[buf].luanphan_persist_term then
       local name, buftype = vim.api.nvim_buf_get_name(buf), vim.bo[buf].buftype
       if buftype == "terminal" and not vim.startswith(name, "term://" .. folder) then
-        -- A running terminal always counts as modified.
-        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+        local job = vim.b[buf].terminal_job_id
+        local running = type(job) == "number" and job > 0 and vim.fn.jobwait({ job }, 0)[1] == -1
+        if not running then
+          pcall(vim.api.nvim_buf_delete, buf, { force = true })
+        end
       elseif buftype == "" and name ~= "" and not vim.bo[buf].modified and not is_within(name, folder) then
         pcall(vim.api.nvim_buf_delete, buf, { force = false })
       end
