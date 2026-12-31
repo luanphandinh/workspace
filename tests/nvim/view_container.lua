@@ -1156,7 +1156,7 @@ local function test_agent_view_container(repo)
 
     -- On a wide screen where the leftover width is at least 50 columns, splitting a centered single
     -- pane slides it left at its exact width (no terminal resize/redraw) and gives the split pane
-    -- the rest; <leader>= still resets to an even 50/50 split.
+    -- the rest; -= still resets to an even 50/50 split.
     close_agent_terminals()
     vim.o.columns = 212
     vim.o.lines = 48
@@ -1200,12 +1200,12 @@ local function test_agent_view_container(repo)
       and second_with_three.width == third_with_three.width,
       "second and third panes did not stack in the leftover column")
 
-    invoke_map("<leader>=")
+    invoke_map("-=")
     local first_even = vim.api.nvim_win_get_config(tile_window(wide_first))
     local second_even = vim.api.nvim_win_get_config(tile_window(wide_second))
     assert_true(first_even.width + 2 == math.floor(body_width / 2)
       and second_even.width + 2 == body_width - math.floor(body_width / 2),
-      "<leader>= did not switch a preserved split to an even 50/50 split: " .. vim.inspect({ first_even, second_even }))
+      "-= did not switch a preserved split to an even 50/50 split: " .. vim.inspect({ first_even, second_even }))
 
     terminal_io.stop(wide_third)
     wait_until("third wide pane closes", function()
@@ -1730,9 +1730,9 @@ key('<C-S-j>')
 assert(api.nvim_get_current_win() == moved_win and config(left).col == full.col and config(upper).row < config(lower).row,
   'moving right and down did not restore the original order')
 
--- <leader>> gives the left side of the closest side by side split around the focused tile 70% of
--- its width, <leader>< the right side, whichever side is focused; the splits around it stay.
--- <leader>= makes them even again.
+-- -> gives the left side of the closest side by side split around the focused tile 70% of
+-- its width, -< the right side, whichever side is focused; the splits around it stay.
+-- -= makes them even again.
 do
   key('<leader>np')
   local corner = api.nvim_get_current_buf()
@@ -1763,22 +1763,22 @@ do
     end
     assert(api.nvim_get_current_buf() == focus, what .. ' moved the focus')
   end
-  check({ '<leader>>' }, left, 0.7, 0.5, 'shift right from the left tile')
-  check({ '<leader>>' }, left, 0.7, 0.5, 'the same shift again')
-  check({ '<leader><lt>' }, left, 0.3, 0.5, 'shift left from the left tile')
-  check({ '<leader>>' }, upper, 0.7, 0.5, 'shift right from the top right tile')
-  check({ '<leader>=', '<leader>>' }, corner, 0.5, 0.7, 'shift right from the nested right tile')
-  check({ '<leader><lt>' }, lower, 0.5, 0.3, 'shift left from the nested left tile')
-  check({ '<leader>>' }, upper, 0.7, 0.3, 'shift the outer split with the nested one shifted')
+  check({ '->' }, left, 0.7, 0.5, 'shift right from the left tile')
+  check({ '->' }, left, 0.7, 0.5, 'the same shift again')
+  check({ '-<lt>' }, left, 0.3, 0.5, 'shift left from the left tile')
+  check({ '->' }, upper, 0.7, 0.5, 'shift right from the top right tile')
+  check({ '-=', '->' }, corner, 0.5, 0.7, 'shift right from the nested right tile')
+  check({ '-<lt>' }, lower, 0.5, 0.3, 'shift left from the nested left tile')
+  check({ '->' }, upper, 0.7, 0.3, 'shift the outer split with the nested one shifted')
   local path = vim.g.luanphan_global_settings_path
   local saved = vim.fn.readfile(path)
   assert(vim.tbl_contains(saved, 'tile_shift = 70'), 'the shift setting was not written with its default')
   vim.fn.writefile(vim.tbl_map(function(line)
     return (line:gsub('^tile_shift = 70$', 'tile_shift = 60'))
   end, saved), path)
-  check({ '<leader>=', '<leader>>' }, corner, 0.5, 0.6, 'shift by the configured share')
+  check({ '-=', '->' }, corner, 0.5, 0.6, 'shift by the configured share')
   vim.fn.writefile(saved, path)
-  key('<leader>=')
+  key('-=')
   assert(vim.deep_equal(frames(), even), 'the key for equal tiles did not undo the shifts')
   vim.cmd.quit()
   assert(vim.wait(3000, function() return #floats() == 4 and api.nvim_get_current_buf() == lower end),

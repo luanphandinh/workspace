@@ -675,15 +675,15 @@ function Container:bind_tile_moves(bufnr, context)
 				{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
 		end
 	end)
-	vim.keymap.set("n", "<leader>=", function() self:reset_tile_sizes() end,
+	vim.keymap.set("n", "-=", function() self:reset_tile_sizes() end,
 		{ buffer = bufnr, silent = true, desc = "Make tiles equal size" })
 	local function shift(left)
 		local percent = self.tile_shift_percent
 		self:shift_tiles((left and percent or 100 - percent) / 100)
 	end
-	vim.keymap.set("n", "<leader>>", function() shift(true) end,
+	vim.keymap.set("n", "->", function() shift(true) end,
 		{ buffer = bufnr, silent = true, desc = "Give the left tiles more width" })
-	vim.keymap.set("n", "<leader><lt>", function() shift(false) end,
+	vim.keymap.set("n", "-<lt>", function() shift(false) end,
 		{ buffer = bufnr, silent = true, desc = "Give the right tiles more width" })
 end
 

@@ -224,13 +224,13 @@ wait(function()
 end, "dragging the line back gave the tiles their sizes back")
 drag_line(right.col, right.col - 10)
 wait(function() return config(second).col == right.col - 10 end, "dragging the line a second time")
-key("<leader>=")
+key("-=")
 wait(function()
   return vim.deep_equal(config(first), left) and vim.deep_equal(config(second), right)
     and same_grid(first) and same_grid(second)
 end, "the key for equal tiles split them evenly again")
--- The right tile is focused: <leader>> still gives the left one the larger share.
-for _, shift in ipairs({ { "<leader>>", 0.7 }, { "<leader><lt>", 0.3 } }) do
+-- The right tile is focused: -> still gives the left one the larger share.
+for _, shift in ipairs({ { "->", 0.7 }, { "-<lt>", 0.3 } }) do
   key(shift[1])
   local total = left.width + right.width + 4
   wait(function()
@@ -239,7 +239,7 @@ for _, shift in ipairs({ { "<leader>>", 0.7 }, { "<leader><lt>", 0.3 } }) do
   end, shift[1] .. " gave the left tile its share")
   assert(active() == second, shift[1] .. " moved the focus")
 end
-key("<leader>=")
+key("-=")
 wait(function()
   return vim.deep_equal(config(first), left) and vim.deep_equal(config(second), right)
     and same_grid(first) and same_grid(second)

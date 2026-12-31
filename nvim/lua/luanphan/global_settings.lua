@@ -15,7 +15,7 @@ local function non_negative_int(value) return value >= 0 and value % 1 == 0 end
 local display_style = one_of("tabs", "tile")
 local direction = one_of("vertical", "horizontal")
 local TILE_SHIFT_COMMENT =
-  "# <leader>> gives the tiles on the left this percentage of the width, <leader>< the ones on the right."
+  "# -> gives the tiles on the left this percentage of the width, -< the ones on the right."
 local SINGLE_PANE_RATIO_COMMENT =
   "# When a tab has one pane on a wide screen, cap its width to this multiple of its height and center it (0 disables)."
 local SINGLE_PANE_MIN_SPLIT_COMMENT =
