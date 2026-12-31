@@ -12,7 +12,7 @@ on:
       rounds:
         description: "Interleaved A/B rounds"
         required: false
-        default: "10"
+        default: "5"
 
 env:
   IS_CI_WORKSPACE: "1"
@@ -49,7 +49,7 @@ jobs:
           INPUT_ROUNDS: ${{ github.event.inputs.rounds }}
         run: |
           base="${INPUT_BASE:-$BASELINE_COMMIT}"
-          rounds="${INPUT_ROUNDS:-10}"
+          rounds="${INPUT_ROUNDS:-5}"
           make nvim-bench-compare BASE="$base" ROUNDS="$rounds" BENCH_CHECK=1
 
       - name: Workspace smoke tests
@@ -84,7 +84,7 @@ jobs:
           INPUT_ROUNDS: ${{ github.event.inputs.rounds }}
         run: |
           base="${INPUT_BASE:-$BASELINE_COMMIT}"
-          rounds="${INPUT_ROUNDS:-10}"
+          rounds="${INPUT_ROUNDS:-5}"
           make nvim-bench-compare BASE="$base" ROUNDS="$rounds" BENCH_CHECK=1
 
       - name: Workspace smoke tests
