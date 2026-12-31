@@ -6,8 +6,8 @@ local anthropic = { id = "anthropic", icon = "\u{ec82}", color = "claude" }
 local openai = { id = "openai", icon = "\u{ec81}", color = "codex" }
 -- No font has Gemini's own mark: the four-point star is its shape.
 local google = { id = "google", icon = "\u{f0ae2}", color = "#D96570" }
--- Font Awesome Extension galaxy swirl (fae-galaxy).
-local xai = { id = "xai", icon = "\u{e243}", color = "grok" }
+-- Material Design circular orbit/swirl (md-atom_variant).
+local xai = { id = "xai", icon = "\u{f0e7b}", color = "grok" }
 
 local makers = {
   { "claude", anthropic }, { "opus", anthropic }, { "sonnet", anthropic }, { "haiku", anthropic },

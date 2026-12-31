@@ -1330,7 +1330,7 @@ local function test_agent_sidebar_restore(repo, agent, backend)
     "  send(buf, 'blocked\\n')",
     "  assert(vim.wait(3000, function() return vim.b[buf].luanphan_view_status == 'blocked' end), 'Grok has no blocked status')",
     "  local galaxy = require('luanphan.agents.plugins.grok.grok').icon",
-    "  assert(galaxy == '\u{e243}', 'Grok did not use the galaxy icon')",
+    "  assert(galaxy == '\u{f0e7b}', 'Grok did not use the galaxy icon')",
     "  local function grok_row_icons(pane)",
     "    local bar_buf = vim.api.nvim_win_get_buf(sidebar)",
     "    local width = vim.api.nvim_win_get_width(sidebar)",

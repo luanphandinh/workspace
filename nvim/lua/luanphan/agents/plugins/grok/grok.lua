@@ -3,8 +3,8 @@
 -- and the active model is read from Grok's per-session state file under $GROK_HOME.
 local uv = vim.uv
 local M = {
-  -- Font Awesome Extension galaxy swirl (fae-galaxy).
-  icon = "\u{e243}",
+  -- Material Design circular orbit/swirl (md-atom_variant).
+  icon = "\u{f0e7b}",
   icon_color = "fg",
   plugin = "luanphan-grok-agent",
   programs = { "grok" },
