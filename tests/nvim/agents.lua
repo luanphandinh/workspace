@@ -2967,6 +2967,37 @@ local win = vim.fn.win_findbuf(buf)[1]
 local size = (vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar == "" and 0 or 1)) .. " " .. vim.api.nvim_win_get_width(win)
 assert(text(buf):find("\n" .. size .. "%s*\n"), "terminal size is not " .. size)
 assert(text(buf):find("\nrow%-1%s*\n"), "scrollback is missing row-1")
+-- Unsynchronized full-screen+scrollback reprints (`CSI 2 J CSI 3 J CSI H` + large history, as
+-- emitted by inline Ink TUIs like cursor-agent) are coalesced and collapsed into one atomic write
+-- so Neovim never paints a superseded frame or streams old lines top-to-bottom.
+local saw_frame1, saw_torn = false, false
+local check_frames = true
+local function inspect_frame()
+  if not check_frames then return end
+  local snapshot = text(buf)
+  if snapshot:find("FRAME1_ONLY", 1, true) then saw_frame1 = true end
+  if snapshot:find("FRAME2_TOP", 1, true) and not snapshot:find("FRAME2_END", 1, true) then saw_torn = true end
+end
+vim.api.nvim_buf_attach(buf, false, {
+  on_lines = function()
+    if not check_frames then return true end
+    vim.schedule(inspect_frame)
+  end,
+})
+local frame_ns = vim.api.nvim_create_namespace("test_clear_coalesce")
+vim.api.nvim_set_decoration_provider(frame_ns, {
+  on_win = function(_, _, b)
+    if b == buf then inspect_frame() end
+    return false
+  end,
+})
+terminal.send(buf, "python3 -c \"import sys; pad='x'*80; m1='FRAME1'+'_ONLY'; m2='FRAME2'+'_TOP'; m3='FRAME2'+'_END'; f1='\\x1b[2J\\x1b[3J\\x1b[H\\x1b]0;frame-1\\x07'+m1+'\\n'+'\\n'.join(f'f1-{i:03d} '+pad for i in range(200))+'\\n'; f2='\\x1b[2J\\x1b[3J\\x1b[H\\x1b]0;frame-2\\x07'+m2+'\\n'+'\\n'.join(f'f2-{i:03d} '+pad for i in range(200))+'\\n'+m3+'\\n'; sys.stdout.write(f1+f2); sys.stdout.flush()\"\r")
+wait("coalesced full-clear reprint", function() return text(buf):find("FRAME2_END", 1, true) ~= nil end)
+wait("title from collapsed reprint", function() return vim.b[buf].term_title == "frame-2" end)
+check_frames = false
+vim.api.nvim_set_decoration_provider(frame_ns, {})
+assert(not saw_frame1, "superseded full-clear frame was painted before being collapsed")
+assert(not saw_torn, "full-clear reprint was painted mid-stream before FRAME2_END arrived")
 -- The status is hc's own. This report puts the state last, which the panel's own decoder cannot
 -- read, so the status can only have come from hc; hc drops it when the program ends.
 terminal.send(buf, "sh -c 'printf \"\\033]7501;app=demo:state=blocked:kind=question\\007\"; sleep 30'\r")
