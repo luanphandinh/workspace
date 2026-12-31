@@ -543,9 +543,70 @@ local setup_ok, setup_err = xpcall(function()
     vim.fn.writefile({ '{"label":"other"}' }, path .. ".tmp")
     assert(vim.uv.fs_rename(path .. ".tmp", path))
     assert(list().pane.label == "other")
+    -- Once the directory stamp settles past the racy window, warm calls stat only the directory.
+    for i = 1, 20 do vim.fn.writefile({ ('{"label":"p%d"}'):format(i) }, ("%s/p%d.json"):format(dir, i)) end
+    vim.wait(30, function() return false end)
+    assert(list().p20.label == "p20")
+    local orig_stat, stat_calls = vim.uv.fs_stat, 0
+    vim.uv.fs_stat = function(...)
+      stat_calls = stat_calls + 1
+      return orig_stat(...)
+    end
+    local ok, err = pcall(function()
+      local warm = list()
+      assert(warm.pane.label == "other" and warm.p20.label == "p20")
+    end)
+    vim.uv.fs_stat = orig_stat
+    assert(ok, err)
+    assert(stat_calls == 1, "expected 1 dir stat on warm settled cache, got " .. tostring(stat_calls))
+    -- External atomic edit and deletion still invalidate immediately after settling.
+    vim.fn.writefile({ '{"label":"after-settle"}' }, path .. ".tmp")
+    assert(vim.uv.fs_rename(path .. ".tmp", path))
+    assert(list().pane.label == "after-settle")
     vim.fn.delete(path)
-    assert(next(list()) == nil)
-    vim.fn.delete(dir, "d")
+    assert(list().pane == nil)
+    vim.fn.delete(dir, "rf")
+  end)
+
+  test("window bar raise reorders without rebuilding groups", function()
+    local window_bar = require("luanphan.view_container.window_bar")
+    local buf_a = vim.api.nvim_create_buf(false, true)
+    local buf_b = vim.api.nvim_create_buf(false, true)
+    local ws = { [buf_a] = "/example/ws-a", [buf_b] = "/example/ws-b" }
+    local group_calls, saved = 0, nil
+    local bar = window_bar.create({
+      group_id = function(buf) return ws[buf] end,
+      load_order = function() return saved end,
+      save_order = function(order) saved = vim.deepcopy(order) return true end,
+      groups = function()
+        group_calls = group_calls + 1
+        return {
+          { id = "/example/ws-a", title = "ws-a", items = { { id = "a", bufnr = buf_a, label = "a" } } },
+          { id = "/example/ws-b", title = "ws-b", items = { { id = "b", bufnr = buf_b, label = "b" } } },
+        }
+      end,
+    })
+    -- Hidden bar: raise updates order directly without calling opts.groups().
+    bar:raise(buf_b)
+    bar:raise(buf_a)
+    bar:raise(buf_b)
+    assert(group_calls == 0, "hidden bar:raise rebuilt groups " .. tostring(group_calls) .. " times")
+    assert(vim.deep_equal(bar.order, { "/example/ws-b", "/example/ws-a" }),
+      "unexpected order after hidden raises: " .. vim.inspect(bar.order))
+    -- Opening/building groups honors the updated order.
+    local ordered = bar:groups()
+    assert(group_calls == 1 and ordered[1].id == "/example/ws-b" and ordered[2].id == "/example/ws-a",
+      "groups() did not honor raised order")
+    -- Cached groups: raise reorders in place without calling opts.groups().
+    bar.cached_groups = ordered
+    bar:raise(buf_a)
+    assert(group_calls == 1 and bar.order[1] == "/example/ws-a",
+      "cached bar:raise rebuilt groups or failed to raise ws-a")
+    bar:flush_order()
+    assert(vim.deep_equal(saved, { "/example/ws-a", "/example/ws-b" }),
+      "bar:flush_order did not persist raised order")
+    pcall(vim.api.nvim_buf_delete, buf_a, { force = true })
+    pcall(vim.api.nvim_buf_delete, buf_b, { force = true })
   end)
   test("agent sessions discover running project terminals", function()
     T.test_active_agent_discovery(repo, worktree)

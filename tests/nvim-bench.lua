@@ -413,6 +413,45 @@ results.scenarios.nav_scroll_and_wins_churn = measure(10, function(i)
 end)
 set_churn(false)
 
+-- ============================================================================
+-- 5. Saved sessions (250) & hidden bar:raise() workspace priority
+-- ============================================================================
+local pane_state = require("luanphan.view_container.pane_state")
+local saved_dir = vim.g.luanphan_codex_sessions_dir
+vim.fn.mkdir(saved_dir, "p")
+for i = 1, 250 do
+  local id = string.format("00000000-0000-4000-8000-%012d", i)
+  local ws_dir = dirs[(i % 2) + 1]
+  local fd = assert(uv.fs_open(saved_dir .. "/" .. id .. ".json", "w", 384))
+  uv.fs_write(fd, vim.json.encode({
+    thread_id = id,
+    path = ws_dir,
+    agent_label = "codex",
+    last_used = 1700000000 + i,
+  }) .. "\n", -1)
+  uv.fs_close(fd)
+end
+vim.wait(30, function() return false end, 10)
+local accept_uuid = function(id) return id:match("^[0-9a-f%-]+$") ~= nil end
+pane_state.list(saved_dir, accept_uuid) -- warm cache
+
+results.scenarios.pane_state_list_250 = measure(21, function()
+  pane_state.list(saved_dir, accept_uuid)
+end)
+
+local live_by_ws = {}
+for _, item in ipairs(agents.instances(false)) do
+  if item.bufnr and not live_by_ws[item.path] then live_by_ws[item.path] = item.bufnr end
+end
+local raise_bufs = { live_by_ws[dirs[1]], live_by_ws[dirs[2]] }
+local agent_bar = agents.window_bar().bar
+if agent_bar:visible() then agents.toggle(); vim.cmd("redraw") end
+if raise_bufs[1] and raise_bufs[2] then
+  results.scenarios.agents_raise_hidden_250 = measure(15, function(i)
+    agent_bar:raise(raise_bufs[(i % 2) + 1])
+  end)
+end
+
 -- Cleanly stop local terminal channels before exit.
 local term_io = require("luanphan.view_container.terminal")
 for _, item in ipairs(agents.instances(false)) do

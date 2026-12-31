@@ -118,17 +118,27 @@ function Bar:groups()
   if self.opts.pages then
     for _, group in ipairs(groups) do split_pages(group, self.opts.pages(group)) end
   end
-  if self.opts.load_order and not self.order_loaded then
-    self.order_loaded = true
-    self.order = self.opts.load_order()
-    self.saved_order = self.order
-  end
+  self:load_order()
   if not self.order then return groups end
   local order = {}
   for index, id in ipairs(self.order) do order[id] = index end
   for index, group in ipairs(groups) do group.position = order[group.id] or #self.order + index end
   table.sort(groups, function(a, b) return a.position < b.position end)
   return groups
+end
+
+function Bar:load_order()
+  if self.opts.load_order and not self.order_loaded then
+    self.order_loaded = true
+    self.order = self.opts.load_order()
+    self.saved_order = self.order
+  end
+end
+
+function Bar:schedule_order_save()
+  if not self.opts.save_order then return end
+  if self.order_timer then vim.fn.timer_stop(self.order_timer) end
+  self.order_timer = vim.fn.timer_start(order_save_delay, function() self:flush_order() end)
 end
 
 function Bar:flush_order()
@@ -162,9 +172,7 @@ end
 
 function Bar:update_order(groups)
   self.order = reorder_visible(self.order, groups)
-  if not self.opts.save_order then return end
-  if self.order_timer then vim.fn.timer_stop(self.order_timer) end
-  self.order_timer = vim.fn.timer_start(order_save_delay, function() self:flush_order() end)
+  self:schedule_order_save()
 end
 
 function Bar:focus_content()
@@ -504,21 +512,63 @@ function Bar:move_page(delta)
 end
 
 -- Moves the workspace that holds `buf` to the top of the bar. Focus stays where it is.
-function Bar:raise(buf)
-  local groups = self:groups()
-  for index, group in ipairs(groups) do
-    if vim.iter(group.items):any(function(item) return item.bufnr == buf end) then
-      if index > 1 then
-        if self.opts.save_order and not self.saved_order then
-          self.saved_order = vim.tbl_map(function(candidate) return candidate.id end, groups)
+function Bar:raise(buf, force_rebuild)
+  -- Hidden sidebar: update persisted workspace order directly without scanning saved sessions.
+  if not self:visible() and self.opts.group_id then
+    local id = self.opts.group_id(buf)
+    if id then
+      self:load_order()
+      if not self.order or self.order[1] ~= id then
+        local order = { id }
+        for _, existing in ipairs(self.order or {}) do
+          if existing ~= id then order[#order + 1] = existing end
         end
-        table.insert(groups, 1, table.remove(groups, index))
-        self:update_order(groups)
+        self.order = order
+        self:schedule_order_save()
       end
-      break
+      self:invalidate()
+      if self:on_screen() then self:status_changed() end
+      return
     end
   end
-  if self:visible() then self:refresh(true, groups) else self:invalidate() end
+  -- Visible sidebar with warm cached groups: reorder in place and skip saved-session discovery.
+  local groups = not force_rebuild and self.cached_groups
+  local found
+  if groups then
+    for index, group in ipairs(groups) do
+      if item_of(group.items, buf) then
+        found = index
+        break
+      end
+    end
+  end
+  if not found then
+    groups = self:groups()
+    for index, group in ipairs(groups) do
+      if item_of(group.items, buf) then
+        found = index
+        break
+      end
+    end
+  end
+  local moved = false
+  if found and found > 1 then
+    if self.opts.save_order and not self.saved_order then
+      self.saved_order = vim.tbl_map(function(candidate) return candidate.id end, groups)
+    end
+    table.insert(groups, 1, table.remove(groups, found))
+    self:update_order(groups)
+    moved = true
+  end
+  if self:visible() then
+    if moved or force_rebuild or groups ~= self.cached_groups then
+      self:refresh(true, groups)
+    else
+      self:status_changed()
+    end
+  else
+    self:invalidate()
+  end
 end
 
 function Bar:update_title(buf, label)

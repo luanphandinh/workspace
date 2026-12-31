@@ -17,30 +17,100 @@ local function read(path)
   if decoded and type(record) == "table" then return record end
 end
 
+local function clone_record(src)
+  local out = {}
+  for k, v in pairs(src) do
+    out[k] = type(v) == "table" and vim.deepcopy(v) or v
+  end
+  return out
+end
+
 local function overlay_record(path, disk_record)
   local latest = pending[path] or (in_flight[path] and in_flight[path].record)
-  if not latest then return vim.deepcopy(disk_record) end
+  if not latest then return clone_record(disk_record) end
   if type(disk_record.last_used) == "number" and type(latest.last_used) == "number"
     and disk_record.last_used > latest.last_used then
-    local record = vim.deepcopy(disk_record)
+    local record = clone_record(disk_record)
     if pending[path] and pending[path].pane_order ~= nil then record.pane_order = pending[path].pane_order end
     return record
   end
-  return vim.deepcopy(latest)
+  return clone_record(latest)
 end
 
--- Other editor instances may replace or edit these files. Stat before reusing a decode.
+-- Other editor instances create, atomically rename, or unlink session files inside `dir`, all of
+-- which advance `dir`'s mtime/ctime. Once the directory stamp is older than the racy window
+-- (covering coarse filesystem timestamp ticks) and within the reconcile window, a single
+-- `uv.fs_stat(dir)` proves no files were added, replaced, or deleted without stat'ing every file.
 local directories = {}
+local RACY_WINDOW_SEC = 0.01
+local RECONCILE_SEC = 10
+
+local function now_sec()
+  local sec, usec = uv.gettimeofday()
+  return sec + usec / 1e6
+end
+
+local function dir_stamp_matches(cached, dir_stat)
+  return cached
+    and cached.ino == dir_stat.ino
+    and cached.mtime_sec == dir_stat.mtime.sec
+    and cached.mtime_nsec == dir_stat.mtime.nsec
+    and cached.ctime_sec == dir_stat.ctime.sec
+    and cached.ctime_nsec == dir_stat.ctime.nsec
+end
+
+local function stat_is_settled(dir_stat, now)
+  local mtime = dir_stat.mtime.sec + dir_stat.mtime.nsec / 1e9
+  local ctime = dir_stat.ctime.sec + dir_stat.ctime.nsec / 1e9
+  return (now - math.max(mtime, ctime)) >= RACY_WINDOW_SEC
+end
+
+local function cache_entry_mutated(path, record)
+  local dir = vim.fs.dirname(path)
+  local cached = directories[dir]
+  if not cached then return end
+  local id = vim.fs.basename(path):match("^(.*)%.json$")
+  if not id then return end
+  cached.settled = false
+  if record == nil then
+    cached.entries[id] = nil
+    return
+  end
+  local stat = uv.fs_stat(path)
+  if stat then
+    cached.entries[id] = {
+      ino = stat.ino, size = stat.size,
+      sec = stat.ctime.sec, nsec = stat.ctime.nsec,
+      record = clone_record(record),
+    }
+  else
+    cached.entries[id] = nil
+  end
+end
 
 function M.list(dir, accept_id)
-  if vim.fn.isdirectory(dir) ~= 1 then
+  local dir_stat = uv.fs_stat(dir)
+  if not dir_stat or dir_stat.type ~= "directory" then
     directories[dir] = nil
     return {}
   end
-  local previous, current, records = directories[dir] or {}, {}, {}
+  local cached = directories[dir]
+  local now = now_sec()
+  if cached and cached.settled and (now - cached.scanned_at) < RECONCILE_SEC
+    and dir_stamp_matches(cached, dir_stat) then
+    local records = {}
+    for id, entry in pairs(cached.entries) do
+      if accept_id(id) then
+        records[id] = overlay_record(dir .. "/" .. id .. ".json", entry.record)
+      end
+    end
+    return records
+  end
+  local previous = cached and cached.entries or {}
+  local current, records = {}, {}
   for name, kind in vim.fs.dir(dir) do
     local id = name:match("^(.*)%.json$")
-    if kind == "file" and id and accept_id(id) then
+    if kind == "file" and id then
       local path = dir .. "/" .. name
       local stat = uv.fs_stat(path)
       if stat then
@@ -51,22 +121,32 @@ function M.list(dir, accept_id)
         end
         if entry.record then
           current[id] = entry
-          records[id] = overlay_record(path, entry.record)
+          if accept_id(id) then records[id] = overlay_record(path, entry.record) end
         end
       end
     end
   end
-  directories[dir] = current
+  directories[dir] = {
+    ino = dir_stat.ino,
+    mtime_sec = dir_stat.mtime.sec, mtime_nsec = dir_stat.mtime.nsec,
+    ctime_sec = dir_stat.ctime.sec, ctime_nsec = dir_stat.ctime.nsec,
+    settled = stat_is_settled(dir_stat, now),
+    scanned_at = now,
+    entries = current,
+  }
   return records
 end
 
-local function atomic_write_sync(path, payload)
+local function atomic_write_sync(path, record, payload)
   local tmp = path .. "." .. vim.fn.getpid() .. ".tmp"
   local fd = uv.fs_open(tmp, "w", 384)
   if not fd then return end
   local ok = uv.fs_write(fd, payload, -1) ~= nil
   uv.fs_close(fd)
-  if ok and uv.fs_rename(tmp, path) then return end
+  if ok and uv.fs_rename(tmp, path) then
+    cache_entry_mutated(path, record)
+    return
+  end
   uv.fs_unlink(tmp)
 end
 
@@ -88,9 +168,10 @@ local function atomic_write_async(path, record, payload)
     local after = state.after
     if not after then return end
     if after.kind == "save" then
-      atomic_write_sync(path, after.payload)
+      atomic_write_sync(path, after.record, after.payload)
     elseif after.kind == "forget" then
       uv.fs_unlink(path)
+      cache_entry_mutated(path, nil)
     elseif after.kind == "write" then
       atomic_write_async(path, after.record, after.payload)
     end
@@ -109,7 +190,12 @@ local function atomic_write_async(path, record, payload)
         end
         state.renaming = true
         uv.fs_rename(tmp, path, function(rename_err)
-          if rename_err then uv.fs_unlink(tmp, done) else done() end
+          if rename_err then
+            uv.fs_unlink(tmp, done)
+          else
+            cache_entry_mutated(path, record)
+            done()
+          end
         end)
       end)
     end)
@@ -129,7 +215,7 @@ local function write(path, record, delayed, async)
   if async then
     atomic_write_async(path, record, payload)
   else
-    atomic_write_sync(path, payload)
+    atomic_write_sync(path, record, payload)
   end
   return payload
 end
@@ -148,7 +234,7 @@ function M.save(item, snapshot)
   local payload = write(path, record, false, false)
   local active = in_flight[path]
   if active and active.renaming and payload then
-    active.after = { kind = "save", payload = payload }
+    active.after = { kind = "save", record = record, payload = payload }
   elseif active then
     active.after = nil
   end
@@ -158,6 +244,7 @@ function M.forget(path)
   pending[path] = nil
   next_gen(path)
   uv.fs_unlink(path)
+  cache_entry_mutated(path, nil)
   local active = in_flight[path]
   if active and active.renaming then
     active.after = { kind = "forget" }

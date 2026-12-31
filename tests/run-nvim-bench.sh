@@ -250,6 +250,8 @@ order = [
     ("nav_jumps_cold_churn", "Jump <C-o> first visit (FSEvents churn)"),
     ("nav_jumps_warm_churn", "Jump <C-o>/<C-i> warm (FSEvents churn)"),
     ("nav_scroll_and_wins_churn", "Scroll & split nav (FSEvents churn)"),
+    ("pane_state_list_250", "Saved sessions list (250 files, warm)"),
+    ("agents_raise_hidden_250", "Agents bar:raise hidden (250 saved)"),
 ]
 print("| Scenario | p50 | p95 | max | Sync spawns | Async spawns |")
 print("| --- | ---: | ---: | ---: | ---: | ---: |")
@@ -351,6 +353,8 @@ order = [
     ("nav_jumps_cold_churn", "Jump <C-o> first visit (churn)"),
     ("nav_jumps_warm_churn", "Jump <C-o>/<C-i> warm (churn)"),
     ("nav_scroll_and_wins_churn", "Scroll & split nav (churn)"),
+    ("pane_state_list_250", "Saved sessions list (250 files, warm)"),
+    ("agents_raise_hidden_250", "Agents bar:raise hidden (250 saved)"),
 ]
 
 lines = [

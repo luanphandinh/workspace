@@ -249,7 +249,8 @@ function M.create(owner, opts)
     end
     local bar = container.opts.bar()
     if raise then
-      bar:raise(bufnr)
+      if event.refresh_title then bar:update_title(bufnr, views.tab_label(bufnr)) end
+      bar:raise(bufnr, changed_id or changed_model)
     elseif changed_id or changed_model then
       bar:refresh(true)
     else
@@ -626,6 +627,10 @@ function M.create(owner, opts)
   function panel.create_bar(bar_opts)
     local bar
     bar = container:create_bar(vim.tbl_extend("force", {
+      group_id = function(buf)
+        local cwd = vim.api.nvim_buf_is_valid(buf) and vim.b[buf].luanphan_view_cwd
+        return type(cwd) == "string" and cwd ~= "" and opts.workspace(cwd) or nil
+      end,
       groups = function()
         return views.workspace_groups(panel.instances(true), function(instance)
           local provider = providers[instance.kind]
