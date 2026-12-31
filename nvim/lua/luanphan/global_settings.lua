@@ -199,11 +199,7 @@ end
 
 -- Layout code reads settings on every relayout, so parse the file only when it changes.
 local cache = {}
-
-local function file_stamp(path)
-  local stat = vim.uv.fs_stat(path)
-  return stat and ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
-end
+local file_stamp = require("luanphan.file_stamp").of
 
 local function parse(text)
   if text == "true" or text == "false" then return text == "true" end

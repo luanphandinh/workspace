@@ -35,7 +35,10 @@ local function clear_lsp_progress_tokens()
   redraw_statusline()
 end
 
+local lsp_progress_group = vim.api.nvim_create_augroup("LuanphanStatuslineLspProgress", { clear = true })
+
 vim.api.nvim_create_autocmd("LspProgress", {
+  group = lsp_progress_group,
   callback = function(ev)
     local data = ev.data
     if not data or not data.params or not data.params.value then return end
@@ -57,11 +60,13 @@ vim.api.nvim_create_autocmd("LspProgress", {
 })
 
 vim.api.nvim_create_autocmd("User", {
+  group = lsp_progress_group,
   pattern = "LuanphanWorktreeSwitchPre",
   callback = clear_lsp_progress_tokens,
 })
 
 vim.api.nvim_create_autocmd({ "DirChangedPre", "DirChanged" }, {
+  group = lsp_progress_group,
   callback = clear_lsp_progress_tokens,
 })
 
@@ -246,6 +251,7 @@ vim.keymap.set("n", "<leader>srl", "<cmd>lsp restart<cr>", { desc = "LSP" })
 
 -- Go test keymaps (only in Go files)
 vim.api.nvim_create_autocmd("FileType", {
+  group = vim.api.nvim_create_augroup("LuanphanGoTestKeymaps", { clear = true }),
   pattern = "go",
   callback = function()
     local go = require("luanphan.plugins.go")

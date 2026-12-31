@@ -73,7 +73,7 @@ function M.create(opts)
   end
 
   function store.latest(path)
-    local real = uv.fs_realpath(path) or path
+    local real = require("luanphan.paths").real(path) or path
     local latest
     for _, record in ipairs(store.list()) do
       if record.path == real and (not latest or record.last_used > latest.last_used) then latest = record end
@@ -117,7 +117,7 @@ function M.create(opts)
       if title == false then return end
       label = title and title ~= "" and title or buf.luanphan_view_saved_label or kind
       last_used = buf.luanphan_view_used_at or now()
-      cwd = uv.fs_realpath(cwd) or cwd
+      cwd = require("luanphan.paths").real(cwd) or cwd
     end
     return session_path(kind, id), {
       thread_id = id,

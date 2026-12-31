@@ -28,9 +28,7 @@ local function grok_home()
   return (vim.env.GROK_HOME ~= "" and vim.env.GROK_HOME) or (vim.fn.expand("~") .. "/.grok")
 end
 
-local function file_stamp(stat)
-  return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
-end
+local file_stamp = require("luanphan.file_stamp").from_stat
 
 -- Reads the session's active model asynchronously from Grok's agent-host session directory.
 local function read_session_model_async(id, callback)

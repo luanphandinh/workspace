@@ -382,18 +382,7 @@ function M.create(opts)
   end
 
   function backend.save_window_order(order)
-    local dir = vim.fs.dirname(store_path)
-    if not uv.fs_stat(dir) then vim.fn.mkdir(dir, "p") end
-    local tmp = store_path .. "." .. vim.fn.getpid() .. ".tmp"
-    local fd = uv.fs_open(tmp, "w", 420)
-    if not fd then return false end
-    local ok = uv.fs_write(fd, vim.json.encode({ window_order = order }) .. "\n", -1) ~= nil
-    uv.fs_close(fd)
-    if not ok or not uv.fs_rename(tmp, store_path) then
-      uv.fs_unlink(tmp)
-      return false
-    end
-    return true
+    return require("luanphan.atomic_file").write_sync(store_path, vim.json.encode({ window_order = order }) .. "\n", 420)
   end
 
   -- Writes changed metadata once, after a burst of updates.
@@ -446,16 +435,7 @@ function M.create(opts)
       if name:match("^[%a_][%w_]*$") then lines[#lines + 1] = "export " .. name .. "=" .. vim.fn.shellescape(value) end
     end
     lines[#lines + 1] = "set -- " .. table.concat(vim.tbl_map(vim.fn.shellescape, command), " ")
-    local temp = path .. ".part"
-    local fd = uv.fs_open(temp, "w", 384)
-    if not fd then return false end
-    local ok = uv.fs_write(fd, table.concat(lines, "\n") .. "\n", -1) ~= nil
-    uv.fs_close(fd)
-    if not ok then
-      uv.fs_unlink(temp)
-      return false
-    end
-    return uv.fs_rename(temp, path) ~= nil
+    return require("luanphan.atomic_file").write_sync(path, table.concat(lines, "\n") .. "\n", 384)
   end
 
   -- Why each terminal that is gone ended, from hc's events ("exited", "killed", "server_stop"...).

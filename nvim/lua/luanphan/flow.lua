@@ -1,24 +1,16 @@
 local M = {}
 
-local uv = vim.uv or vim.loop
+local paths = require("luanphan.paths")
 local menu = {}
-
-local function normalize(path)
-  path = vim.fs.normalize(path)
-  if path ~= "/" then
-    path = path:gsub("/$", "")
-  end
-  return path
-end
 
 function M.scope_root()
   local cwd = vim.fn.getcwd()
-  return normalize(uv.fs_realpath(cwd) or cwd)
+  return paths.real(cwd) or cwd
 end
 
 function M.storage_path(root)
   root = root or M.scope_root()
-  root = normalize(uv.fs_realpath(root) or root)
+  root = paths.real(root) or root
   local directory = vim.g.luanphan_flow_data_dir or (vim.fn.stdpath("data") .. "/flow")
   local name = vim.fn.fnamemodify(root, ":t"):gsub("[^%w._-]", "_")
   return directory .. "/" .. name .. "-" .. vim.fn.sha256(root):sub(1, 12) .. ".txt"
@@ -68,7 +60,7 @@ local function resolve_entry(ctx, text)
     return nil
   end
 
-  local path = normalize(ctx.root .. "/" .. entry.path)
+  local path = paths.normalize(ctx.root .. "/" .. entry.path)
   if not vim.startswith(path, ctx.root .. "/") or vim.fn.filereadable(path) ~= 1 then
     return nil
   end
@@ -107,7 +99,7 @@ function M.add()
   end
 
   local ctx = context()
-  file = normalize(uv.fs_realpath(file) or file)
+  file = paths.real(file) or file
   if not vim.startswith(file, ctx.root .. "/") then
     vim.notify("Flow cannot add a file outside the current workspace", vim.log.levels.WARN)
     return

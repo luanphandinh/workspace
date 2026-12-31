@@ -131,7 +131,7 @@ function P.create(opts)
 
   -- The running agent last used in `cwd`, as a window bar session.
   function M.recent_agent(cwd)
-    local buf = M.container:recent_pane(vim.uv.fs_realpath(cwd) or cwd, nil, false, is_agent)
+    local buf = M.container:recent_pane(require("luanphan.paths").real(cwd) or cwd, nil, false, is_agent)
     return buf and vim.iter(M.instances(false)):find(function(instance) return instance.bufnr == buf end)
   end
 

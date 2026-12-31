@@ -21,7 +21,7 @@ function M.create(opts)
   local function scope_key()
     if not opts.docked then return "" end
     local cwd = vim.fn.getcwd()
-    return vim.uv.fs_realpath(cwd) or cwd
+    return require("luanphan.paths").real(cwd) or cwd
   end
 
   local function scope()

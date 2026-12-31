@@ -48,6 +48,8 @@ A new test:
 - Text typed in a box over the lines: `inline_box.lua`. A picker in a panel: `view_container/picker.lua`.
 - Git: `git.lua` runs it and waits. `repositories.lua` and `paths.lua` find repositories and
   check paths without starting git.
+- Filesystem helpers: `file_stamp.lua` for stat-based cache stamps; `atomic_file.lua` for temp-file
+  + rename writes.
 - A folder this repo owns whole, installed by Make: `$(call mirror,<folder here>,<installed folder>)`.
 
 ## Keep it fast

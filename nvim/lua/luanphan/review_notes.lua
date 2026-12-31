@@ -183,9 +183,11 @@ end
 function M.jump(direction)
   local rows = M.entries()
   if #rows == 0 then return vim.notify("No review notes", vim.log.levels.INFO) end
-  local here = vim.uv.fs_realpath(api.nvim_buf_get_name(0)) or api.nvim_buf_get_name(0)
+  local paths = require("luanphan.paths")
+  local buf_name = api.nvim_buf_get_name(0)
+  local here = paths.real(buf_name) or buf_name
   local line = api.nvim_win_get_cursor(0)[1]
-  local function key(path, first) return { vim.uv.fs_realpath(path) or path, first } end
+  local function key(path, first) return { paths.real(path) or path, first } end
   local function before(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end
   local cursor = { here, line }
   local target
@@ -200,7 +202,7 @@ function M.jump(direction)
     end
     target = target or rows[#rows]
   end
-  if (vim.uv.fs_realpath(target.path) or target.path) ~= here then vim.cmd("edit " .. vim.fn.fnameescape(target.path)) end
+  if (paths.real(target.path) or target.path) ~= here then vim.cmd("edit " .. vim.fn.fnameescape(target.path)) end
   api.nvim_win_set_cursor(0, { target.first, 0 })
 end
 

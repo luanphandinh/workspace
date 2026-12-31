@@ -139,11 +139,7 @@ function M.ensure_config(path)
 end
 
 local cache = {}
-
-local function file_stamp(path)
-  local stat = vim.uv.fs_stat(path)
-  return stat and ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
-end
+local file_stamp = require("luanphan.file_stamp").of
 
 local function parse_string(text)
   local value = text:match('^"([^"]*)"$') or text:match("^'([^']*)'$")

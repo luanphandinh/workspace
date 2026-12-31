@@ -24,10 +24,7 @@ local function cmp_opts(cmp)
 end
 
 local package_major_cache = {}
-
-local function file_stamp(stat)
-  return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
-end
+local file_stamp = require("luanphan.file_stamp").from_stat
 
 local function manifest_typescript_major(manifest)
   local stat = vim.uv.fs_stat(manifest)

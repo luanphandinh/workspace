@@ -137,17 +137,12 @@ function M.list(dir, accept_id)
   return records
 end
 
+local atomic_file = require("luanphan.atomic_file")
+
 local function atomic_write_sync(path, record, payload)
-  local tmp = path .. "." .. vim.fn.getpid() .. ".tmp"
-  local fd = uv.fs_open(tmp, "w", 384)
-  if not fd then return end
-  local ok = uv.fs_write(fd, payload, -1) ~= nil
-  uv.fs_close(fd)
-  if ok and uv.fs_rename(tmp, path) then
+  if atomic_file.write_sync(path, payload, 384, 448) then
     cache_entry_mutated(path, record)
-    return
   end
-  uv.fs_unlink(tmp)
 end
 
 local function atomic_write_async(path, record, payload)

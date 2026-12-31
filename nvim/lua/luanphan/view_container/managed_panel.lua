@@ -40,7 +40,10 @@ function M.create(owner, opts)
     return group
   end
   define_icon_highlights()
-  vim.api.nvim_create_autocmd("ColorScheme", { callback = define_icon_highlights })
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("LuanphanManagedPanelIcons", { clear = true }),
+    callback = define_icon_highlights,
+  })
   local sessions = require("luanphan.view_container.session_store").create({
     valid_id = require("luanphan.view_container.uuid").is_valid, directory = opts.session_dir,
   })
@@ -419,7 +422,7 @@ function M.create(owner, opts)
     panel.remember(buf)
     if restored[cwd] then return end
     restored[cwd] = true
-    local path = vim.uv.fs_realpath(cwd) or cwd
+    local path = require("luanphan.paths").real(cwd) or cwd
     for _, kind in ipairs(container.opts.panes.kinds) do
       if providers[kind].restore_on_open then
         local live = {}

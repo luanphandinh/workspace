@@ -25,9 +25,7 @@ local function dir_logs(dir)
   return logs[dir]
 end
 
-local function file_stamp(stat)
-  return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
-end
+local file_stamp = require("luanphan.file_stamp").from_stat
 
 -- Calls cb(names) with matching entries sorted newest-first without blocking the main thread.
 local function list_dir_async(dir, pattern, cb)
