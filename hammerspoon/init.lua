@@ -15,8 +15,7 @@ local function toggleTerminal()
         hs.application.launchOrFocus("kitty")
     end
 end
--- The editor runs inside the terminal, so its key shows the terminal too.
-hs.hotkey.bind({ "cmd", "shift" }, "j", toggleTerminal)
+
 hs.hotkey.bind({ "cmd", "shift" }, "e", toggleTerminal)
 
 local function defaultBrowserBundleID()
