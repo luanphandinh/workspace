@@ -49,8 +49,12 @@ local function request_refresh(pane)
 end
 
 -- A split or another window showing the buffer rewraps Neovim's copy, so rebuild it from tmux.
+local size_group = api.nvim_create_augroup("LuanphanTmuxTerminalSize", { clear = true })
+local focused = true
+local sync_grid
+
 api.nvim_create_autocmd({ "WinNew", "WinResized", "BufWinEnter", "WinClosed" }, {
-  group = api.nvim_create_augroup("LuanphanTmuxTerminalSize", { clear = true }),
+  group = size_group,
   callback = function()
     -- Check right away: a split can be replaced before a scheduled check would see it.
     for buf, pane in pairs(panes_by_buffer) do
@@ -65,6 +69,24 @@ api.nvim_create_autocmd({ "WinNew", "WinResized", "BufWinEnter", "WinClosed" }, 
           pane.term_width, pane.term_height = width, height
           recorder.add(pane, "size", width .. "x" .. height)
         end
+      end
+    end
+  end,
+})
+
+api.nvim_create_autocmd("FocusLost", {
+  group = size_group,
+  callback = function() focused = false end,
+})
+
+api.nvim_create_autocmd("FocusGained", {
+  group = size_group,
+  callback = function()
+    focused = true
+    for buf, pane in pairs(panes_by_buffer) do
+      pane.resize_attempts = nil
+      if api.nvim_buf_is_valid(buf) and view.is_visible(pane) then
+        sync_grid(pane, pane.view_win, true)
       end
     end
   end,
@@ -181,8 +203,9 @@ function M.grid_size(win)
   return math.max(1, api.nvim_win_get_width(win)), math.max(1, height)
 end
 
-local function sync_grid(pane, win)
+sync_grid = function(pane, win, force)
   local width, height = M.grid_size(win)
+  local win_changed = pane.view_win ~= win or pane.view_width ~= width or pane.view_height ~= height
   pane.view_width, pane.view_height = width, height
   local client, pending = pane.client, pane.resizing
   if not client or not client.job then return end
@@ -192,8 +215,24 @@ local function sync_grid(pane, win)
     pane.resizing = nil
     return
   end
+  if win_changed or force then
+    pane.resize_attempts = nil
+  else
+    -- Another client resized this tmux window while our own window stayed the same size.
+    -- Never fight while unfocused, and yield if another client immediately overrides our size.
+    if not focused then return end
+    local now = vim.uv.now()
+    if pane.last_resize_at and (now - pane.last_resize_at) < 1000
+      and pane.last_resize_w == width and pane.last_resize_h == height then
+      pane.resize_attempts = (pane.resize_attempts or 0) + 1
+      if pane.resize_attempts > 1 then return end
+    else
+      pane.resize_attempts = 1
+    end
+  end
   local request = { client = client, width = width, height = height }
   pane.resizing = request
+  pane.last_resize_at, pane.last_resize_w, pane.last_resize_h = vim.uv.now(), width, height
   recorder.add(pane, "resize", width .. "x" .. height)
   client:request({ "resize-window", "-t", pane.window, "-x", tostring(width), "-y", tostring(height) }, function(ok)
     if pane.client ~= client then return end

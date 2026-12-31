@@ -980,6 +980,47 @@ key("<leader>t")
 wait("the panel", function() return active() and vim.bo.buftype == "terminal" end)
 assert(tmux("display-message", "-p", "-t", active(), "#{session_name}") == "two", "a restart opened another session")
 wait("both sessions", function() return connections() == "one two" end)
+
+-- Rapid Cmd+1 / Cmd+2 switching settles cleanly on the last picked session without redundant repaints.
+local pty = require("luanphan.view_container.tmux.pane")
+local paints = 0
+local orig_paint_frame = pty.paint_frame
+pty.paint_frame = function(...)
+  paints = paints + 1
+  return orig_paint_frame(...)
+end
+for index = 1, 10 do
+  key("<D-1>")
+  key("<D-2>")
+end
+key("<D-1>")
+wait("session one after rapid Cmd+1/Cmd+2", function()
+  return active() and tmux("display-message", "-p", "-t", active(), "#{session_name}") == "one"
+end)
+vim.wait(300)
+assert(tmux("display-message", "-p", "-t", active(), "#{session_name}") == "one", "stale switch moved off session one")
+assert(paints <= 3, "rapid Cmd+1/Cmd+2 caused excessive repaints: " .. paints)
+
+-- An unfocused Neovim does not fight another client's tmux window size, and reclaims it on FocusGained.
+local pane_id = active()
+local win_size = function() return tmux("display-message", "-p", "-t", pane_id, "#{pane_width}x#{pane_height}") end
+local own_size = win_size()
+api.nvim_exec_autocmds("FocusLost", {})
+tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
+vim.wait(300)
+assert(win_size() == "90x25", "unfocused Neovim fought another client's resize: " .. win_size())
+api.nvim_exec_autocmds("FocusGained", {})
+wait("FocusGained reclaims own grid size", function() return win_size() == own_size end)
+
+-- Even while focused, if another client immediately overrides our resize, yield instead of ping-ponging.
+paints = 0
+tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
+wait("first restore after external resize", function() return win_size() == own_size end)
+tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
+vim.wait(300)
+assert(win_size() == "90x25", "focused Neovim kept ping-ponging against another client's resize: " .. win_size())
+assert(paints <= 2, "competing client resize caused repaint storm: " .. paints)
+pty.paint_frame = orig_paint_frame
 ]=])
   end, debug.traceback)
   vim.system({ "tmux", "-S", socket, "kill-server" }):wait()

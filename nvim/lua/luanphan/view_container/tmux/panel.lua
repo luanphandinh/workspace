@@ -22,6 +22,7 @@ function M.create(opts)
   local client, session, previous_session
   local current, bar, tiles
   local rendering, refresh_queued, refresh_pending, refresh_again
+  local session_epoch = 0
   -- Hidden keeps the connection, panes and buffers; showing again only lays them out.
   local shown = false
   local creating, focus_on_render, selection, closing_pane
@@ -40,9 +41,9 @@ function M.create(opts)
 
   local function run(args, after, failed)
     if not client then return end
-    local connection = client
+    local connection, epoch = client, session_epoch
     connection:request(args, function(ok, lines)
-      if client ~= connection then return end
+      if client ~= connection or session_epoch ~= epoch then return end
       if ok then
         if after then after(lines) end
       else
@@ -57,9 +58,9 @@ function M.create(opts)
       if callback then callback(true) end
       return
     end
-    local connection = client
+    local connection, epoch = client, session_epoch
     connection:request_batch(commands, function(replies)
-      if client ~= connection then return end
+      if client ~= connection or session_epoch ~= epoch then return end
       local ok = true
       for index, reply in ipairs(replies) do
         if not reply.ok then
@@ -349,10 +350,11 @@ function M.create(opts)
       end,
       can_paint = can_paint,
       event = function(event, payload)
-        if event == "session-window-changed" and current then
+        if event == "session-window-changed" then
           local window = payload:match("^%$%d+ (@%d+)")
-          if (selection and selection.visible and window == selection.window)
-            or (not selection and current.active and window == current.active.window) then return end
+          local active_window = target.current and target.current.active and target.current.active.window
+          if (target == session and selection and selection.visible and window == selection.window)
+            or (active_window and window == active_window) then return end
         end
         if topology_events[event] then refresh() end
       end,
@@ -567,10 +569,10 @@ function M.create(opts)
   refresh = function()
     if not client or refresh_queued or creating or closing_pane then return end
     if refresh_pending then refresh_again = true return end
-    local connection = client
+    local connection, epoch = client, session_epoch
     refresh_queued = true
     vim.schedule(function()
-      if client ~= connection then return end
+      if client ~= connection or session_epoch ~= epoch then return end
       if creating or closing_pane then refresh_queued = false return end
       refresh_queued, refresh_pending = false, true
       local completed_selection = selection and selection.done and selection
@@ -578,7 +580,7 @@ function M.create(opts)
         { "list-panes", "-a", "-F", model.format },
         { "list-sessions", "-F", "#{session_id}\t#{session_name}" },
       }, function(replies)
-        if client ~= connection then return end
+        if client ~= connection or session_epoch ~= epoch then return end
         refresh_pending = false
         local ok, lines = replies[1].ok, replies[1].lines
         local known = { [session.id] = session }
@@ -616,7 +618,7 @@ function M.create(opts)
           if #commands > 0 then
             refresh_pending = true
             batch(commands, function(migrated)
-              if client ~= connection then return end
+              if client ~= connection or session_epoch ~= epoch then return end
               refresh_pending, refresh_again = false, false
               if migrated then refresh() else panel.teardown() end
             end)
@@ -643,6 +645,7 @@ function M.create(opts)
   function panel.teardown(closing)
     if not client and not tiles:is_open() then return false end
     shown = false
+    session_epoch = session_epoch + 1
     bar:reset_order()
     local old = panes
     disconnect()
@@ -662,6 +665,7 @@ function M.create(opts)
 
   open = function(target)
     views.show_panel(panel, true)
+    session_epoch = session_epoch + 1
     shown, session = true, target
     connect(target)
     client = target.client
@@ -678,6 +682,7 @@ function M.create(opts)
       shown = true
     end
     -- Requests of the session before are not waited for: their replies are ignored.
+    session_epoch = session_epoch + 1
     refresh_queued, refresh_pending, refresh_again = nil, nil, nil
     creating, selection, closing_pane = nil, nil, nil
     session, client, previous_session = target, target.client, target.id
@@ -698,7 +703,7 @@ function M.create(opts)
     target.current, current = pane.group, pane.group
     bar:invalidate()
     render()
-    batch(commands, function() refresh() end)
+    batch(commands, function(ok) if not ok then refresh() end end)
     return true
   end
 
