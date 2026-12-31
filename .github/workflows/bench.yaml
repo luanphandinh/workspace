@@ -33,7 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      IS_CI_WORKSPACE: ${{ startsWith(matrix.os, 'macos-') && '1' || '0' }}
+      IS_CI_WORKSPACE: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -53,8 +53,8 @@ jobs:
       - name: Install workspace deps
         run: make setup-deps
 
-      - name: Setup from lockfile
-        run: make setup-runtime
+      - name: Setup Neovim and herdr-core
+        run: make nvim-config herdr-core
 
       - name: Run Neovim benchmark comparison (${{ matrix.os }})
         env:

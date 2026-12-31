@@ -30,7 +30,8 @@ mirror = mkdir -p $(2) && if command -v rsync >/dev/null 2>&1; then rsync -rlp -
 shortcut_names ?=
 
 ifneq ($(IS_CI_WORKSPACE),1)
-	desktop_setup := hammerspoon-config
+	desktop_deps := homebrew-install
+	desktop_setup := default-shell fonts-install tmux-config alacritty-config kitty-config neovide-config macos-keyboard hammerspoon-config skills-sync
 endif
 
 .PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install nvim nvim-config nvim-lock nvim-test agent-clis verify-agent-clis herdr-core agents-config codex-config claude-config cursor-config grok-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup test mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test grok-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test
@@ -43,7 +44,7 @@ setup: setup-deps
 	@echo "setup: done. Open a new terminal (or run: exec \$$SHELL -l) so this shell picks up nix, mise and Homebrew on PATH."
 
 setup-runtime: ## Install workspace configs and terminal agent CLIs after deps are available
-setup-runtime: default-shell fonts-install workspace-bin agents-config nvim-config tmux-config alacritty-config kitty-config neovide-config macos-keyboard $(desktop_setup) cleanup agent-clis herdr-core skills-sync
+setup-runtime: workspace-bin agents-config nvim-config $(desktop_setup) cleanup agent-clis herdr-core
 
 nix-install: ## Install Nix if missing (single-user on Linux, daemon on macOS)
 	sh ./scripts/install-nix.sh
@@ -62,7 +63,7 @@ upgrade-deps: nix-install ## Update Nix dependency lockfile and install the upda
 # `profile upgrade` reads the folder the profile was installed from. When that is another checkout, this
 # one replaces it; it is built first, so a failed build leaves the installed tools alone.
 setup-deps: ## Setup deps
-setup-deps: nix-install homebrew-install
+setup-deps: nix-install $(desktop_deps)
 	test -f flake.lock
 	. ./scripts/nix-profile.sh && \
 		nix() { command nix --extra-experimental-features 'nix-command flakes' "$$@"; } && \

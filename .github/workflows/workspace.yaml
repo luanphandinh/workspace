@@ -9,7 +9,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      IS_CI_WORKSPACE: ${{ startsWith(matrix.os, 'macos-') && '1' || '0' }}
+      IS_CI_WORKSPACE: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 20
     continue-on-error: true
     env:
-      IS_CI_WORKSPACE: ${{ startsWith(matrix.os, 'macos-') && '1' || '0' }}
+      IS_CI_WORKSPACE: "1"
     strategy:
       fail-fast: false
       matrix:
