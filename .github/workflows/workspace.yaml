@@ -2,22 +2,32 @@ name: workspace
 
 on:
   push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base_commit:
+        description: "Baseline git commit or ref to compare against (defaults to pinned BASELINE_COMMIT)"
+        required: false
+        default: ""
+      rounds:
+        description: "Interleaved A/B rounds"
+        required: false
+        default: "10"
+
+env:
+  IS_CI_WORKSPACE: "1"
+  # Pinned fast baseline commit. Update intentionally when establishing a new baseline.
+  BASELINE_COMMIT: "9666d37"
 
 jobs:
-  # The pinned versions: what `make setup` installs. A failure here fails the run.
-  lockfile:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    env:
-      IS_CI_WORKSPACE: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
+  # Pinned lockfile pipeline: macOS first (primary target), then Ubuntu.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: cachix/install-nix-action@v31
         with:
@@ -33,34 +43,49 @@ jobs:
       - name: Neovim smoke tests
         run: make nvim-test
 
-  # The latest versions: what `make update` would bring. A failure here is only a warning, a sign
-  # to fix things before the next lockfile update.
-  latest:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    continue-on-error: true
-    env:
-      IS_CI_WORKSPACE: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
+      - name: Neovim benchmark comparison
+        env:
+          INPUT_BASE: ${{ github.event.inputs.base_commit }}
+          INPUT_ROUNDS: ${{ github.event.inputs.rounds }}
+        run: |
+          base="${INPUT_BASE:-$BASELINE_COMMIT}"
+          rounds="${INPUT_ROUNDS:-10}"
+          make nvim-bench-compare BASE="$base" ROUNDS="$rounds" BENCH_CHECK=1
+
+      - name: Workspace smoke tests
+        run: make test
+
+  ubuntu:
+    needs: macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Update to the latest deps and plugins
-        run: make update
+      - name: Install workspace deps
+        run: make setup-deps
+
+      - name: Setup from lockfile
+        run: make setup-runtime
 
       - name: Neovim smoke tests
         run: make nvim-test
 
-      - name: Warn
-        if: failure()
-        run: echo "::warning title=Latest deps (${{ matrix.os }})::Fails on the latest deps. Run make update locally and fix it before updating the lockfile."
+      - name: Neovim benchmark comparison
+        env:
+          INPUT_BASE: ${{ github.event.inputs.base_commit }}
+          INPUT_ROUNDS: ${{ github.event.inputs.rounds }}
+        run: |
+          base="${INPUT_BASE:-$BASELINE_COMMIT}"
+          rounds="${INPUT_ROUNDS:-10}"
+          make nvim-bench-compare BASE="$base" ROUNDS="$rounds" BENCH_CHECK=1
+
+      - name: Workspace smoke tests
+        run: make test
