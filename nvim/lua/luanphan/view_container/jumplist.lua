@@ -58,6 +58,10 @@ local function create()
     end
   end
 
+  function M.state()
+    return { entries = vim.list_slice(entries), current = current, jumping = jumping }
+  end
+
   return M
 end
 

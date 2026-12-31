@@ -247,8 +247,10 @@ function Bar:jump_numbers(groups, active)
 end
 
 function Bar:jump(direction, count, keep_focus)
+  local groups = self:groups()
+  self.cached_groups = groups
   local live = {}
-  each_place(self.cached_groups or self:groups(), function(key, item)
+  each_place(groups, function(key, item)
     if item and item.bufnr then live[key] = item end
   end)
   local win = keep_focus and self.win

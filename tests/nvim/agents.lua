@@ -3529,13 +3529,23 @@ vim.fn.mkdir(there, "p")
 local function jump(lhs, shown, cwd)
   local map = vim.fn.maparg(lhs, "n", false, true)
   assert(map and map.callback, "missing jump mapping for " .. lhs .. " on buf " .. vim.api.nvim_get_current_buf())
-  map.callback()
+  local before = herdr.window_bar().bar.history.state()
+  local ret = map.callback()
   local ok = vim.wait(10000, function() return vim.fn.bufwinid(shown) ~= -1 and vim.fn.getcwd() == cwd end, 50)
-  assert(ok, string.format(
-    "timeout waiting for %s to %s (cwd=%s, shown=%d win=%d running=%s cur=%d jump_history=%s)",
-    lhs, cwd, vim.fn.getcwd(), shown, vim.fn.bufwinid(shown), tostring(terminal.running(shown)),
-    vim.api.nvim_get_current_buf(), tostring(require("luanphan.global_settings").current().navigation.jump_history)
-  ))
+  if not ok then
+    local bar = herdr.window_bar().bar
+    local after = bar.history.state()
+    local groups = vim.tbl_map(function(g)
+      return { id = g.id, pages = vim.tbl_map(function(p) return { id = p.id, item = p.item and p.item.bufnr } end, g.pages or {}) }
+    end, bar:groups())
+    error(string.format(
+      "timeout waiting for %s to %s (cwd=%s, shown=%d win=%d running=%s cur=%d count1=%d ret=%s jump_history=%s before=%s after=%s groups=%s)",
+      lhs, cwd, vim.fn.getcwd(), shown, vim.fn.bufwinid(shown), tostring(terminal.running(shown)),
+      vim.api.nvim_get_current_buf(), vim.v.count1, tostring(ret),
+      tostring(require("luanphan.global_settings").current().navigation.jump_history),
+      vim.inspect(before), vim.inspect(after), vim.inspect(groups)
+    ))
+  end
   vim.wait(200)
 end
 vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
