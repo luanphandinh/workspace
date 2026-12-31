@@ -3540,12 +3540,16 @@ assert(terminal.stop(second), "could not stop the second tile")
 wait("the second tile closed", function() return vim.fn.bufwinid(second) == -1 end)
 vim.wait(150)
 -- A positive idle_detach_minutes detaches hidden panes after they stay off-screen and re-attaches
--- them seamlessly on show; 0 disables idle detach live without a restart.
+-- them seamlessly on show; 0 disables idle detach live without a restart. The idle timer only runs
+-- while at least one attached pane is hidden.
+assert(vim.luanphan_agent_hc.idle_timer == nil, "idle_timer ran with no hidden panes")
 vim.fn.writefile({ "[agents]", "idle_detach_minutes = 0.005" }, vim.g.luanphan_global_settings_path)
 herdr.toggle()
 wait("hidden pane detached after idle_detach_minutes", function() return panes[buf].job == nil and panes[buf].pending_attach == true end)
+assert(vim.luanphan_agent_hc.idle_timer == nil, "idle_timer stayed running after detaching the last hidden pane")
 herdr.toggle()
 wait("re-attached pane after idle detach", function() return vim.fn.bufwinid(buf) ~= -1 and panes[buf].job ~= nil and text(buf):find("bulk%-2999") ~= nil end)
+assert(vim.luanphan_agent_hc.idle_timer == nil, "idle_timer ran while pane was visible")
 local reattached_job = panes[buf].job
 vim.fn.writefile({ "[agents]", "idle_detach_minutes = 0" }, vim.g.luanphan_global_settings_path)
 herdr.toggle()

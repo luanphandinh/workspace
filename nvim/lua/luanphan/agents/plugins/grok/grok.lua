@@ -22,6 +22,7 @@ local M = {
 M.item_icon = require("luanphan.agents.model_icons").for_host(M.icon, "xai")
 
 local model_cache = {}
+local pending_reads = {} -- bufnr -> { emit = fn, retries = n, again = bool }
 
 local function grok_home()
   return (vim.env.GROK_HOME ~= "" and vim.env.GROK_HOME) or (vim.fn.expand("~") .. "/.grok")
@@ -31,39 +32,65 @@ local function file_stamp(stat)
   return ("%d.%d:%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size, stat.ino)
 end
 
--- Reads the session's active model from Grok's agent-host session directory.
-local function read_session_model(id)
-  if type(id) ~= "string" or id == "" then return nil end
+-- Reads the session's active model asynchronously from Grok's agent-host session directory.
+local function read_session_model_async(id, callback)
+  if type(id) ~= "string" or id == "" then return callback(nil) end
   local path = grok_home() .. "/agent-host/sessions/" .. id .. "/grok-session-model"
-  local stat = uv.fs_stat(path)
-  if not stat then
-    model_cache[path] = nil
-    return nil
-  end
-  local stamp = file_stamp(stat)
-  local hit = model_cache[path]
-  if hit and hit.stamp == stamp then return hit.model end
-  local fd = uv.fs_open(path, "r", 292)
-  if not fd then return nil end
-  local text = uv.fs_read(fd, math.min(stat.size, 256), 0) or ""
-  uv.fs_close(fd)
-  local model = vim.trim(text)
-  model = model ~= "" and model or nil
-  model_cache[path] = { stamp = stamp, model = model }
-  return model
+  uv.fs_stat(path, function(stat_err, stat)
+    if stat_err or not stat then
+      model_cache[path] = nil
+      return vim.schedule(function() callback(nil) end)
+    end
+    local stamp = file_stamp(stat)
+    local hit = model_cache[path]
+    if hit and hit.stamp == stamp then
+      return vim.schedule(function() callback(hit.model) end)
+    end
+    uv.fs_open(path, "r", 292, function(open_err, fd)
+      if open_err or not fd then return vim.schedule(function() callback(nil) end) end
+      uv.fs_read(fd, math.min(stat.size, 256), 0, function(read_err, text)
+        uv.fs_close(fd, function() end)
+        vim.schedule(function()
+          if read_err or type(text) ~= "string" then return callback(nil) end
+          local model = vim.trim(text)
+          model = model ~= "" and model or nil
+          model_cache[path] = { stamp = stamp, model = model }
+          callback(model)
+        end)
+      end)
+    end)
+  end)
 end
 
 local function observe_model(bufnr, emit, retries)
-  if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= "grok" then return end
-  local id = vim.b[bufnr].luanphan_view_thread_id
-  local model = read_session_model(id)
-  if model then
-    if vim.b[bufnr].luanphan_view_model ~= model then emit({ model = model }) end
+  if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= "grok" then
+    pending_reads[bufnr] = nil
     return
   end
-  if (retries or 0) > 0 then
-    vim.defer_fn(function() observe_model(bufnr, emit, retries - 1) end, 500)
+  local active = pending_reads[bufnr]
+  if active then
+    active.emit = emit
+    active.retries = math.max(active.retries, retries or 0)
+    active.again = true
+    return
   end
+  local state = { emit = emit, retries = retries or 0, again = false }
+  pending_reads[bufnr] = state
+  local id = vim.b[bufnr].luanphan_view_thread_id
+  read_session_model_async(id, function(model)
+    if pending_reads[bufnr] == state then pending_reads[bufnr] = nil end
+    if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].luanphan_view_kind ~= "grok" then return end
+    if model then
+      if vim.b[bufnr].luanphan_view_model ~= model then state.emit({ model = model }) end
+      if state.again then observe_model(bufnr, state.emit, 0) end
+      return
+    end
+    if state.again then
+      observe_model(bufnr, state.emit, state.retries)
+    elseif state.retries > 0 then
+      vim.defer_fn(function() observe_model(bufnr, state.emit, state.retries - 1) end, 500)
+    end
+  end)
 end
 
 function M.resume(id)
@@ -96,11 +123,10 @@ function M.decode_event(bufnr, event, emit)
     emit({ model = model })
     return
   end
-  if event.status then
+  if event.status or event.title then
     vim.schedule(function() observe_model(bufnr, emit, 0) end)
   end
   if not event.title then return end
-  vim.schedule(function() observe_model(bufnr, emit, 0) end)
   local buf = vim.b[bufnr]
   if buf.luanphan_grok_title == event.title then return end
   buf.luanphan_grok_title = event.title

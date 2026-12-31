@@ -120,15 +120,17 @@ local function has_dot_component(file, root)
   return false
 end
 
-local function is_git_ignored(file)
+local check_ignore_seq = 0
+
+local function check_git_ignored_async(file, on_ignored)
   local root = vim.fs.root(file, ".git")
-  if not root then
-    return false
-  end
-  local result = vim
-    .system({ "git", "-C", root, "check-ignore", "-q", "--", file }, { text = true })
-    :wait()
-  return result.code == 0
+  if not root then return end
+  check_ignore_seq = check_ignore_seq + 1
+  local seq = check_ignore_seq
+  pcall(vim.system, { "git", "-C", root, "check-ignore", "-q", "--", file }, { text = true },
+    vim.schedule_wrap(function(result)
+      if seq == check_ignore_seq and result.code == 0 then on_ignored() end
+    end))
 end
 
 local function selected_file(tree_api, file)
@@ -149,18 +151,22 @@ local function focus_workspace_file(tree_api, file, buf, workspace)
     return
   end
 
-  local revealed = false
   if has_dot_component(file, workspace) and filter_enabled("dotfiles") then
     tree_api.filter.dotfiles.toggle()
     vim.g.luanphan_show_dotfiles = 1
-    revealed = true
-  end
-  if is_git_ignored(file) and filter_enabled("git_ignored") then
-    require("luanphan.actions").set_gitignore_visible(true)
-    revealed = true
-  end
-  if revealed then
     tree_api.tree.find_file(opts)
+    if selected_file(tree_api, file) then
+      return
+    end
+  end
+  if filter_enabled("git_ignored") then
+    check_git_ignored_async(file, function()
+      if not vim.api.nvim_buf_is_valid(buf) or not filter_enabled("git_ignored") or not tree_api.tree.is_visible() then
+        return
+      end
+      require("luanphan.actions").set_gitignore_visible(true)
+      tree_api.tree.find_file(opts)
+    end)
   end
 end
 

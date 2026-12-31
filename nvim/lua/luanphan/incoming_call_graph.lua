@@ -183,12 +183,22 @@ local function create_view(source_win, encoding)
       return
     end
 
-    local preview_source = vim.uri_to_bufnr(location.uri)
-    vim.fn.bufload(preview_source)
-    vim.api.nvim_win_set_buf(self.preview_win, preview_source)
-    ensure_source_highlighting(preview_source, location.uri)
-
     local start = location.range and location.range.start or { line = 0, character = 0 }
+    local key = table.concat({ location.uri, start.line or 0, start.character or 0 }, "\0")
+    local preview_source = vim.uri_to_bufnr(location.uri)
+    if self.preview_key == key and vim.api.nvim_win_get_buf(self.preview_win) == preview_source then
+      return
+    end
+    self.preview_key = key
+
+    if not vim.api.nvim_buf_is_loaded(preview_source) then
+      vim.fn.bufload(preview_source)
+    end
+    if vim.api.nvim_win_get_buf(self.preview_win) ~= preview_source then
+      vim.api.nvim_win_set_buf(self.preview_win, preview_source)
+      ensure_source_highlighting(preview_source, location.uri)
+    end
+
     local preview_line = math.max(1, math.min(start.line + 1, vim.api.nvim_buf_line_count(preview_source)))
     local preview_text = vim.api.nvim_buf_get_lines(preview_source, preview_line - 1, preview_line, false)[1] or ""
     local preview_col = vim.str_byteindex(preview_text, self.encoding, start.character, false)

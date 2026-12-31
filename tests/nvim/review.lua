@@ -96,7 +96,7 @@ end
 local function test_image_files_show_in_their_window()
   local image_view = require("luanphan.image_view")
   local img = vim.ui.img
-  local real_set, real_del, real_supported = img.set, img.del, image_view.terminal_supported
+  local real_set, real_del, real_supported, real_max = img.set, img.del, image_view.terminal_supported, image_view.max_pixels
   local placed, deleted, next_id = {}, {}, 0
   img.set = function(data_or_id, opts)
     if type(data_or_id) == "number" then
@@ -152,9 +152,41 @@ local function test_image_files_show_in_their_window()
       assert_true(not vim.bo[buf].buflisted, ":bdelete did not close the image buffer")
       wait_until("image removed by :bdelete", function() return shown() == nil end, 2000)
       pcall(api.nvim_buf_delete, buf, { force = true })
+      -- Non-PNG images show a loading caption immediately and convert asynchronously; unloading
+      -- cancels an in-flight conversion cleanly.
+      local function u16(n) return string.char(n % 256, math.floor(n / 256) % 256) end
+      local function u32le(n)
+        return string.char(n % 256, math.floor(n / 256) % 256, math.floor(n / 65536) % 256, math.floor(n / 16777216) % 256)
+      end
+      local bmp_path = temp_root .. "/example-convert.bmp"
+      local bmp = assert(io.open(bmp_path, "wb"))
+      -- Valid 4x2 24-bit BMP (14-byte file header + 40-byte DIB header + 24 bytes pixel data = 78 bytes).
+      bmp:write("BM" .. u32le(78) .. u32le(0) .. u32le(54)
+        .. u32le(40) .. u32le(4) .. u32le(2) .. u16(1) .. u16(24) .. u32le(0) .. u32le(24)
+        .. u32le(2835) .. u32le(2835) .. u32le(0) .. u32le(0) .. string.rep("\0", 24))
+      bmp:close()
+      vim.cmd("edit " .. vim.fn.fnameescape(bmp_path))
+      local bmp_buf = api.nvim_get_current_buf()
+      local initial_caption = api.nvim_buf_get_lines(bmp_buf, 0, 1, false)[1]
+      assert_true(initial_caption:find("loading…", 1, true) ~= nil,
+        "non-PNG image did not start async conversion: " .. tostring(initial_caption))
+      if vim.fn.executable("sips") == 1 or vim.fn.executable("magick") == 1 then
+        wait_until("async image conversion finished", function()
+          local line = api.nvim_buf_get_lines(bmp_buf, 0, 1, false)[1] or ""
+          return line:find("×", 1, true) ~= nil and line:find("px", 1, true) ~= nil
+        end, 5000)
+        wait_until("async image placed", function() return shown() ~= nil end, 2000)
+      end
+      pcall(api.nvim_buf_delete, bmp_buf, { force = true })
+      -- Cancelling an in-flight conversion via :bdelete leaves no errors or stale placement.
+      vim.cmd("edit " .. vim.fn.fnameescape(bmp_path))
+      local cancel_buf = api.nvim_get_current_buf()
+      pcall(api.nvim_buf_delete, cancel_buf, { force = true })
+      vim.wait(100)
+      assert_true(shown() == nil, "cancelled conversion still placed an image")
     end)
   end, debug.traceback)
-  img.set, img.del, image_view.terminal_supported = real_set, real_del, real_supported
+  img.set, img.del, image_view.terminal_supported, image_view.max_pixels = real_set, real_del, real_supported, real_max
   assert_true(ok, tostring(err))
 end
 

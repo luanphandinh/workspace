@@ -303,22 +303,29 @@ function M.setup()
   setup_complete = true
 
   set_status("tunnel not connected")
-  probe_latency()
-  probe_timer = uv.new_timer()
-  probe_timer:start(probe_interval_ms, probe_interval_ms, vim.schedule_wrap(probe_latency))
-
-  local group = vim.api.nvim_create_augroup("LuanphanRemoteTunnel", { clear = true })
-  vim.api.nvim_create_autocmd("VimLeavePre", {
-    group = group,
-    once = true,
-    callback = function()
-      if cancel_probe then
-        cancel_probe()
-      end
+  local function start_probing()
+    if probe_timer then return end
+    probe_latency()
+    probe_timer = uv.new_timer()
+    probe_timer:start(probe_interval_ms, probe_interval_ms, vim.schedule_wrap(probe_latency))
+  end
+  local function stop_probing()
+    if cancel_probe then cancel_probe() end
+    if probe_timer then
       probe_timer:stop()
       close_handle(probe_timer)
       probe_timer = nil
-    end,
+    end
+  end
+  start_probing()
+
+  local group = vim.api.nvim_create_augroup("LuanphanRemoteTunnel", { clear = true })
+  vim.api.nvim_create_autocmd("FocusLost", { group = group, callback = stop_probing })
+  vim.api.nvim_create_autocmd("FocusGained", { group = group, callback = start_probing })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = group,
+    once = true,
+    callback = stop_probing,
   })
 
   vim.keymap.set("t", "<C-v>", function()

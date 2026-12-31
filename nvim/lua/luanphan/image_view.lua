@@ -48,24 +48,37 @@ end
 -- several MB to send through the terminal, more than a window can show.
 M.max_pixels = 1600
 
-local function converted(path)
-  local out = vim.fn.tempname() .. ".png"
-  local tools = {
+local function conversion_tools(path, out)
+  local list = {}
+  local candidates = {
     { "sips", { "sips", "-Z", tostring(M.max_pixels), "-s", "format", "png", path, "--out", out } },
     { "magick", { "magick", path .. "[0]", "-resize", ("%dx%d>"):format(M.max_pixels, M.max_pixels), "png:" .. out } },
     { "rsvg-convert", { "rsvg-convert", "-o", out, path } },
   }
-  for _, tool in ipairs(tools) do
-    if vim.fn.executable(tool[1]) == 1 then
-      local result = vim.system(tool[2], { text = true }):wait(10000)
-      if result.code == 0 and vim.uv.fs_stat(out) then
-        local data = vim.fn.readblob(out)
-        os.remove(out)
-        return data
-      end
+  for _, tool in ipairs(candidates) do
+    if vim.fn.executable(tool[1]) == 1 then list[#list + 1] = tool[2] end
+  end
+  return list
+end
+
+local function converted(path)
+  local out = vim.fn.tempname() .. ".png"
+  for _, cmd in ipairs(conversion_tools(path, out)) do
+    local result = vim.system(cmd, { text = true }):wait(10000)
+    if result.code == 0 and vim.uv.fs_stat(out) then
+      local data = vim.fn.readblob(out)
+      os.remove(out)
+      return data
     end
   end
+  os.remove(out)
   return nil, "no tool turned it into a PNG (sips, magick or rsvg-convert)"
+end
+
+local function decode_png(data, path)
+  local width, height = M.png_size(data)
+  if not width or width == 0 or height == 0 then return nil, "not an image" end
+  return { data = data, width = width, height = height, name = vim.fs.basename(path) }
 end
 
 function M.load(path)
@@ -76,9 +89,47 @@ function M.load(path)
     data, err = converted(path)
     if not data then return nil, err end
   end
-  width, height = M.png_size(data)
-  if not width or width == 0 or height == 0 then return nil, "not an image" end
-  return { data = data, width = width, height = height, name = vim.fs.basename(path) }
+  return decode_png(data, path)
+end
+
+local conversions = {} -- buffer -> { seq, job, out }
+
+local function cancel_conversion(buf)
+  local active = conversions[buf]
+  if not active then return end
+  conversions[buf] = nil
+  if active.job then pcall(active.job.kill, active.job, "sigterm") end
+  if active.out then pcall(os.remove, active.out) end
+end
+
+local function convert_async(buf, path, done)
+  cancel_conversion(buf)
+  local out = vim.fn.tempname() .. ".png"
+  local tools = conversion_tools(path, out)
+  if #tools == 0 then return done(nil, "no tool turned it into a PNG (sips, magick or rsvg-convert)") end
+  local state = { out = out }
+  conversions[buf] = state
+  local function try_next(index)
+    if conversions[buf] ~= state then return end
+    local cmd = tools[index]
+    if not cmd then
+      conversions[buf] = nil
+      pcall(os.remove, out)
+      return done(nil, "no tool turned it into a PNG (sips, magick or rsvg-convert)")
+    end
+    state.job = vim.system(cmd, { text = true, timeout = 10000 }, vim.schedule_wrap(function(result)
+      if conversions[buf] ~= state then return end
+      state.job = nil
+      if result.code == 0 and vim.uv.fs_stat(out) then
+        local ok, data = pcall(vim.fn.readblob, out)
+        conversions[buf] = nil
+        pcall(os.remove, out)
+        if ok then return done(decode_png(data, path)) end
+      end
+      try_next(index + 1)
+    end))
+  end
+  try_next(1)
 end
 
 local function float_rect(win)
@@ -167,17 +218,28 @@ local function caption(image)
   return ("%s · %d×%d px"):format(image.name, image.width, image.height)
 end
 
--- Fills `buf` with the image at `path`: a caption line, and the picture drawn in its window.
-function M.show(buf, path)
-  local image, err = M.load(path)
-  images[buf] = image or {}
-  local text = image and caption(image) or ("%s: %s"):format(vim.fs.basename(path), err)
-  if image and not M.terminal_supported() then text = text .. " · shown in kitty only" end
+local function set_buffer_caption(buf, text)
   vim.bo[buf].modifiable = true
   api.nvim_buf_set_lines(buf, 0, -1, false, { text })
   -- A file buffer like any other (buftype ""), so buffer lists, closing and folder switches treat
   -- it as one. Writing is refused: it would put the caption over the image.
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
+end
+
+local function apply_result(buf, path, image, err)
+  if not api.nvim_buf_is_valid(buf) then return end
+  images[buf] = image or {}
+  local text = image and caption(image) or ("%s: %s"):format(vim.fs.basename(path), err)
+  if image and not M.terminal_supported() then text = text .. " · shown in kitty only" end
+  set_buffer_caption(buf, text)
+  schedule_refresh()
+end
+
+-- Fills `buf` with the image at `path`: a caption line, and the picture drawn in its window.
+-- Small PNGs display immediately; other formats or oversized PNGs convert asynchronously so
+-- opening an image never blocks the editor.
+function M.show(buf, path)
+  cancel_conversion(buf)
   vim.bo[buf].swapfile = false
   vim.bo[buf].filetype = "image"
   api.nvim_clear_autocmds({ group = buffer_group, buffer = buf })
@@ -186,9 +248,20 @@ function M.show(buf, path)
     callback = function() vim.notify("An image is not written from Neovim", vim.log.levels.WARN) end,
   })
   api.nvim_create_autocmd("BufUnload", {
-    group = buffer_group, buffer = buf, callback = function() images[buf] = nil; schedule_refresh() end,
+    group = buffer_group, buffer = buf,
+    callback = function() cancel_conversion(buf); images[buf] = nil; schedule_refresh() end,
   })
-  schedule_refresh()
+  local ok, data = pcall(vim.fn.readblob, path)
+  if not ok then return apply_result(buf, path, nil, "could not read file") end
+  local width, height = M.png_size(data)
+  if width and width > 0 and height > 0 and math.max(width, height) <= M.max_pixels then
+    return apply_result(buf, path, { data = data, width = width, height = height, name = vim.fs.basename(path) })
+  end
+  images[buf] = {}
+  set_buffer_caption(buf, ("%s · loading…"):format(vim.fs.basename(path)))
+  convert_async(buf, path, function(image, err)
+    apply_result(buf, path, image, err)
+  end)
 end
 
 function M.setup()

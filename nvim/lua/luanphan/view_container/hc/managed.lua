@@ -417,12 +417,15 @@ function M.create(opts)
     persist(pane)
   end
 
+  local sync_idle_timer
+
   local function finish(pane, lost)
     local buf = pane.bufnr
     if state.buffers[buf] ~= pane then return end
     state.buffers[buf], state.pane_index = nil, nil
     pane.flush_output = nil
     if pane.job then pcall(vim.fn.jobstop, pane.job) end
+    if sync_idle_timer then sync_idle_timer() end
     if api.nvim_buf_is_valid(buf) and not state.leaving then
       vim.b[buf].luanphan_view_backend_lost = lost
       if pane.on_exit then pane.on_exit() end
@@ -535,6 +538,7 @@ function M.create(opts)
       if not launch_file(launch.path, launch.command) then
         vim.notify("herdr-core: could not write the launch file", vim.log.levels.ERROR)
       end
+      if sync_idle_timer then sync_idle_timer() end
     end
   end
 
@@ -906,9 +910,13 @@ function M.create(opts)
     if not width then
       pane.checked_win = nil
       if pane.job and not pane.hidden_since then pane.hidden_since = uv.now() end
+      if sync_idle_timer then sync_idle_timer() end
       return
     end
-    pane.hidden_since = nil
+    if pane.hidden_since then
+      pane.hidden_since = nil
+      if sync_idle_timer then sync_idle_timer() end
+    end
     if pane.pending_attach then
       pane.checked_win = nil
       start_pending(pane, width, height)
@@ -1512,10 +1520,19 @@ function M.create(opts)
     state.idle_timer = nil
   end
   local detach_idle_panes
-  local function sync_idle_timer()
+  local function has_hidden_attached_pane()
+    for _, pane in pairs(state.buffers) do
+      if pane.job and not pane.pending_attach and (not pane.launch or pane.launch.written)
+        and (pane.hidden_since ~= nil or not is_visible(pane)) then
+        return true
+      end
+    end
+    return false
+  end
+  sync_idle_timer = function()
     if state.leaving then stop_idle_timer(); return end
     local limit = idle_detach_ms()
-    if limit <= 0 then stop_idle_timer(); return end
+    if limit <= 0 or not has_hidden_attached_pane() then stop_idle_timer(); return end
     local interval = math.min(30000, math.max(50, math.floor(limit / 2)))
     if idle_timer and idle_interval == interval then return end
     stop_idle_timer()
@@ -1532,13 +1549,15 @@ function M.create(opts)
       local pane = state.buffers[event.buf]
       if not pane then return end
       check_size(pane)
-      sync_idle_timer()
       if pane.job and idle_detach_ms() > 0 then
         vim.schedule(function()
           if state.buffers[pane.bufnr] == pane and pane.job and not is_visible(pane) and not pane.hidden_since then
             pane.hidden_since = uv.now()
           end
+          sync_idle_timer()
         end)
+      else
+        sync_idle_timer()
       end
     end,
   })
@@ -1547,9 +1566,8 @@ function M.create(opts)
   -- drop back to `pending_attach` so background PTY output and scrollback stop consuming Neovim's
   -- main thread and RAM. Showing the pane again re-attaches seamlessly via `start_pending`.
   detach_idle_panes = function()
-    sync_idle_timer()
     local limit = idle_detach_ms()
-    if state.leaving or limit <= 0 then return end
+    if state.leaving or limit <= 0 then stop_idle_timer(); return end
     local now = uv.now()
     for _, pane in pairs(state.buffers) do
       if pane.job and not pane.pending_attach and (not pane.launch or pane.launch.written) then
@@ -1568,6 +1586,7 @@ function M.create(opts)
         end
       end
     end
+    sync_idle_timer()
   end
 
   if state.idle_timer then

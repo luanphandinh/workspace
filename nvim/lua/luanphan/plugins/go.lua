@@ -19,30 +19,35 @@ function M.get_test_name()
   return name
 end
 
----Resolve the current buffer's Go import path and package directory.
----@return string|nil import_path
----@return string|nil package_dir
-function M.get_current_import_path()
-  local file_dir = vim.fn.expand('%:p:h')
-  if file_dir == "" then return nil end
-  local cmd = string.format(
-    "cd %s && go list -f '{{.ImportPath}}' . 2>/dev/null",
-    vim.fn.shellescape(file_dir)
-  )
-  local handle = io.popen(cmd)
-  if not handle then return nil end
-  local result = handle:read("*a"):gsub("%s+$", "")
-  handle:close()
-  if result == "" then return nil end
-  -- Defensive: if somehow multiple lines slipped through, take the first.
-  return vim.split(result, "\n", { plain = true })[1], file_dir
-end
-
 ---@return string
 local function go_bin()
   local path = vim.fn.exepath("go")
   if path == "" then path = vim.fn.exepath("/usr/local/go/bin/go") end
   return path ~= "" and path or "go"
+end
+
+---Resolve the current buffer's Go import path and package directory.
+---@return string|nil import_path
+---@return string|nil package_dir
+function M.get_current_import_path()
+  local file_dir = vim.fn.expand("%:p:h")
+  if file_dir == "" then return nil end
+  local result = vim.system({ go_bin(), "list", "-f", "{{.ImportPath}}", "." }, { cwd = file_dir, text = true }):wait(10000)
+  if result.code ~= 0 then return nil end
+  local output = vim.trim(result.stdout or "")
+  if output == "" then return nil end
+  return vim.split(output, "\n", { plain = true })[1], file_dir
+end
+
+local function resolve_import_path_async(file_dir, callback)
+  if file_dir == "" then return callback(nil) end
+  vim.system({ go_bin(), "list", "-f", "{{.ImportPath}}", "." }, { cwd = file_dir, text = true, timeout = 10000 },
+    vim.schedule_wrap(function(result)
+      if result.code ~= 0 then return callback(nil) end
+      local output = vim.trim(result.stdout or "")
+      if output == "" then return callback(nil) end
+      callback(vim.split(output, "\n", { plain = true })[1], file_dir)
+    end))
 end
 
 local function quote_arg(arg)
@@ -52,20 +57,22 @@ end
 ---Run `go test` on the current package in a persistent workspace terminal tab.
 ---@param arguments string[] arguments passed to `go test` (`"%s"` and `"%s/..."` expand to the import path)
 local function run_go_tests(arguments)
-  local import_path, package_dir = M.get_current_import_path()
-  if not import_path then
-    vim.notify("Could not resolve import path (is `go list` valid here?)", vim.log.levels.ERROR)
-    return
-  end
+  local file_dir = vim.fn.expand("%:p:h")
+  resolve_import_path_async(file_dir, function(import_path, package_dir)
+    if not import_path then
+      vim.notify("Could not resolve import path (is `go list` valid here?)", vim.log.levels.ERROR)
+      return
+    end
 
-  local parts = { vim.fn.shellescape(go_bin()), "test" }
-  for _, arg in ipairs(arguments) do
-    local value = arg == "%s" and import_path or arg == "%s/..." and (import_path .. "/...") or arg
-    parts[#parts + 1] = quote_arg(value)
-  end
-  local command = table.concat(parts, " ")
-  local full = string.format("printf '%%s\\n\\n' %s && %s", vim.fn.shellescape("$ " .. command), command)
-  require("luanphan.terminal").run_command(full, package_dir, "Go test")
+    local parts = { vim.fn.shellescape(go_bin()), "test" }
+    for _, arg in ipairs(arguments) do
+      local value = arg == "%s" and import_path or arg == "%s/..." and (import_path .. "/...") or arg
+      parts[#parts + 1] = quote_arg(value)
+    end
+    local command = table.concat(parts, " ")
+    local full = string.format("printf '%%s\\n\\n' %s && %s", vim.fn.shellescape("$ " .. command), command)
+    require("luanphan.terminal").run_command(full, package_dir, "Go test")
+  end)
 end
 
 ---Run the Go test / example function name under (or above) the cursor.
