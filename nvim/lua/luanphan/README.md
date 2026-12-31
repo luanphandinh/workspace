@@ -34,7 +34,7 @@ A new test:
 | Agents panel `<leader>a` | `agents/panel.lua`; one agent in `agents/plugins/<agent>/` |
 | Terminal panel `<leader>t` | `view_container/shell_panel.lua`, `view_container/tmux/panel.lua` |
 | Folders and worktrees `<leader>w` | `worktree/` |
-| Diff view | `plugins/git-diff.lua` |
+| Diff view | `plugins/git-diff.lua`, `git_diff/` (`stats.lua`, `navigation.lua`, `history_render.lua`) |
 | What `make nvim-config` runs in Neovim | `lazy_sync.lua` |
 
 ## Reuse before writing

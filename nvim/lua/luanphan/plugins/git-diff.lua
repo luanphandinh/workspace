@@ -1,40 +1,13 @@
-local git = require("luanphan.git")
-local paths = require("luanphan.paths")
-local recent_paths = require("luanphan.recent_paths")
-
 local pending_workspace_diff = nil
 local cycle_repository
 local click_repository_bar
 local close_current_diffview
 local last_workspace_diff_repository = {}
 
-local editor_window_options = {
-  "colorcolumn",
-  "cursorbind",
-  "cursorcolumn",
-  "cursorline",
-  "cursorlineopt",
-  "diff",
-  "foldcolumn",
-  "list",
-  "number",
-  "numberwidth",
-  "relativenumber",
-  "scrollbind",
-  "signcolumn",
-  "spell",
-  "statuscolumn",
-  "winbar",
-  "winfixheight",
-  "winfixwidth",
-  "winhighlight",
-  "wrap",
-}
-
-local function same_real_path(lhs, rhs)
-  lhs = paths.real(lhs)
-  return lhs ~= nil and lhs == paths.real(rhs)
-end
+local function git() return require("luanphan.git") end
+local function paths() return require("luanphan.paths") end
+local function diff_stats() return require("luanphan.git_diff.stats") end
+local function diff_nav() return require("luanphan.git_diff.navigation") end
 
 -- The view, when it still has its tab, else the one of the current tab.
 local function current_diffview(view)
@@ -92,8 +65,8 @@ local function close_or_focus_existing_diffview(cwd)
 
   local state = view and view._luanphan_workspace_diff
   local context = view and view.adapter and view.adapter.ctx
-  if not cwd or (state and same_real_path(state.parent, cwd))
-    or (context and paths.is_within(paths.real(cwd), paths.real(context.toplevel)))
+  if not cwd or (state and diff_stats().same_real_path(state.parent, cwd))
+    or (context and paths().is_within(paths().real(cwd), paths().real(context.toplevel)))
   then
     vim.api.nvim_set_current_tabpage(tab)
     return true
@@ -126,10 +99,7 @@ end
 
 local function toggle_file_history(command)
   return function()
-    if close_or_focus_existing_diffview() then
-      return
-    end
-
+    if close_or_focus_existing_diffview() then return end
     vim.cmd(command)
   end
 end
@@ -137,9 +107,7 @@ end
 local function git_error(label, result)
   local detail = vim.trim((result.stderr or "") .. "\n" .. (result.stdout or ""))
   local message = string.format("%s failed (exit %d)", label, result.code)
-  if detail ~= "" then
-    message = message .. ": " .. detail
-  end
+  if detail ~= "" then message = message .. ": " .. detail end
   vim.notify(message, vim.log.levels.ERROR)
 end
 
@@ -163,7 +131,7 @@ end
 -- One operation at a time per repository. `done` runs when it succeeds.
 local function run_operation(repo, label, args, done)
   operation_in_progress[repo] = true
-  git.start(repo, args, function(result)
+  git().start(repo, args, function(result)
     operation_in_progress[repo] = nil
     if result.code ~= 0 then return git_error(label, result) end
     done()
@@ -176,9 +144,7 @@ local function commit_diffview()
 
   vim.ui.input({ prompt = "Commit message: " }, function(message)
     message = message and vim.trim(message) or ""
-    if message == "" then
-      return
-    end
+    if message == "" then return end
 
     vim.notify("Committing " .. vim.fs.basename(repo) .. "...")
     run_operation(repo, "Commit", { "commit", "-m", message }, function()
@@ -197,114 +163,10 @@ local function push_diffview()
   run_operation(repo, "Push", { "push", "origin", "HEAD" }, function() vim.notify("Push successful") end)
 end
 
-local function snapshot_window_options(win)
-  local values = {}
-  for _, name in ipairs(editor_window_options) do
-    local ok, value = pcall(vim.api.nvim_get_option_value, name, { win = win })
-    if ok then
-      values[name] = value
-    end
-  end
-  return values
-end
-
-local function restore_window_options(win, values)
-  if not win or not vim.api.nvim_win_is_valid(win) then
-    return
-  end
-  for name, value in pairs(values or {}) do
-    if not vim.api.nvim_win_is_valid(win) then
-      return
-    end
-    local buf = vim.api.nvim_win_get_buf(win)
-    if not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then
-      return
-    end
-    local ok, current = pcall(vim.api.nvim_get_option_value, name, { win = win })
-    if ok and current ~= value then
-      pcall(vim.api.nvim_set_option_value, name, value, { win = win })
-    end
-  end
-end
-
-local function is_editor_window(win)
-  if not win or not vim.api.nvim_win_is_valid(win) then
-    return false
-  end
-  local buf = vim.api.nvim_win_get_buf(win)
-  local name = vim.api.nvim_buf_get_name(buf)
-  return vim.bo[buf].buftype == ""
-    and vim.bo[buf].filetype ~= "NvimTree"
-    and not name:match("^diffview://")
-    and not name:match("^workspace%-diff://")
-end
-
-local function find_editor_window(tab)
-  if not tab or not vim.api.nvim_tabpage_is_valid(tab) then
-    return nil
-  end
-  local current = vim.api.nvim_tabpage_get_win(tab)
-  if is_editor_window(current) then
-    return current
-  end
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if is_editor_window(win) then
-      return win
-    end
-  end
-  return nil
-end
-
-local function create_editor_window(tab)
-  if not tab or not vim.api.nvim_tabpage_is_valid(tab) then
-    return nil
-  end
-  local previous_tab = vim.api.nvim_get_current_tabpage()
-  if previous_tab ~= tab then
-    vim.api.nvim_set_current_tabpage(tab)
-  end
-
-  local win = require("luanphan.editor_window").open("botright vnew")
-  local buf = vim.api.nvim_get_current_buf()
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].buflisted = false
-
-  if previous_tab ~= tab and vim.api.nvim_tabpage_is_valid(previous_tab) then
-    vim.api.nvim_set_current_tabpage(previous_tab)
-  end
-  return win
-end
-
-local function ensure_editor_window(tab)
-  return find_editor_window(tab) or create_editor_window(tab)
-end
-
-local function goto_file_edit()
-  local lib = require("diffview.lib")
-  local target_tab = lib.get_prev_non_view_tabpage()
-  local target_win = ensure_editor_window(target_tab)
-  local window_options = target_win and snapshot_window_options(target_win)
-
-  if target_tab and target_win then
-    vim.api.nvim_tabpage_set_win(target_tab, target_win)
-  end
-
-  require("diffview.actions").goto_file_edit()
-  if target_win and vim.api.nvim_win_is_valid(target_win) then
-    local target_buf = vim.api.nvim_win_get_buf(target_win)
-    if vim.api.nvim_buf_is_valid(target_buf) and vim.bo[target_buf].filetype == "" then
-      vim.api.nvim_win_call(target_win, function()
-        vim.cmd("filetype detect")
-      end)
-    end
-  end
-  restore_window_options(target_win, window_options)
-end
-
 -- Every key a buffer gets inside a diff; the same list takes them off again.
 local diffview_keys = {
   { "<leader>e", "<cmd>DiffviewFocusFiles<cr>", desc = "Focus Diffview files" },
-  { "<leader>o", goto_file_edit, desc = "Jump to original file" },
+  { "<leader>o", function() diff_nav().goto_file_edit() end, desc = "Jump to original file" },
   { "<leader>gc", commit_diffview, desc = "Commit staged changes" },
   { "<leader>gp", push_diffview, desc = "Push origin HEAD" },
   { "[r", function() cycle_repository(-1) end, desc = "Previous diff repository" },
@@ -344,10 +206,7 @@ end
 
 local function set_diffview_tab_keymaps(view)
   local tab = view and view.tabpage or vim.api.nvim_get_current_tabpage()
-  if not vim.api.nvim_tabpage_is_valid(tab) then
-    return
-  end
-
+  if not vim.api.nvim_tabpage_is_valid(tab) then return end
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
     set_diffview_window_keymaps(win)
   end
@@ -355,194 +214,6 @@ end
 
 local function current_tab_has_diffview()
   return vim.t.diffview_active == true
-end
-
-local function each_diffview_directory(view, callback)
-  local components = view.panel and view.panel.components
-  if not components then
-    return
-  end
-
-  for _, section in ipairs({ "conflicting", "working", "staged" }) do
-    local files = components[section] and components[section].files
-    if files and files.comp then
-      files.comp:deep_some(function(comp)
-        if comp.name == "directory" and comp.context and comp.context.path then
-          callback(section .. "\0" .. comp.context.path, comp.context)
-        end
-        return false
-      end)
-    end
-  end
-end
-
-local function preserve_diffview_folds(view)
-  if not view.files or not vim.is_callable(view.update_files) then
-    return
-  end
-
-  local function snapshot()
-    local state = {}
-    each_diffview_directory(view, function(key, directory)
-      state[key] = directory.collapsed
-    end)
-    view._luanphan_fold_state = state
-  end
-
-  local function restore()
-    local state = view._luanphan_fold_state or {}
-    local changed = false
-    each_diffview_directory(view, function(key, directory)
-      if state[key] ~= nil and directory.collapsed ~= state[key] then
-        directory.collapsed = state[key]
-        changed = true
-      end
-    end)
-    view._luanphan_fold_pending = false
-    if changed then
-      view.panel:render()
-      view.panel:redraw()
-    end
-  end
-
-  local update_files = view.update_files
-  view.update_files = function(self, ...)
-    if not self._luanphan_fold_pending then
-      snapshot()
-    end
-    self._luanphan_fold_pending = true
-    return update_files(self, ...)
-  end
-
-  view.emitter:on("tab_leave", function()
-    snapshot()
-    view._luanphan_fold_pending = true
-  end)
-  view.emitter:on("files_updated", restore)
-end
-
--- The branch a branch diff compares with: the first of these that exists.
-local base_branches = { "main", "master", "develop" }
-local base_branch_refs = { "for-each-ref", "--format=%(refname:short)" }
-for _, name in ipairs(base_branches) do base_branch_refs[#base_branch_refs + 1] = "refs/heads/" .. name end
-
-local function base_branch(existing)
-  return vim.iter(base_branches):find(function(name) return vim.tbl_contains(existing or {}, name) end) or "main"
-end
-
-local function parse_numstat(lines)
-  local additions = 0
-  local deletions = 0
-  for _, line in ipairs(lines or {}) do
-    local added, deleted = line:match("^(%d+)%s+(%d+)")
-    additions = additions + (tonumber(added) or 0)
-    deletions = deletions + (tonumber(deleted) or 0)
-  end
-  return additions, deletions
-end
-
--- Calls `done(results)`, the output lines of each command, once all have finished; they run at once.
-local function git_all(repo, commands, done)
-  local results, left = {}, vim.tbl_count(commands)
-  for name, args in pairs(commands) do
-    git.start(repo, args, function(result)
-      results[name] = result.lines or {}
-      left = left - 1
-      if left == 0 then done(results) end
-    end)
-  end
-end
-
--- Counts the lines of new files as `git diff --no-index` would: a binary file has none. They are
--- read once, in a worker thread: a large file would freeze the editor. `done` runs on the main loop.
-local function count_new_lines(paths, done)
-  if #paths == 0 then return done(0) end
-  vim.uv.new_work(function(joined)
-    local total = 0
-    for path in joined:gmatch("[^\n]+") do
-      local lines, last = 0, "\n"
-      local file = io.open(path, "rb")
-      local chunk = file and file:read(1048576)
-      while chunk do
-        if chunk:find("\0", 1, true) then
-          lines, last = 0, "\n"
-          break
-        end
-        lines, last = lines + select(2, chunk:gsub("\n", "")), chunk:sub(-1)
-        chunk = file:read(1048576)
-      end
-      if file then file:close() end
-      total = total + lines + (last == "\n" and 0 or 1)
-    end
-    return total
-  end, vim.schedule_wrap(done)):queue(table.concat(paths, "\n"))
-end
-
-local function repository_worktree_stats(repo, done)
-  git_all(repo, {
-    status = { "status", "--porcelain", "--untracked-files=normal" },
-    numstat = { "diff", "--numstat", "HEAD", "--" },
-    untracked = { "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard" },
-  }, function(results)
-    local additions, deletions = parse_numstat(results.numstat)
-    local new_files = vim.tbl_map(function(path) return repo .. "/" .. path end, results.untracked)
-    count_new_lines(new_files, function(new_lines)
-      done({ has_diff = #results.status > 0, additions = additions + new_lines, deletions = deletions })
-    end)
-  end)
-end
-
-local function repository_branch_stats(repo, done)
-  git.start(repo, base_branch_refs, function(refs)
-    git.start(repo, { "diff", "--numstat", base_branch(refs.lines) .. "...HEAD", "--" }, function(result)
-      local additions, deletions = parse_numstat(result.lines)
-      done({ has_diff = #(result.lines or {}) > 0, additions = additions, deletions = deletions })
-    end)
-  end)
-end
-
--- The repositories in `parent` and one folder below, most recent first.
-local function find_child_git_repositories(parent)
-  local ignored = {}
-  for _, name in ipairs(require("luanphan.global_settings").diff_repo_ignores()) do
-    ignored[name] = true
-  end
-  local found = require("luanphan.repositories").find(parent, true, ignored)
-  for _, repository in ipairs(found) do repository.additions, repository.deletions = 0, 0 end
-  return recent_paths.sort(found, function(repository) return repository.path end, function(left, right)
-    return left.name:lower() < right.name:lower()
-  end)
-end
-
--- Reads the repositories' changes in the background, in order and a few at a time: with every
--- git process started at once, even the first tabs wait for all of them. `changed()` runs after each.
-local stats_at_once = 8
-local function load_repository_stats(repositories, change_stats, changed)
-  local next_index, running = 1, 0
-  local function start_next()
-    while running < stats_at_once and next_index <= #repositories do
-      local repository = repositories[next_index]
-      next_index, running = next_index + 1, running + 1
-      local function finish(stats)
-        repository.loading = false
-        repository.has_diff = stats and stats.has_diff or false
-        repository.additions = stats and stats.additions or 0
-        repository.deletions = stats and stats.deletions or 0
-        running = running - 1
-        changed()
-        start_next()
-      end
-      git.start(repository.path, { "rev-parse", "--show-toplevel" }, function(result)
-        -- A folder whose .git belongs to a repository above it is not a repository of its own.
-        if not same_real_path((result.lines or {})[1], repository.path) then
-          repository.missing = true
-          return finish(nil)
-        end
-        change_stats(repository.path, finish)
-      end)
-    end
-  end
-  start_next()
 end
 
 local function workspace_diff_state(view)
@@ -560,9 +231,7 @@ local function focus_diff_content(view)
     if not layout or type(layout.get_main_win) ~= "function" then
       return false
     end
-    local ok, main = pcall(function()
-      return layout:get_main_win()
-    end)
+    local ok, main = pcall(function() return layout:get_main_win() end)
     if not ok or not main or not main.id or not vim.api.nvim_win_is_valid(main.id) then
       return false
     end
@@ -571,9 +240,7 @@ local function focus_diff_content(view)
     return true
   end
 
-  if not focus() then
-    vim.defer_fn(focus, 50)
-  end
+  if not focus() then vim.defer_fn(focus, 50) end
 end
 
 -- The repositories of a workspace diff are the tabs of a view container. Its window bar lists
@@ -705,7 +372,7 @@ local function enter_repository(view)
   local state, index = view._luanphan_workspace_diff, view._luanphan_workspace_diff_index
   if not state or state.closing or state.views[index] ~= view then return end
   state.active = index
-  last_workspace_diff_repository[paths.real(state.parent)] = paths.real(state.repositories[index].path)
+  last_workspace_diff_repository[paths().real(state.parent)] = paths().real(state.repositories[index].path)
   local tab = repository_tab(state, index)
   repository_container():select_tab(state, tab)
   position_repository_row(view)
@@ -779,20 +446,14 @@ end
 
 local function attach_workspace_diff(view)
   local pending = pending_workspace_diff
-  if not pending or not pending.state or #pending.state.repositories < 2 then
-    return
-  end
+  if not pending or not pending.state or #pending.state.repositories < 2 then return end
 
   local state = pending.state
   local index = pending.index
   local repository = state.repositories[index]
   local root = view.adapter and view.adapter.ctx and view.adapter.ctx.toplevel
-  if not repository or not same_real_path(root, repository.path) then
-    return
-  end
-  if not view.tabpage or not vim.api.nvim_tabpage_is_valid(view.tabpage) then
-    return
-  end
+  if not repository or not diff_stats().same_real_path(root, repository.path) then return end
+  if not view.tabpage or not vim.api.nvim_tabpage_is_valid(view.tabpage) then return end
 
   pending_workspace_diff = nil
   if workspace_diff ~= state then
@@ -813,36 +474,24 @@ local function attach_workspace_diff(view)
   focus_repository(view, pending.focus)
 end
 
--- The agents sidebar shows a workspace's "+N −M" from its last diff: kept once every repository
--- is counted. A diff is the only thing that counts them.
-local function record_changes(parent, repositories)
-  for _, repository in ipairs(repositories) do
-    if repository.loading ~= false then return end
-  end
-  require("luanphan.workspace_changes").record(parent, repositories)
-end
-
-local function count_changes(parent, repositories, change_stats)
-  load_repository_stats(repositories, change_stats, function() record_changes(parent, repositories) end)
-end
-
 -- Opens at once on the repository last seen in `parent`, or the most recent one; the tabs fill in
 -- their changes as `change_stats` reads them.
 local function open_workspace_diff(parent, repositories, action, change_stats)
+  local stats = diff_stats()
   if #repositories == 0 then
     vim.notify("no git repositories found", vim.log.levels.WARN)
     return
   end
   if #repositories == 1 then
     action(repositories[1].path)
-    count_changes(parent, repositories, change_stats)
+    stats.count_changes(parent, repositories, change_stats)
     return
   end
 
   local index = 1
-  local previous = last_workspace_diff_repository[paths.real(parent)]
+  local previous = last_workspace_diff_repository[paths().real(parent)]
   for candidate, repository in ipairs(repositories) do
-    if same_real_path(repository.path, previous) then
+    if stats.same_real_path(repository.path, previous) then
       index = candidate
       break
     end
@@ -855,9 +504,9 @@ local function open_workspace_diff(parent, repositories, action, change_stats)
     views = {},
   }
   for _, repository in ipairs(repositories) do repository.loading = true end
-  load_repository_stats(repositories, change_stats, function()
+  stats.load_repository_stats(repositories, change_stats, function()
     if workspace_diff == state and repository_bar then repository_bar:refresh(true) end
-    record_changes(parent, repositories)
+    stats.record_changes(parent, repositories)
   end)
   pending_workspace_diff = { state = state, index = index }
   action(repositories[index].path)
@@ -867,9 +516,7 @@ end
 -- the cursor goes there: "diff" or "panel".
 switch_workspace_diff = function(index, focus)
   local state, view = workspace_diff_state()
-  if not state or not state.repositories[index] then
-    return
-  end
+  if not state or not state.repositories[index] then return end
 
   local target_view = state.views[index]
   if target_view and target_view.tabpage and vim.api.nvim_tabpage_is_valid(target_view.tabpage) then
@@ -914,15 +561,11 @@ close_current_diffview = function()
   end
 
   local ok, lib = pcall(require, "diffview.lib")
-  if not ok then
-    return
-  end
+  if not ok then return end
 
   local target_tab = lib.get_prev_non_view_tabpage()
   local views = {}
-  for _, retained in pairs(state.views) do
-    views[#views + 1] = retained
-  end
+  for _, retained in pairs(state.views) do views[#views + 1] = retained end
   table.sort(views, function(left, right)
     local left_number = left.tabpage and vim.api.nvim_tabpage_is_valid(left.tabpage)
       and vim.api.nvim_tabpage_get_number(left.tabpage) or -1
@@ -952,68 +595,27 @@ local function close_diffview_context()
     commit_log_panel:close()
     return
   end
-
   close_current_diffview()
 end
 
-local function checkout_root(path)
-  if type(path) ~= "string" or path == "" then return nil end
-  return vim.fs.root(vim.uv.fs_realpath(path) or path, ".git")
-end
-
-local function with_diff_repository(action, has_diff)
+local function with_diff_repository(action, stats_fn)
   return function()
+    local stats = diff_stats()
     local cwd = vim.fn.getcwd()
     if not current_tab_has_diffview() then
-      ensure_editor_window(vim.api.nvim_get_current_tabpage())
+      diff_nav().ensure_editor_window(vim.api.nvim_get_current_tabpage())
     end
-    if close_or_focus_existing_diffview(cwd) then
-      return
-    end
+    if close_or_focus_existing_diffview(cwd) then return end
 
-    local root = checkout_root(cwd)
+    local change_stats = stats[stats_fn]
+    local root = stats.checkout_root(cwd)
     if root then
       action(root)
-      count_changes(cwd, { { path = root } }, has_diff)
+      stats.count_changes(cwd, { { path = root } }, change_stats)
       return
     end
-    open_workspace_diff(cwd, find_child_git_repositories(cwd), action, has_diff)
+    open_workspace_diff(cwd, stats.find_child_repositories(cwd), action, change_stats)
   end
-end
-
-local function current_line_commit()
-  local file = vim.api.nvim_buf_get_name(0)
-  if file == "" or vim.fn.filereadable(file) ~= 1 then
-    vim.notify("No file under cursor for git blame", vim.log.levels.WARN)
-    return nil
-  end
-
-  local dir = vim.fn.fnamemodify(file, ":h")
-  local root = checkout_root(dir)
-  if not root then
-    vim.notify("Not inside a git repository", vim.log.levels.WARN)
-    return nil
-  end
-
-  local rel = git.first(root, { "ls-files", "--full-name", "--", file })
-  if not rel then
-    vim.notify("File is not tracked by git", vim.log.levels.WARN)
-    return nil
-  end
-
-  local line = vim.api.nvim_win_get_cursor(0)[1]
-  local blame = git.first(root, { "blame", "--porcelain", "-L", line .. "," .. line, "--", rel })
-  if not blame then
-    vim.notify("Could not read git blame for current line", vim.log.levels.WARN)
-    return nil
-  end
-
-  local commit = blame:match("^(%x+)")
-  if not commit or commit:match("^0+$") then
-    vim.notify("Current line is uncommitted", vim.log.levels.WARN)
-    return nil
-  end
-  return commit, root
 end
 
 local function open_current_line_commit()
@@ -1023,7 +625,7 @@ local function open_current_line_commit()
     return
   end
 
-  local commit, root = current_line_commit()
+  local commit, root = diff_stats().current_line_commit()
   if not commit then return end
 
   close_existing_diffview()
@@ -1031,8 +633,8 @@ local function open_current_line_commit()
 end
 
 local function open_branch_diff(repo)
-  git.start(repo, base_branch_refs, function(refs)
-    open_diffview(repo, base_branch(refs.lines) .. "...HEAD")
+  diff_stats().resolve_base_branch(repo, function(branch)
+    open_diffview(repo, branch .. "...HEAD")
   end)
 end
 
@@ -1047,7 +649,7 @@ local function setup_diffview_keymaps()
   -- Closes the diff when its tab is current, otherwise focuses or opens it.
   local toggle_diff = with_diffview(with_diff_repository(function(repo)
     open_diffview(repo)
-  end, repository_worktree_stats))
+  end, "worktree_stats"))
   require("luanphan.view_container").register_overlay("diff", {
     visible = current_tab_has_diffview,
     show = function() if not current_tab_has_diffview() then toggle_diff() end end,
@@ -1059,103 +661,12 @@ local function setup_diffview_keymaps()
   end, { desc = "Diff current changes" })
   vim.keymap.set("n", "<leader>gD", with_diffview(with_diff_repository(
     open_branch_diff,
-    repository_branch_stats
+    "branch_stats"
   )), { desc = "Diff branch vs base" })
   vim.keymap.set("n", "<leader>gb", with_diffview(open_current_line_commit), { desc = "Blame commit at line" })
   vim.keymap.set("n", "<leader>gH", with_diffview(toggle_file_history("DiffviewFileHistory %")), { desc = "File history (current)" })
   vim.keymap.set("n", "<leader>gA", with_diffview(toggle_file_history("DiffviewFileHistory")), { desc = "File history (all)" })
   vim.keymap.set("n", "<leader>gC", with_diffview(toggle_file_history("DiffviewFileHistory")), { desc = "Repo commits (all)" })
-end
-
--- The commit list of the history view: each line starts with the commit's title, then its refs,
--- author and date. The plugin's own lines start with file and line counts and the commit id,
--- which leave the title off the narrow panel; it has no setting for that.
-local function render_history_panel(panel)
-  if not panel.render_data then return end
-  local config = require("diffview.config").get_config()
-  local hl = require("diffview.hl")
-  local utils = require("diffview.utils")
-  panel.render_data:clear()
-
-  local comp = panel.components.header.comp
-  comp:add_text(vim.fn.fnamemodify(panel.adapter.ctx.toplevel, ":~"), "DiffviewFilePanelRootPath")
-  comp:ln()
-  local path_args = table.concat(panel.log_options.single_file.path_args, " ")
-  local first = panel.entries[1] and panel.entries[1].files[1]
-  if panel.single_file and first then
-    comp:add_text(hl.get_file_icon(first.basename, first.extension))
-    if #first.parent_path > 0 then comp:add_text(first.parent_path .. "/", "DiffviewFilePanelPath") end
-    comp:add_text(first.basename, "DiffviewFilePanelFileName")
-    comp:ln()
-  elseif not panel.single_file and path_args ~= "" then
-    comp:add_text("Showing history for: ", "DiffviewFilePanelPath")
-    comp:add_text(path_args, "DiffviewFilePanelFileName")
-    comp:ln()
-  end
-  local range = panel:get_log_options().rev_range
-  if range and range ~= "" then
-    comp:add_text("Revision range: ", "DiffviewFilePanelPath")
-    comp:add_text(range, "DiffviewFilePanelFileName")
-    comp:ln()
-  end
-  if panel.option_mapping then
-    comp:add_text("Options: ", "DiffviewFilePanelPath")
-    comp:add_text(panel.option_mapping, "DiffviewFilePanelCounter")
-    comp:ln()
-  end
-  if config.show_help_hints and panel.help_mapping then
-    comp:add_text("Help: ", "DiffviewFilePanelPath")
-    comp:add_text(panel.help_mapping, "DiffviewFilePanelCounter")
-    comp:ln()
-  end
-
-  comp = panel.components.log.title.comp
-  comp:add_line()
-  comp:add_text("File History ", "DiffviewFilePanelTitle")
-  comp:add_text("(" .. #panel.entries .. ")", "DiffviewFilePanelCounter")
-  if panel.updating then comp:add_text(" (Updating...)", "DiffviewDim1") end
-  comp:ln()
-
-  local rows = panel.components.log.entries
-  for index, entry in ipairs(panel.entries) do
-    if index > #rows or (panel.updating and index > 128) then break end
-    local row = rows[index]
-    comp = row.commit.comp
-    if not entry.single_file then
-      comp:add_text((entry.folded and config.signs.fold_closed or config.signs.fold_open) .. " ", "CursorLineNr")
-    end
-    local subject = utils.str_trunc(entry.commit.subject, 72)
-    comp:add_text(subject == "" and "[empty message]" or subject,
-      panel.cur_item[1] == entry and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName")
-    if entry.commit.reflog_selector then
-      comp:add_text(" " .. entry.commit.reflog_selector, "DiffviewReflogSelector")
-    end
-    if entry.commit.ref_names then comp:add_text((" (%s)"):format(entry.commit.ref_names), "DiffviewReference") end
-    local old = os.difftime(os.time(), entry.commit.time) > 60 * 60 * 24 * 30 * 3
-    comp:add_text(" " .. entry.commit.author .. ", " .. (old and entry.commit.iso_date or entry.commit.rel_date),
-      "DiffviewFilePanelPath")
-    comp:ln()
-
-    if not entry.single_file and not entry.folded then
-      comp = row.files.comp
-      for file_index, file in ipairs(entry.files) do
-        comp:add_text(file_index == #entry.files and "└   " or "│   ", "DiffviewNonText")
-        if file:is_null_entry() then
-          comp:add_text("No diff", file.active and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName")
-        else
-          if file.status then
-            comp:add_text(file.status .. " ", hl.get_git_hl(file.status))
-          else
-            comp:add_text("- ", "DiffviewNonText")
-          end
-          comp:add_text(hl.get_file_icon(file.basename, file.extension))
-          if #file.parent_path > 0 then comp:add_text(file.parent_path .. "/", "DiffviewFilePanelPath") end
-          comp:add_text(file.basename, file.active and "DiffviewFilePanelSelected" or "DiffviewFilePanelFileName")
-        end
-        comp:ln()
-      end
-    end
-  end
 end
 
 return {
@@ -1178,7 +689,8 @@ return {
         { "n", "<s-tab>", function() cycle_repository(-1, true) end,
           { desc = "Previous diff repository, or previous file" } },
       }
-      require("diffview.scene.views.file_history.render").file_history_panel = render_history_panel
+      require("diffview.scene.views.file_history.render").file_history_panel =
+        require("luanphan.git_diff.history_render").render
       require("diffview").setup({
         view = {
           default = {
@@ -1201,9 +713,7 @@ return {
           diff_buf_win_enter = function()
             local view = current_diffview()
             if view and view._luanphan_workspace_diff then
-              vim.defer_fn(function()
-                position_repository_row(view)
-              end, 10)
+              vim.defer_fn(function() position_repository_row(view) end, 10)
             end
           end,
           view_opened = function(view)
@@ -1219,11 +729,9 @@ return {
             vim.cmd("filetype detect")
 
             set_diffview_tab_keymaps(view)
-            preserve_diffview_folds(view)
+            diff_nav().preserve_folds(view)
             attach_workspace_diff(view)
-            vim.schedule(function()
-              set_diffview_tab_keymaps(view)
-            end)
+            vim.schedule(function() set_diffview_tab_keymaps(view) end)
           end,
           view_closed = function(view)
             local state = view._luanphan_workspace_diff
@@ -1235,7 +743,6 @@ return {
           end,
         },
       })
-
 
       local diffview_events = vim.api.nvim_create_augroup("LuanphanDiffviewEvents", { clear = true })
 
@@ -1273,7 +780,6 @@ return {
           end
         end,
       })
-
     end,
   },
 
@@ -1297,9 +803,7 @@ return {
         })
       end)
       restore_decoration_provider()
-      if not ok then
-        error(err)
-      end
+      if not ok then error(err) end
     end,
   },
 }
