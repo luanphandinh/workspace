@@ -96,6 +96,11 @@ function M.create(opts)
     store.forget(kind, id)
   end
 
+  local function now()
+    local seconds, micros = uv.gettimeofday()
+    return seconds + micros / 1000000
+  end
+
   function store.snapshot(item)
     local buf = item.bufnr and vim.b[item.bufnr]
     local kind, id, cwd = item.kind, item.thread_id, item.path
@@ -111,7 +116,7 @@ function M.create(opts)
       local title = saved_title and saved_title(item.bufnr)
       if title == false then return end
       label = title and title ~= "" and title or buf.luanphan_view_saved_label or kind
-      last_used = buf.luanphan_view_used_at or os.time()
+      last_used = buf.luanphan_view_used_at or now()
       cwd = uv.fs_realpath(cwd) or cwd
     end
     return session_path(kind, id), {

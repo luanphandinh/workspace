@@ -945,7 +945,8 @@ vim.wait(200)
 assert(active() == one and connections() == "one three", "losing one session changed the one on screen")
 tmux("send-keys", "-t", two, "printf 'MISSED_%s\\n' OUTPUT", "Enter")
 wait("output nobody received", function() return tmux("capture-pane", "-p", "-t", two):find("MISSED_OUTPUT", 1, true) end)
-assert(open(2, two) == buffers[2] and connections() == "one three two", "the session was not connected again")
+assert(open(2, two) == buffers[2], "the session loaded its pane again")
+wait("the session to connect again", function() return connections() == "one three two" end)
 wait("the missed output", function() return text(buffers[2]):find("MISSED_OUTPUT", 1, true) end)
 assert(not warned, "losing a session that is not on screen warned: " .. tostring(warned))
 
@@ -1004,18 +1005,23 @@ assert(paints <= 3, "rapid Cmd+1/Cmd+2 caused excessive repaints: " .. paints)
 -- An unfocused Neovim does not fight another client's tmux window size, and reclaims it on FocusGained.
 local pane_id = active()
 local win_size = function() return tmux("display-message", "-p", "-t", pane_id, "#{pane_width}x#{pane_height}") end
+local settled = function()
+  local pane = pty.for_buffer(api.nvim_get_current_buf())
+  return pane and not pane.resizing
+end
+wait("initial pane resize settles", settled)
 local own_size = win_size()
 api.nvim_exec_autocmds("FocusLost", {})
 tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
 vim.wait(300)
 assert(win_size() == "90x25", "unfocused Neovim fought another client's resize: " .. win_size())
 api.nvim_exec_autocmds("FocusGained", {})
-wait("FocusGained reclaims own grid size", function() return win_size() == own_size end)
+wait("FocusGained reclaims own grid size", function() return settled() and win_size() == own_size end)
 
 -- Even while focused, if another client immediately overrides our resize, yield instead of ping-ponging.
 paints = 0
 tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
-wait("first restore after external resize", function() return win_size() == own_size end)
+wait("first restore after external resize", function() return settled() and win_size() == own_size end)
 tmux("resize-window", "-t", pane_id, "-x", "90", "-y", "25")
 vim.wait(300)
 assert(win_size() == "90x25", "focused Neovim kept ping-ponging against another client's resize: " .. win_size())

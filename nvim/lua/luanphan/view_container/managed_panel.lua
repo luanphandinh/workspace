@@ -366,8 +366,9 @@ function M.create(owner, opts)
     vars.luanphan_view_thread_id, vars.luanphan_view_saved_label = id, label
     -- A resumed thread runs the model it ran last, and the program says nothing of it until the
     -- next prompt: the saved session has the model its hooks last reported.
-    if options and options.saved_pane and options.saved_pane.model then
-      vars.luanphan_view_model = options.saved_pane.model
+    if options and options.saved_pane then
+      if options.saved_pane.model then vars.luanphan_view_model = options.saved_pane.model end
+      vars.luanphan_view_used_at = options.saved_pane.last_used
     end
     vars.luanphan_view_name = options and options.saved_pane and options.saved_pane.name
     vars.luanphan_view_page = options and options.page or container:page(cwd) or new_page()

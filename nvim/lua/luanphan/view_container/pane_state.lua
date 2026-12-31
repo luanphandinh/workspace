@@ -1,7 +1,13 @@
 local M = {}
 local uv = vim.uv
 local pane_order = require("luanphan.view_container.pane_order")
-local pending, in_flight, timer, write_seq = {}, {}, nil, 0
+local pending, in_flight, generation, timer, write_seq, active_count = {}, {}, {}, nil, 0, 0
+
+local function next_gen(path)
+  write_seq = write_seq + 1
+  generation[path] = write_seq
+  return write_seq
+end
 
 local function read(path)
   if not uv.fs_stat(path) then return end
@@ -9,6 +15,18 @@ local function read(path)
   if not ok then return end
   local decoded, record = pcall(vim.json.decode, table.concat(lines, "\n"))
   if decoded and type(record) == "table" then return record end
+end
+
+local function overlay_record(path, disk_record)
+  local latest = pending[path] or (in_flight[path] and in_flight[path].record)
+  if not latest then return vim.deepcopy(disk_record) end
+  if type(disk_record.last_used) == "number" and type(latest.last_used) == "number"
+    and disk_record.last_used > latest.last_used then
+    local record = vim.deepcopy(disk_record)
+    if pending[path] and pending[path].pane_order ~= nil then record.pane_order = pending[path].pane_order end
+    return record
+  end
+  return vim.deepcopy(latest)
 end
 
 -- Other editor instances may replace or edit these files. Stat before reusing a decode.
@@ -33,9 +51,7 @@ function M.list(dir, accept_id)
         end
         if entry.record then
           current[id] = entry
-          local record = vim.deepcopy(entry.record)
-          if pending[path] then record.pane_order = pending[path].pane_order end
-          records[id] = record
+          records[id] = overlay_record(path, entry.record)
         end
       end
     end
@@ -55,23 +71,45 @@ local function atomic_write_sync(path, payload)
 end
 
 local function atomic_write_async(path, record, payload)
-  write_seq = write_seq + 1
-  local seq = write_seq
-  in_flight[path] = { seq = seq, record = record }
+  local existing = in_flight[path]
+  if existing then
+    next_gen(path)
+    existing.after = { kind = "write", record = record, payload = payload }
+    return
+  end
+  local seq = next_gen(path)
+  local state = { seq = seq, record = record, renaming = false }
+  in_flight[path] = state
+  active_count = active_count + 1
   local tmp = path .. "." .. vim.fn.getpid() .. "." .. seq .. ".tmp"
-  local function finish()
-    if in_flight[path] and in_flight[path].seq == seq then in_flight[path] = nil end
+  local function done()
+    active_count = active_count - 1
+    if in_flight[path] == state then in_flight[path] = nil end
+    local after = state.after
+    if not after then return end
+    if after.kind == "save" then
+      atomic_write_sync(path, after.payload)
+    elseif after.kind == "forget" then
+      uv.fs_unlink(path)
+    elseif after.kind == "write" then
+      atomic_write_async(path, after.record, after.payload)
+    end
   end
   uv.fs_open(tmp, "w", 384, function(open_err, fd)
-    if open_err or not fd then return finish() end
+    if open_err or not fd then return done() end
+    if generation[path] ~= seq then
+      uv.fs_close(fd, function() uv.fs_unlink(tmp, done) end)
+      return
+    end
     uv.fs_write(fd, payload, -1, function(write_err)
       uv.fs_close(fd, function()
-        if write_err then
-          uv.fs_unlink(tmp, function() finish() end)
+        if write_err or generation[path] ~= seq then
+          uv.fs_unlink(tmp, done)
           return
         end
+        state.renaming = true
         uv.fs_rename(tmp, path, function(rename_err)
-          if rename_err then uv.fs_unlink(tmp, function() finish() end) else finish() end
+          if rename_err then uv.fs_unlink(tmp, done) else done() end
         end)
       end)
     end)
@@ -93,6 +131,7 @@ local function write(path, record, delayed, async)
   else
     atomic_write_sync(path, payload)
   end
+  return payload
 end
 
 local function capture(item, snapshot, position)
@@ -104,13 +143,27 @@ end
 function M.save(item, snapshot)
   local path, record = capture(item, snapshot)
   if not path then return end
-  pending[path], in_flight[path] = nil, nil
-  write(path, record)
+  pending[path] = nil
+  next_gen(path)
+  local payload = write(path, record, false, false)
+  local active = in_flight[path]
+  if active and active.renaming and payload then
+    active.after = { kind = "save", payload = payload }
+  elseif active then
+    active.after = nil
+  end
 end
 
 function M.forget(path)
-  pending[path], in_flight[path] = nil, nil
+  pending[path] = nil
+  next_gen(path)
   uv.fs_unlink(path)
+  local active = in_flight[path]
+  if active and active.renaming then
+    active.after = { kind = "forget" }
+  elseif active then
+    active.after = nil
+  end
 end
 
 local function flush(sync)
@@ -120,7 +173,15 @@ local function flush(sync)
   pending = {}
   if sync then
     for path, entry in pairs(in_flight) do
-      if not writes[path] then writes[path] = entry.record end
+      local fallback = entry.after and entry.after.record or entry.record
+      if not writes[path] and fallback and not (entry.after and entry.after.kind == "forget") then
+        writes[path] = fallback
+      end
+      entry.after = nil
+      next_gen(path)
+    end
+    if active_count > 0 then
+      vim.wait(500, function() return active_count == 0 end, 5)
     end
     in_flight = {}
   end
