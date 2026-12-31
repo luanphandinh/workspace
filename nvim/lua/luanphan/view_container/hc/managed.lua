@@ -556,6 +556,7 @@ function M.create(opts)
   end
   connect = function(pane, width, height, history, replaced)
     local job
+    local is_resize = replaced ~= nil
     local function stop_replaced()
       if replaced then pcall(vim.fn.jobstop, replaced) end
       replaced = nil
@@ -568,16 +569,21 @@ function M.create(opts)
       held = nil
     end
     -- Coalesce streaming output after the initial screen: visible panes flush immediately unless
-    -- mid-synchronized-update (CSI ? 2026 h..l, capped at 16 ms so frames never tear or blink);
-    -- hidden panes batch at 200 ms so background agents do not storm libvterm and ui_flush.
-    local stream = { chunks = {}, bytes = 0, timer = nil, scheduled = false, sync = false }
+    -- mid-synchronized-update (CSI ? 2026 h..l, capped at 16 ms so frames never tear or blink) or
+    -- inside a post-resize reprint burst (inline TUIs reprint scrollback from top to bottom on
+    -- SIGWINCH; coalescing until a 35 ms quiet gap / 400 ms cap avoids scrolling flicker without
+    -- delaying typing); hidden panes batch at 200 ms.
+    local stream = {
+      chunks = {}, bytes = 0, timer = nil, scheduled = false, sync = false,
+      resize_until = nil, resize_since = nil, resize_seq = 0,
+    }
     local function close_stream()
       if stream.timer then
         pcall(stream.timer.stop, stream.timer)
         if not stream.timer:is_closing() then pcall(stream.timer.close, stream.timer) end
         stream.timer = nil
       end
-      stream.scheduled = false
+      stream.scheduled, stream.resize_until, stream.resize_since = false, nil, nil
     end
     -- An attach that another one takes over from is the only one the program's output reaches
     -- until hc sends the new one its screen, and that screen has none of what the program
@@ -595,7 +601,7 @@ function M.create(opts)
     end
     local function flush_stream()
       if stream.timer then pcall(stream.timer.stop, stream.timer) end
-      stream.scheduled, stream.sync = false, false
+      stream.scheduled, stream.sync, stream.resize_since = false, false, nil
       if #stream.chunks == 0 then return end
       local data = table.concat(stream.chunks)
       stream.chunks, stream.bytes = {}, 0
@@ -605,6 +611,11 @@ function M.create(opts)
       else
         keep_reports(data)
       end
+    end
+    local function end_resize_hold()
+      if not stream.resize_until then return end
+      stream.resize_until = nil
+      if #stream.chunks > 0 then flush_stream() end
     end
     local function flush()
       if not held then return end
@@ -634,6 +645,7 @@ function M.create(opts)
       -- in between are still those of the size before.
       if not held then
         pane.painted = job
+        if is_resize then stream.resize_until = uv.now() + 500 end
         sync_view(pane)
       end
     end
@@ -672,7 +684,29 @@ function M.create(opts)
           if sync ~= nil then stream.sync = sync end
           local visible = is_visible(pane)
           local needs_launch = pane.launch and not pane.launch.written
-          if needs_launch or stream.bytes >= 65536 or (visible and not stream.sync) then
+          local now = stream.resize_until and uv.now() or nil
+          if now and not stream.resize_since and now >= stream.resize_until then
+            stream.resize_until = nil
+            now = nil
+          end
+          if not needs_launch and visible and stream.resize_until then
+            stream.resize_since = stream.resize_since or now
+            if now - stream.resize_since >= 400 then
+              stream.resize_until = now + 500
+              flush_stream()
+            else
+              stream.resize_seq = stream.resize_seq + 1
+              local seq = stream.resize_seq
+              stream.scheduled = true
+              if not stream.timer then stream.timer = uv.new_timer() end
+              stream.timer:stop()
+              stream.timer:start(35, 0, vim.schedule_wrap(function()
+                if stream.resize_seq ~= seq then return end
+                stream.resize_until = nil
+                flush_stream()
+              end))
+            end
+          elseif needs_launch or stream.bytes >= 65536 or (visible and not stream.sync) then
             flush_stream()
           elseif not stream.scheduled then
             stream.scheduled = true
@@ -690,6 +724,7 @@ function M.create(opts)
         close_stream()
         stop_replaced()
         if pane.flush_output == flush_stream then pane.flush_output = nil end
+        if pane.end_resize_hold == end_resize_hold then pane.end_resize_hold = nil end
         attach_ended(pane, job)
       end,
     })
@@ -703,6 +738,7 @@ function M.create(opts)
     pane.drawn = drawn_cursor.new(pane.drawn)
     pane.job, pane.width, pane.height, pane.checked_win = job, width, height, nil
     pane.flush_output = flush_stream
+    pane.end_resize_hold = end_resize_hold
     return true
   end
 
@@ -850,6 +886,7 @@ function M.create(opts)
       if not start_pending(pane, width or pane.width or 80, height or pane.height or 24) then return false end
     end
     if not pane.job then return false end
+    if pane.end_resize_hold then pane.end_resize_hold() end
     local ok, sent = pcall(vim.fn.chansend, pane.job, bytes)
     return ok and sent > 0
   end
@@ -1181,7 +1218,10 @@ function M.create(opts)
       force_crlf = false,
       on_input = function(_, _, _, data)
         if record.drawn then data = drawn_cursor.take_answers(record.drawn, data) end
-        if record.job and data ~= "" then pcall(vim.fn.chansend, record.job, data) end
+        if record.job and data ~= "" then
+          if record.end_resize_hold then record.end_resize_hold() end
+          pcall(vim.fn.chansend, record.job, data)
+        end
       end,
     })
     pcall(api.nvim_chan_send, record.term, "\0277")

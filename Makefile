@@ -30,7 +30,7 @@ mirror = mkdir -p $(2) && if command -v rsync >/dev/null 2>&1; then rsync -rlp -
 shortcut_names ?=
 
 ifneq ($(IS_CI_WORKSPACE),1)
-	desktop_setup := ardia hammerspoon-config
+	desktop_setup := hammerspoon-config
 endif
 
 .PHONY: help setup setup-runtime nix-install homebrew-install update upgrade-deps setup-deps apps macos-keyboard macos-shortcuts default-shell fonts-install nvim nvim-config nvim-lock nvim-test agent-clis verify-agent-clis herdr-core agents-config codex-config claude-config cursor-config grok-config tmux tmux-config alacritty alacritty-config kitty kitty-config neovide neovide-config scripts skills-sync workspace-bin cleanup test mkws-test skills-hub-test skills-sync-test install-agent-clis-test install-herdr-core-test install-homebrew-test cmds-hub-test codex-config-test claude-config-test cursor-config-test grok-config-test claude-launch-test grok-launch-test workspace-shell-test mcursor-persist-test epoch-tools-test base64-tools-test tunnel-test tunnel-status-test wsync-test go-remote-test go-wrapper-test nix-test
@@ -82,7 +82,7 @@ setup-deps: nix-install homebrew-install
 		mise reshim
 
 apps: ## Install macOS GUI apps via Homebrew cask
-apps: homebrew-install ardia hammerspoon
+apps: homebrew-install hammerspoon
 ifeq ($(UNAME),Darwin)
 	@if ! command -v brew >/dev/null 2>&1; then \
 		echo "apps: Homebrew is required on macOS" >&2; \
@@ -97,17 +97,7 @@ else
 	@echo "apps: skipped; macOS-only"
 endif
 
-.PHONY: ardia hammerspoon hammerspoon-install hammerspoon-config
-ardia: homebrew-install ## Install the browser when absent; keep an existing installation
-ifeq ($(UNAME),Darwin)
-	@if [ -d /Applications/Ardia.app ] || [ -d "$(HOME)/Applications/Ardia.app" ]; then \
-		echo "Browser already installed; keeping its current version"; \
-	else \
-		brew install --cask ardia-browser/tap/ardia; \
-	fi
-else
-	@echo "Browser installation skipped; macOS-only"
-endif
+.PHONY: hammerspoon hammerspoon-install hammerspoon-config
 
 hammerspoon: hammerspoon-config ## Install desktop automation and its configuration
 
@@ -118,7 +108,7 @@ else
 	@echo "Desktop automation installation skipped; macOS-only"
 endif
 
-hammerspoon-config: hammerspoon-install ## Install and load desktop shortcuts and sidebar mouse controls
+hammerspoon-config: hammerspoon-install ## Install and load desktop shortcuts
 ifeq ($(UNAME),Darwin)
 	mkdir -p "$(HOME)/.hammerspoon"
 	cp ./hammerspoon/init.lua "$(HOME)/.hammerspoon/init.lua"

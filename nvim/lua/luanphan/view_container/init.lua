@@ -667,14 +667,7 @@ function Container:move_tile(direction, context)
 	self:reorder_panes(tabs, context, win)
 end
 
-function Container:bind_tile_moves(bufnr, context)
-	require("luanphan.keybindings").bind_buffer(bufnr, "tile_moves", function(map)
-		local nav = require("luanphan.keybindings").read().view_container_navigation
-		for direction, label in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
-			map("n", nav["move_pane_" .. label], function() self:move_tile(direction, context) end,
-				{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
-		end
-	end)
+function Container:bind_tile_size_keys(bufnr)
 	vim.keymap.set("n", "-=", function() self:reset_tile_sizes() end,
 		{ buffer = bufnr, silent = true, desc = "Make tiles equal size" })
 	local function shift(left)
@@ -685,6 +678,18 @@ function Container:bind_tile_moves(bufnr, context)
 		{ buffer = bufnr, silent = true, desc = "Give the left tiles more width" })
 	vim.keymap.set("n", "-<lt>", function() shift(false) end,
 		{ buffer = bufnr, silent = true, desc = "Give the right tiles more width" })
+	return { "-=", "->", "-<lt>" }
+end
+
+function Container:bind_tile_moves(bufnr, context)
+	require("luanphan.keybindings").bind_buffer(bufnr, "tile_moves", function(map)
+		local nav = require("luanphan.keybindings").read().view_container_navigation
+		for direction, label in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+			map("n", nav["move_pane_" .. label], function() self:move_tile(direction, context) end,
+				{ buffer = bufnr, silent = true, desc = "Move tile " .. label })
+		end
+	end)
+	self:bind_tile_size_keys(bufnr)
 end
 
 function Container:cycle(context, step)
