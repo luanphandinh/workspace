@@ -480,16 +480,23 @@ function M.create(owner, opts)
     end
   end
 
-  function owner.restore_running()
-    local running = {}
-    backend.restore(function(record)
-      if accepts(record) then running[#running + 1] = record end
-    end)
-    if #running > 0 then adopt_running(running) end
-  end
-
   local function redraw()
     if container:is_open() then container:refresh() else container:invalidate_sidebar() end
+  end
+
+  function owner.restore_running()
+    local running, done = {}, false
+    backend.restore(function(record)
+      if not accepts(record) then return end
+      if done then
+        adopt_running({ record })
+        redraw()
+      else
+        running[#running + 1] = record
+      end
+    end)
+    done = true
+    if #running > 0 then adopt_running(running) end
   end
 
   -- Tabs were renamed or moved, or panes changed tabs, here or in another program.

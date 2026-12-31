@@ -1,6 +1,12 @@
 name: bench
 
 on:
+  push:
+    paths:
+      - "nvim/**"
+      - "tests/nvim-bench.lua"
+      - "tests/run-nvim-bench.sh"
+      - ".github/workflows/bench.yaml"
   pull_request:
     paths:
       - "nvim/**"
@@ -24,8 +30,14 @@ env:
 
 jobs:
   nvim-bench:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +54,7 @@ jobs:
       - name: Setup from lockfile
         run: make setup-runtime
 
-      - name: Run Neovim benchmark comparison
+      - name: Run Neovim benchmark comparison (${{ matrix.os }})
         env:
           INPUT_BASE: ${{ github.event.inputs.base_commit }}
           INPUT_ROUNDS: ${{ github.event.inputs.rounds }}

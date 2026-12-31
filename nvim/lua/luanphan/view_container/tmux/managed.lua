@@ -122,15 +122,23 @@ function M.create(opts)
     return result
   end
 
-  local function finish(pane, lost)
-    local buf = pane.bufnr
-    if pane.group.panes[pane.id] ~= pane then return end
-    pane.group.panes[pane.id], state.buffers[buf], pane.client = nil, nil, nil
+  local function detach(pane)
+    if pane.group.panes[pane.id] ~= pane then return false end
+    pane.group.panes[pane.id], state.buffers[pane.bufnr], pane.client = nil, nil, nil
     state.pane_index = nil
+    return true
+  end
+
+  local function notify_exit(pane, lost)
+    local buf = pane.bufnr
     if api.nvim_buf_is_valid(buf) and not state.leaving then
       vim.b[buf].luanphan_view_backend_lost = lost
       if pane.on_exit then pane.on_exit() end
     end
+  end
+
+  local function finish(pane, lost)
+    if detach(pane) then notify_exit(pane, lost) end
   end
 
   local function forget_group(group)
@@ -172,10 +180,12 @@ function M.create(opts)
         local healthy = current or run({ "show-options", "-sv", "exit-empty" })
         local remaining = {}
         for _, record in ipairs(current or {}) do remaining[record.id] = true end
+        local gone = {}
         for _, pane in pairs(group.panes) do
           pane.client, pane.ready, pane.capturing = nil, false, false
-          if not remaining[pane.id] then finish(pane, not healthy) end
+          if not remaining[pane.id] and detach(pane) then gone[#gone + 1] = pane end
         end
+        for _, pane in ipairs(gone) do notify_exit(pane, not healthy) end
         if next(group.panes) then connect(group) else forget_group(group) end
       end,
     })

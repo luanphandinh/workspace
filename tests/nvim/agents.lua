@@ -3518,8 +3518,15 @@ assert(panes[buf].job == reattached_job, "idle_detach_minutes = 0 still detached
 local here, there = vim.fn.getcwd(), vim.fn.getcwd() .. "/tiles"
 vim.fn.mkdir(there, "p")
 local function jump(lhs, shown, cwd)
-  vim.fn.maparg(lhs, "n", false, true).callback()
-  wait(lhs .. " to " .. cwd, function() return vim.fn.bufwinid(shown) ~= -1 and vim.fn.getcwd() == cwd end)
+  local map = vim.fn.maparg(lhs, "n", false, true)
+  assert(map and map.callback, "missing jump mapping for " .. lhs .. " on buf " .. vim.api.nvim_get_current_buf())
+  map.callback()
+  local ok = vim.wait(10000, function() return vim.fn.bufwinid(shown) ~= -1 and vim.fn.getcwd() == cwd end, 50)
+  assert(ok, string.format(
+    "timeout waiting for %s to %s (cwd=%s, shown=%d win=%d running=%s cur=%d jump_history=%s)",
+    lhs, cwd, vim.fn.getcwd(), shown, vim.fn.bufwinid(shown), tostring(terminal.running(shown)),
+    vim.api.nvim_get_current_buf(), tostring(require("luanphan.global_settings").current().navigation.jump_history)
+  ))
   vim.wait(200)
 end
 vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))

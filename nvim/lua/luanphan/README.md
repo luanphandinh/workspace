@@ -82,9 +82,10 @@ A new test:
   background FSEvents + `.git/` churn worker.
 - It tracks both wall-clock latency (`p50`/`p95`/`max`) and deterministic regression counters:
   synchronous subprocess spawns (`sync_spawns`) and active `uv.fs_event` watcher handles.
-- CI (`.github/workflows/bench.yaml`) runs `make nvim-bench-compare` against the pinned
-  `BASELINE_COMMIT` on PRs touching `nvim/**` (and on manual `workflow_dispatch` with an optional
-  `base_commit` override) and publishes the comparison table to the job summary.
+- CI (`.github/workflows/bench.yaml`) runs `make nvim-bench-compare` on `ubuntu-latest` and
+  `macos-latest` against the pinned `BASELINE_COMMIT` on pushes and PRs touching `nvim/**` (and on
+  manual `workflow_dispatch` with an optional `base_commit` override) and publishes the comparison
+  table to the job summary.
 - Ad-hoc profiling: never attach mutating probes to a live Neovim or live `herdr-core` session.
   - Startup: `nvim --startuptime <log> <file>`. Compare warm runs that share an isolated cache.
   - One action: time it with `vim.uv.hrtime()` around the call, ten times or more, in an isolated
