@@ -8,9 +8,11 @@ local M = {}
 local SCREEN_START = "\27[!p"
 local FULL_CLEAR = "\27[2J"
 local FULL_CLEAR_SCROLLBACK = "\27[2J\27[3J\27[H"
-local CLEAR_QUIET_MS = 25
+local CLEAR_TAIL_BYTES = #FULL_CLEAR_SCROLLBACK - 1
+local CLEAR_QUIET_MS = 50
 local CLEAR_CAP_MS = 350
-local CLEAR_MAX_BYTES = 4 * 1024 * 1024
+local CLEAR_HARD_CAP_MS = 1200
+local CLEAR_MAX_BYTES = 8 * 1024 * 1024
 
 -- What a program tells its terminal about itself (its session, a title, a status: OSC sequences)
 -- is on no screen. Returns the whole ones in `data` as one string, and the start of one that
@@ -111,11 +113,11 @@ function M.connect(pane, width, height, history, replaced, deps)
 
   -- Coalesce streaming output after the initial screen: visible panes flush immediately unless
   -- mid-synchronized-update (CSI ? 2026 h..l, capped at 16 ms), mid-full-screen-clear reprint
-  -- (`CSI 2 J`, coalesced until a 25 ms quiet gap / 350 ms cap), or inside a post-resize reprint
-  -- burst (35 ms quiet gap / 400 ms cap); hidden panes batch at 200 ms.
+  -- (`CSI 2 J`, coalesced until a 50 ms quiet gap / 350 ms multi-frame cap / 1200 ms hard cap),
+  -- or inside a post-resize reprint burst (35 ms quiet gap / 400 ms cap); hidden panes batch at 200 ms.
   local stream = {
     chunks = {}, bytes = 0, timer = nil, scheduled = false, sync = false, tail = "",
-    clear_since = nil, clear_seq = 0,
+    clear_since = nil, clear_seq = 0, full_clears = 0,
     resize_until = nil, resize_since = nil, resize_seq = 0,
   }
   local function close_stream()
@@ -124,7 +126,7 @@ function M.connect(pane, width, height, history, replaced, deps)
       if not stream.timer:is_closing() then pcall(stream.timer.close, stream.timer) end
       stream.timer = nil
     end
-    stream.scheduled, stream.tail = false, ""
+    stream.scheduled, stream.tail, stream.full_clears = false, "", 0
     stream.clear_since, stream.resize_until, stream.resize_since = nil, nil, nil
   end
 
@@ -141,23 +143,35 @@ function M.connect(pane, width, height, history, replaced, deps)
     if found ~= "" then pcall(api.nvim_chan_send, pane.term, "\24" .. found) end
   end
 
-  local function flush_stream(keep_in_progress)
+  local function flush_stream(keep_in_progress, force_flush)
     if stream.timer then pcall(stream.timer.stop, stream.timer) end
+    local clear_since = stream.clear_since
+    local full_clears = stream.full_clears
     stream.clear_seq, stream.resize_seq = stream.clear_seq + 1, stream.resize_seq + 1
-    stream.scheduled, stream.sync, stream.resize_since, stream.clear_since, stream.tail = false, false, nil, nil, ""
+    stream.scheduled, stream.sync, stream.resize_since, stream.clear_since, stream.tail, stream.full_clears =
+      false, false, nil, nil, "", 0
     if #stream.chunks == 0 then return end
     local data = table.concat(stream.chunks)
     stream.chunks, stream.bytes = {}, 0
     if keep_in_progress then
       -- When a cap fires mid-burst and an earlier complete full-clear frame is buffered, flush
-      -- only up to the latest clear so Neovim never paints a half-received reprint.
+      -- only up to the latest clear so Neovim never paints a half-received reprint. If only a
+      -- single full-clear reprint is still streaming, keep holding it until quiet or hard cap.
+      local first_at = data:find(FULL_CLEAR_SCROLLBACK, 1, true)
       local at = last_plain(data, FULL_CLEAR_SCROLLBACK)
-      if at and at > 1 then
+      if first_at and at and at > first_at then
         local rest = data:sub(at)
         data = data:sub(1, at - 1)
         stream.chunks, stream.bytes = { rest }, #rest
         stream.clear_since = uv.now()
-        stream.tail = rest:sub(-3)
+        stream.full_clears = 1
+        stream.tail = #rest > CLEAR_TAIL_BYTES and rest:sub(-CLEAR_TAIL_BYTES) or rest
+      elseif not force_flush and first_at then
+        stream.chunks, stream.bytes = { data }, #data
+        stream.clear_since = clear_since
+        stream.full_clears = full_clears
+        stream.tail = #data > CLEAR_TAIL_BYTES and data:sub(-CLEAR_TAIL_BYTES) or data
+        return
       end
     end
     data = M.collapse_clears(data)
@@ -255,7 +269,14 @@ function M.connect(pane, width, height, history, replaced, deps)
         if sync ~= nil then stream.sync = sync end
         local joined = stream.tail .. chunk
         local has_clear = joined:find(FULL_CLEAR, 1, true) ~= nil
-        stream.tail = #chunk >= 3 and chunk:sub(-3) or joined:sub(-3)
+        local pos = 1
+        while true do
+          local at = joined:find(FULL_CLEAR_SCROLLBACK, pos, true)
+          if not at then break end
+          stream.full_clears = stream.full_clears + 1
+          pos = at + #FULL_CLEAR_SCROLLBACK
+        end
+        stream.tail = #joined > CLEAR_TAIL_BYTES and joined:sub(-CLEAR_TAIL_BYTES) or joined
         local visible = deps.is_visible(pane)
         local needs_launch = pane.launch and not pane.launch.written
         local now = (has_clear or stream.clear_since or stream.resize_until) and uv.now() or nil
@@ -265,14 +286,16 @@ function M.connect(pane, width, height, history, replaced, deps)
         end
         if not needs_launch and stream.clear_since then
           if visible then
-            if now - stream.clear_since >= CLEAR_CAP_MS or stream.bytes >= CLEAR_MAX_BYTES then
-              flush_stream(true)
+            local elapsed = now - stream.clear_since
+            local hard = elapsed >= CLEAR_HARD_CAP_MS or stream.bytes >= CLEAR_MAX_BYTES
+            if hard or (elapsed >= CLEAR_CAP_MS and stream.full_clears >= 2) then
+              flush_stream(true, hard)
               if #stream.chunks > 0 then schedule_clear_flush() end
             else
               schedule_clear_flush()
             end
           else
-            if stream.bytes >= CLEAR_MAX_BYTES then flush_stream(true) end
+            if stream.bytes >= CLEAR_MAX_BYTES then flush_stream(true, true) end
             if #stream.chunks > 0 and not stream.scheduled then
               stream.scheduled = true
               if not stream.timer then stream.timer = uv.new_timer() end

@@ -146,13 +146,23 @@ function M.open_window(buf, enter, config)
   return win
 end
 
+function M.live_topline(win, buf)
+  local lines = api.nvim_buf_line_count(buf)
+  local height = math.max(1, api.nvim_win_get_height(win))
+  local start = math.max(0, lines - height)
+  local tail = api.nvim_buf_get_lines(buf, start, lines, false)
+  local last = lines
+  while last > start + 1 and tail[last - start] == "" do last = last - 1 end
+  return math.max(1, last - height + 1)
+end
+
 function M.save_view(win, buf)
   if not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf or vim.bo[buf].buftype ~= "terminal" then return end
   local pane = tmux.for_buffer(buf)
   if pane then return tmux.save_view(pane, win) end
   local ok, view = pcall(api.nvim_win_call, win, vim.fn.winsaveview)
   if ok then
-    vim.b[buf].luanphan_terminal_view = { follow = view.lnum >= api.nvim_buf_line_count(buf), view = view }
+    vim.b[buf].luanphan_terminal_view = { follow = view.topline >= M.live_topline(win, buf), view = view }
   end
 end
 

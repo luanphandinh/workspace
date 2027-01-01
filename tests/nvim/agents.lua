@@ -3000,6 +3000,61 @@ check_frames = false
 vim.api.nvim_set_decoration_provider(frame_ns, {})
 assert(not saw_frame1, "superseded full-clear frame was painted before being collapsed")
 assert(not saw_torn, "full-clear reprint was painted mid-stream before FRAME2_END arrived")
+-- A live-following window whose cursor sits a few lines above the bottom (like an inline TUI
+-- input prompt) must stay at the bottom across `CSI 2 J CSI 3 J CSI H` reprints instead of
+-- snapping back to line 1, and a 35 ms mid-reprint stall must not flush a torn top half.
+local saw_top_snap, saw_slow_torn = false, false
+local check_slow = true
+local function inspect_slow()
+  if not check_slow then return end
+  local snapshot = text(buf)
+  if snapshot:find("SLOW_TOP", 1, true) and not snapshot:find("SLOW_END", 1, true) then saw_slow_torn = true end
+  local v = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+  if v.topline == 1 and vim.api.nvim_buf_line_count(buf) > vim.api.nvim_win_get_height(win) then
+    saw_top_snap = true
+  end
+end
+local slow_ns = vim.api.nvim_create_namespace("test_clear_view_pin")
+vim.api.nvim_set_decoration_provider(slow_ns, {
+  on_win = function(_, w, b)
+    if w == win and b == buf then inspect_slow() end
+    return false
+  end,
+})
+terminal.send(buf, "python3 -c \"import sys, time; print('SLOW'+'_ARMED', flush=True); time.sleep(0.15); pad='y'*80; a='\\x1b[2J\\x1b[3J\\x1b[H'+'SLOW'+'_TOP\\n'+'\\n'.join(f's-{i:03d} '+pad for i in range(120))+'\\n'; b='\\n'.join(f's-{i:03d} '+pad for i in range(120,220))+'\\n'+'SLOW'+'_END\\n'; sys.stdout.write(a); sys.stdout.flush(); time.sleep(0.035); sys.stdout.write(b); sys.stdout.flush()\"\r")
+wait("slow reprint armed", function() return text(buf):find("SLOW_ARMED", 1, true) ~= nil end)
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-\\><C-n>", true, false, true), "nx", false)
+local pre_lines = vim.api.nvim_buf_line_count(buf)
+local pre_top = math.max(1, pre_lines - vim.api.nvim_win_get_height(win) + 1)
+vim.api.nvim_win_call(win, function()
+  vim.fn.winrestview({ topline = pre_top, lnum = math.max(1, pre_lines - 5), col = 0, leftcol = 0 })
+end)
+terminal.save_view(win, buf)
+assert(not terminal.is_scrolled(buf), "bottom viewport with cursor above last line was marked scrolled")
+wait("slow full-clear reprint finished", function() return text(buf):find("SLOW_END", 1, true) ~= nil end)
+vim.wait(30)
+vim.cmd("redraw")
+inspect_slow()
+check_slow = false
+vim.api.nvim_set_decoration_provider(slow_ns, {})
+local post_view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+local win_h = vim.api.nvim_win_get_height(win)
+local slow_end_line
+for idx, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+  if line:find("SLOW_END", 1, true) then slow_end_line = idx end
+end
+assert(not saw_slow_torn, "slow full-clear reprint with 35 ms pause was painted mid-stream")
+assert(not saw_top_snap and slow_end_line and post_view.topline <= slow_end_line and slow_end_line < post_view.topline + win_h,
+  "full-clear reprint lost the bottom viewport: " .. vim.inspect({
+    mode = vim.api.nvim_get_mode().mode,
+    pre_lines = pre_lines,
+    pre_top = pre_top,
+    live_top_pre = terminal.live_topline(win, buf),
+    post_lines = vim.api.nvim_buf_line_count(buf),
+    post_view = post_view,
+    slow_end_line = slow_end_line,
+    win_h = win_h,
+  }))
 -- The status is hc's own. This report puts the state last, which the panel's own decoder cannot
 -- read, so the status can only have come from hc; hc drops it when the program ends.
 terminal.send(buf, "sh -c 'printf \"\\033]7501;app=demo:state=blocked:kind=question\\007\"; sleep 30'\r")

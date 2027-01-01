@@ -245,11 +245,87 @@ function M.create(opts)
     return vim.fn.bufwinid(pane.bufnr) ~= -1
   end
 
+  -- Neovim's terminal only keeps a window pinned to the bottom across `CSI 3 J` (scrollback
+  -- clear) when the window cursor is on the very last buffer line. Inline TUIs whose input prompt
+  -- sits a few rows above the bottom leave `lnum < line_count` even when `topline` is at the
+  -- bottom, so every full-clear reprint snaps unfocused / normal-mode windows back to line 1.
+  -- Pin `lnum` to the bottom before the write for live-following windows, and preserve distance
+  -- from the bottom for windows intentionally scrolled into scrollback.
+  local function preserve_clear_views(pane)
+    local buf = pane.bufnr
+    if not buf or not api.nvim_buf_is_valid(buf) then return end
+    local wins = vim.fn.win_findbuf(buf)
+    if #wins == 0 then return end
+    local prev_lines = api.nvim_buf_line_count(buf)
+    local cur_win = api.nvim_get_current_win()
+    local in_term = api.nvim_get_mode().mode == "t"
+    local tracked
+    local terminal = require("luanphan.view_container.terminal")
+    for _, win in ipairs(wins) do
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and not (win == cur_win and in_term) then
+        local live_top = terminal.live_topline(win, buf)
+        local ok, view = pcall(api.nvim_win_call, win, vim.fn.winsaveview)
+        if ok and view then
+          tracked = tracked or {}
+          if view.topline >= live_top then
+            if view.lnum < prev_lines then
+              pcall(api.nvim_win_call, win, function()
+                vim.fn.winrestview({ topline = view.topline, lnum = prev_lines, col = 0, leftcol = 0 })
+              end)
+            end
+            tracked[#tracked + 1] = { win = win, follow = true }
+          else
+            tracked[#tracked + 1] = {
+              win = win,
+              follow = false,
+              from_bottom = math.max(0, prev_lines - view.topline),
+              offset = math.max(0, view.lnum - view.topline),
+              col = view.col or 0,
+            }
+          end
+        end
+      end
+    end
+    if tracked then pane.pending_clear_views = tracked end
+  end
+
+  local function restore_clear_views(pane, views)
+    local buf = pane.bufnr
+    if state.buffers[buf] ~= pane or not api.nvim_buf_is_valid(buf) then return end
+    local new_lines = api.nvim_buf_line_count(buf)
+    local cur_win = api.nvim_get_current_win()
+    local in_term = api.nvim_get_mode().mode == "t"
+    local terminal = require("luanphan.view_container.terminal")
+    for _, item in ipairs(views) do
+      local win = item.win
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and not (win == cur_win and in_term) then
+        if item.follow then
+          local top = terminal.live_topline(win, buf)
+          local cell = pane.drawn and pane.drawn.cell
+          local lnum = cell and math.min(new_lines, top + cell[1] - 1) or new_lines
+          local col = cell and math.max(0, cell[2] - 1) or 0
+          pcall(api.nvim_win_call, win, function()
+            vim.fn.winrestview({ topline = top, lnum = lnum, col = col, leftcol = 0 })
+          end)
+        else
+          local height = api.nvim_win_get_height(win)
+          local max_top = math.max(1, new_lines - height + 1)
+          local target_top = math.max(1, math.min(max_top, new_lines - item.from_bottom))
+          local target_lnum = math.min(new_lines, target_top + item.offset)
+          pcall(api.nvim_win_call, win, function()
+            vim.fn.winrestview({ topline = target_top, lnum = target_lnum, col = item.col, leftcol = 0 })
+          end)
+        end
+      end
+    end
+  end
+
   -- Feeds attach output to the terminal. A program that paints its own cursor gets the
   -- terminal's real one put on it while visible (see drawn_cursor.lua); hidden panes skip
   -- cursor tracking and position queries so background output does not do extra channel writes.
   local function show_output(pane, job, chunk)
     chunk = terminal_repeat.expand(chunk)
+    if chunk:find("\27[3J", 1, true) then preserve_clear_views(pane) end
     local track = paints_cursor ~= nil and paints_cursor(pane.data.kind) and is_visible(pane)
     local alt = drawn_cursor.write(pane.drawn, pane.term, chunk, track)
     terminal_references.record_links(pane.bufnr, chunk)
@@ -477,6 +553,11 @@ function M.create(opts)
     api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, _, first, last, new_last)
         if state.buffers[buf] ~= record then return true end
+        local pending_views = record.pending_clear_views
+        if pending_views then
+          record.pending_clear_views = nil
+          vim.schedule(function() restore_clear_views(record, pending_views) end)
+        end
         if new_last < last and first > 0 and not record.dirty and record.job and record.painted == record.job then
           record.dirty = true
           vim.schedule(function() check_size(record) end)
